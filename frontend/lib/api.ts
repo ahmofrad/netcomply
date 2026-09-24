@@ -284,6 +284,8 @@ export const api = {
     }),
   executeTask: (id: string) =>
     request<Execution>(`/api/v1/tasks/${id}/execute`, { method: "POST" }),
+  retryTask: (id: string) =>
+    request<Execution>(`/api/v1/tasks/${id}/retry`, { method: "POST" }),
   getExecution: (id: string) => request<Execution>(`/api/v1/executions/${id}`),
   getExecutionSteps: (id: string) =>
     request<ExecutionStep[]>(`/api/v1/executions/${id}/steps`),

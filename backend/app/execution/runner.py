@@ -46,12 +46,17 @@ class TaskRunner:
         self._queue: asyncio.Queue[tuple[uuid.UUID, uuid.UUID | None]] | None = None
         self._workers: list[asyncio.Task] = []
         self._device_semaphore: asyncio.Semaphore | None = None
+        self._collector = None  # CollectionScheduler, bound in start()
 
     async def start(self) -> None:
         self._sessionmaker = get_sessionmaker()
         self._queue = asyncio.Queue()
         self._device_semaphore = asyncio.Semaphore(get_settings().max_global_concurrency)
+        from app.inventory.collector import CollectionScheduler
+
+        self._collector = CollectionScheduler(self._sessionmaker)
         await self.reconcile_interrupted()
+        await self._collector.start()
         worker_count = max(1, min(4, get_settings().max_global_concurrency))
         queue = self._queue
         for i in range(worker_count):
@@ -61,6 +66,9 @@ class TaskRunner:
         log.info("task_runner_started", workers=worker_count)
 
     async def stop(self) -> None:
+        if self._collector is not None:
+            await self._collector.stop()
+            self._collector = None
         for w in self._workers:
             w.cancel()
         await asyncio.gather(*self._workers, return_exceptions=True)
@@ -293,6 +301,7 @@ class TaskRunner:
             "config.backup": "backup",
             "interface.list": "interfaces",
             "interface.get": "interface",
+            "interface.unused_ports": "interfaces",
             "cli.show": "cli_output",
         }.get(capability, "data")
 

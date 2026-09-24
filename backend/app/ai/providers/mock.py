@@ -99,6 +99,19 @@ class MockAIProvider:
                 "reason": reason,
             }
 
+        days_match = re.search(r"(\d+)\s*days?", lower)
+        if "unused" in lower or ("down" in lower and "days" in lower):
+            min_days = int(days_match.group(1)) if days_match else 30
+            return {
+                "intent_version": "1.0",
+                "operation": "observe",
+                "targets": targets,
+                "actions": [
+                    {"capability": "interface.unused_ports", "parameters": {"min_days": min_days}}
+                ],
+                "reason": reason,
+            }
+
         if "backup" in lower and "config" in lower:
             return {
                 "intent_version": "1.0",

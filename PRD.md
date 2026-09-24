@@ -1810,14 +1810,17 @@ A practical coding order is:
 
 ## v0.2 — Historical state and richer tasks
 
-Potential features:
+Delivered in v0.2 (this branch):
 
-- scheduled state collection without full policy automation;
-- interface state history;
-- accurate `down for N days` queries;
-- retry failed targets;
-- saved task templates;
-- additional interface capabilities;
+- scheduled interface state collection (in-process, per ADR-0007);
+- `interface_state_current` / `interface_state_history` with `state_since`;
+- `interface.unused_ports` — "down for N days" queries with explicit evidence coverage;
+- retry failed targets (API + UI button);
+- additional capabilities: `device.get_config`, `config.backup`, `interface.no_shutdown`, `interface.set_description`.
+
+Still future:
+
+- saved task templates (runbooks);
 - richer inventory targeting.
 
 ## v0.3 — Runbooks

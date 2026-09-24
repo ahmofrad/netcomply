@@ -560,6 +560,34 @@ Raw text plus optional parser output. Raw output is redacted per SECURITY.md §1
 
 ---
 
+### 6.10 `interface.unused_ports`
+
+Purpose:
+
+Find access ports continuously down for at least `min_days`, based on
+collected state history.
+
+Type:
+
+```text
+OBSERVE / READ
+```
+
+Parameters:
+
+```json
+{
+  "min_days": 30
+}
+```
+
+Evidence honesty (PRD §25): results carry `evidence.coverage_days` and a
+warning whenever Netcomply has watched the network for less than `min_days`.
+The capability never claims more history than exists. Uplinks, trunks, and
+port-channel members are excluded by definition.
+
+Rollback/verification: not applicable (read-only).
+
 ## 7. Future Capabilities
 
 Potential later capabilities:

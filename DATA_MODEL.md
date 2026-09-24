@@ -1052,7 +1052,24 @@ Enough for polished UI and production behavior.
 
 ---
 
-# 37. Future Tables
+# 37. Implemented v0.2 Tables
+
+## 37.1 `interface_state_current`
+
+Latest known state per (device, interface). `state_since` is the timestamp of
+the last admin/oper transition; it is only as old as actual observed evidence.
+
+## 37.2 `interface_state_history`
+
+Append-only transition log (initial observation + every state change) with
+`detail_json` carrying the from/to pair.
+
+## 37.3 `collection_runs`
+
+One row per collection sweep (`trigger`: scheduled/manual), with device
+totals — the evidence coverage record for time-based queries.
+
+# 38. Future Tables
 
 When Runbooks arrive:
 
@@ -1082,7 +1099,7 @@ neighbor_observations
 
 ---
 
-# 38. Example Task Persistence
+# 39. Example Task Persistence
 
 User:
 
@@ -1133,7 +1150,7 @@ audit_events
 
 ---
 
-# 39. UI Relationship
+# 40. UI Relationship
 
 The UI mockups under:
 
@@ -1156,7 +1173,7 @@ The frontend should not invent independent client-side task state inconsistent w
 
 ---
 
-# 40. Data Model Acceptance Criteria
+# 41. Data Model Acceptance Criteria
 
 ```text
 [ ] Device inventory supports tags/site/role

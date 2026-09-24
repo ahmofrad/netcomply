@@ -34,7 +34,7 @@ ALL_PERMISSIONS = [
     "audit.read",
     "user.manage",
     "device.get_facts", "device.get_config", "config.backup",
-    "interface.list", "interface.get", "cli.show",
+    "interface.list", "interface.get", "interface.unused_ports", "cli.show",
     "interface.shutdown", "interface.no_shutdown", "interface.set_description",
 ]
 
@@ -42,18 +42,19 @@ ROLE_PERMISSIONS: dict[str, list[str]] = {
     "viewer": ["device.read", "task.read", "audit.read"],
     "operator": [
         "device.read", "task.read", "audit.read", "task.create",
-        "device.get_facts", "interface.list", "interface.get", "device.test",
+        "device.get_facts", "interface.list", "interface.get",
+        "interface.unused_ports", "device.test",
     ],
     "engineer": [
         "device.read", "task.read", "audit.read", "task.create", "device.test",
         "device.get_facts", "device.get_config", "config.backup",
-        "interface.list", "interface.get", "cli.show",
+        "interface.list", "interface.get", "interface.unused_ports", "cli.show",
         "interface.shutdown", "interface.no_shutdown", "interface.set_description",
     ],
     "approver": [
         "device.read", "task.read", "audit.read", "task.create", "device.test",
         "device.get_facts", "device.get_config", "config.backup",
-        "interface.list", "interface.get", "cli.show",
+        "interface.list", "interface.get", "interface.unused_ports", "cli.show",
         "interface.shutdown", "interface.no_shutdown", "interface.set_description",
         "task.approve",
     ],

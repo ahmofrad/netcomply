@@ -41,6 +41,10 @@ class Settings(BaseSettings):
     ssh_connect_timeout_seconds: int = 15
     ssh_command_timeout_seconds: int = 60
 
+    # v0.2: periodic interface state collection (PRD §42)
+    collection_enabled: bool = True
+    collection_interval_seconds: int = 3600
+
     @property
     def is_development(self) -> bool:
         return self.environment == "development"

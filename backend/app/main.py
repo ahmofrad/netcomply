@@ -13,6 +13,7 @@ from app.api.v1 import (
     auth,
     capabilities,
     chat,
+    collection,
     credentials,
     devices,
     executions,
@@ -99,6 +100,7 @@ def create_app() -> FastAPI:
     app.include_router(executions.router, prefix="/api/v1")
     app.include_router(audit.router, prefix="/api/v1")
     app.include_router(chat.router, prefix="/api/v1")
+    app.include_router(collection.router, prefix="/api/v1")
     app.include_router(capabilities.router, prefix="/api/v1")
 
     @app.get("/api/health")

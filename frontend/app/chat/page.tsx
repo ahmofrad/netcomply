@@ -171,6 +171,10 @@ export default function ChatPage() {
                         <th>Admin</th>
                         <th>Oper</th>
                         <th>VLAN</th>
+                        {(
+                          (m.taskResults.items.find((i) => i.result_type === "interfaces")?.data
+                            .interfaces as Array<Record<string, string | number | null>>) ?? []
+                        ).some((i) => i.state_since) && <th>Down since</th>}
                       </tr>
                     </thead>
                     <tbody>
@@ -184,6 +188,16 @@ export default function ChatPage() {
                           <td>{iface.admin_status}</td>
                           <td>{iface.oper_status}</td>
                           <td>{iface.access_vlan ?? "—"}</td>
+                          {(
+                            (m.taskResults!.items.find((i) => i.result_type === "interfaces")?.data
+                              .interfaces as Array<Record<string, string | number | null>>) ?? []
+                          ).some((i) => i.state_since) && (
+                            <td className="small muted">
+                              {iface.state_since
+                                ? `${Math.floor((Date.now() - Date.parse(String(iface.state_since))) / 86400000)}d`
+                                : "—"}
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>

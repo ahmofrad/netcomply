@@ -52,6 +52,12 @@ class ConfigBackupParams(BaseModel):
     config_type: Literal["running"] = "running"
 
 
+class UnusedPortsParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    min_days: int = Field(default=30, ge=1, le=365)
+
+
 class InterfaceShutdownParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -194,6 +200,25 @@ register(
         permission="config.backup",
         parameters_model=ConfigBackupParams,
         approval_required=False,
+        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+    )
+)
+
+register(
+    Capability(
+        name="interface.unused_ports",
+        version="1.0",
+        description=(
+            "Find access ports continuously down for at least min_days, "
+            "based on collected state history (never guesses beyond evidence)."
+        ),
+        operation_type="observe",
+        access="read",
+        risk=RiskLevel.LOW,
+        permission="interface.unused_ports",
+        parameters_model=UnusedPortsParams,
+        approval_required=False,
+        # DB-driven capability: works for any platform with collected history.
         supported_platforms=frozenset({"iosxe", "ios", "fake"}),
     )
 )

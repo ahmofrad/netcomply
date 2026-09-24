@@ -103,6 +103,14 @@ async def execute_read_capability(
             data={"config": redacted, "truncated": len(config) > 65536},
         )
 
+    if capability_name == "interface.unused_ports":
+        if session is None:
+            raise NetcomplyError(
+                "interface.unused_ports requires a database session.",
+                code=capability_registry.ErrorCode.INTERNAL_ERROR,
+            )
+        return await _unused_ports(session, device, params.min_days)
+
     if capability_name == "config.backup":
         if session is None:
             raise NetcomplyError(
@@ -147,3 +155,86 @@ def _dump(model: Any) -> dict[str, Any]:
     if isinstance(model, BaseModel):
         return model.model_dump()
     return dict(model)
+
+
+async def _unused_ports(
+    session: AsyncSession, device: Device, min_days: int
+) -> CapabilityResult:
+    """DB-driven capability: find access ports continuously down for min_days.
+
+    Evidence honesty (PRD §25): results are only as strong as collection
+    coverage. If we've watched the device less than min_days, results carry a
+    warning and evidence_days reflects actual coverage.
+    """
+    from datetime import timedelta
+
+    from sqlalchemy import func, select
+
+    from app.models.history import CollectionRun, InterfaceStateCurrent
+
+    now = datetime.now(UTC)
+    cutoff = now - timedelta(days=min_days)
+
+    earliest_run = (
+        await session.execute(
+            select(func.min(CollectionRun.started_at)).where(
+                CollectionRun.finished_at.is_not(None)
+            )
+        )
+    ).scalar_one_or_none()
+    coverage_days = 0.0
+    if earliest_run is not None:
+        coverage_days = max(0.0, (now - earliest_run).total_seconds() / 86400)
+
+    rows = (
+        await session.execute(
+            select(InterfaceStateCurrent)
+            .where(
+                InterfaceStateCurrent.device_id == device.id,
+                InterfaceStateCurrent.oper_status == "down",
+                InterfaceStateCurrent.state_since <= cutoff,
+                InterfaceStateCurrent.is_uplink.is_(False),
+                InterfaceStateCurrent.is_port_channel_member.is_(False),
+            )
+            .order_by(InterfaceStateCurrent.interface_name)
+        )
+    ).scalars().all()
+
+    interfaces = [
+        {
+            "name": r.interface_name,
+            "short_name": r.short_name,
+            "description": r.description,
+            "admin_status": r.admin_status,
+            "oper_status": r.oper_status,
+            "mode": r.mode,
+            "access_vlan": r.access_vlan,
+            "state_since": r.state_since.isoformat(),
+            "down_days": round((now - r.state_since).total_seconds() / 86400, 2),
+        }
+        for r in rows
+        # access ports and unclassified switchports only
+        if r.mode in (None, "access")
+    ]
+
+    warnings = []
+    if coverage_days < min_days:
+        warnings.append(
+            f"Evidence covers {coverage_days:.1f} days, less than the requested {min_days}. "
+            "Results reflect only what has actually been observed."
+        )
+
+    return CapabilityResult(
+        capability="interface.unused_ports",
+        device_id=str(device.id),
+        status=CapabilityResultStatus.SUCCESS,
+        data={
+            "interfaces": interfaces,
+            "evidence": {
+                "min_days": min_days,
+                "coverage_days": round(coverage_days, 2),
+                "coverage_complete": coverage_days >= min_days,
+            },
+            "warnings": warnings,
+        },
+    )

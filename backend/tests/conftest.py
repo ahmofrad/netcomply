@@ -72,6 +72,8 @@ async def client(migrated_db, monkeypatch):
     )
     monkeypatch.setenv("NETCOMPLY_JWT_SECRET", "test-jwt-secret-not-for-production")
     monkeypatch.setenv("NETCOMPLY_AUTH_REQUIRED", "true")
+    # Collection scheduler must not fire inside tests; tests drive sweeps manually.
+    monkeypatch.setenv("NETCOMPLY_COLLECTION_ENABLED", "false")
 
     from app.core.config import get_settings
     from app.database import session as db_session
@@ -122,6 +124,7 @@ async def unauthed_client(migrated_db, monkeypatch):
     )
     monkeypatch.setenv("NETCOMPLY_JWT_SECRET", "test-jwt-secret-not-for-production")
     monkeypatch.setenv("NETCOMPLY_AUTH_REQUIRED", "true")
+    monkeypatch.setenv("NETCOMPLY_COLLECTION_ENABLED", "false")
 
     from app.core.config import get_settings
     from app.database import session as db_session

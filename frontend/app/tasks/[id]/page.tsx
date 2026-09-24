@@ -53,6 +53,7 @@ export default function TaskDetailPage({
   const [steps, setSteps] = useState<ExecutionStep[]>([]);
   const [results, setResults] = useState<TaskResultsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
 
   useEffect(() => {
     params.then((p) => setId(p.id));
@@ -120,6 +121,29 @@ export default function TaskDetailPage({
           <Link className="btn btn-primary" href={`/approvals/${task.id}`}>
             Review plan &rarr;
           </Link>
+        )}
+        {task && ["PARTIAL", "FAILED"].includes(task.status) && (
+          <button
+            className="btn btn-secondary"
+            disabled={retrying}
+            onClick={async () => {
+              if (!id) return;
+              setRetrying(true);
+              setError(null);
+              try {
+                const exec = await api.retryTask(id);
+                setExecutionId(exec.id);
+                setExecution(await api.getExecution(exec.id));
+                setSteps(await api.getExecutionSteps(exec.id));
+              } catch (e) {
+                setError(e instanceof Error ? e.message : "Retry failed to start");
+              } finally {
+                setRetrying(false);
+              }
+            }}
+          >
+            {retrying ? "Retrying…" : "Retry failed items"}
+          </button>
         )}
       </div>
 
