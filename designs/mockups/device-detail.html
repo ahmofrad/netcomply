@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Netcomply — Device Detail</title><link rel="stylesheet" href="styles.css"></head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <a class="brand" href="chat.html"><div class="logo">N</div><span>Netcomply</span></a>
+    <nav class="nav">
+      <a href="chat.html"><span class="ico" aria-hidden="true">&#128172;</span><span class="label">Chat</span></a>
+      <a class="active" href="devices.html"><span class="ico" aria-hidden="true">&#9635;</span><span class="label">Devices</span></a>
+      <a href="tasks.html"><span class="ico" aria-hidden="true">&#9745;</span><span class="label">Tasks</span></a>
+      <a href="approval.html"><span class="ico" aria-hidden="true">&#10003;</span><span class="label">Approvals</span></a>
+      <a href="history.html"><span class="ico" aria-hidden="true">&#9719;</span><span class="label">History</span></a>
+    </nav>
+    <div class="sidebar-bottom">
+      <a href="#" class="small settings-label">&#9881; Settings</a>
+      <div class="user-card"><div class="avatar">JD</div><div class="user-meta">John Doe<small>Network Engineer</small></div></div>
+    </div>
+  </aside>
+  <main class="main">
+    <a href="devices.html" class="small muted">&larr; Back to Devices</a>
+    <div class="topbar" style="margin-top:10px">
+      <div class="title"><h1>SW-HQ-01 <span class="status green">Reachable</span></h1><p>Cisco IOS-XE switch &middot; HQ &middot; Access</p></div>
+      <div style="display:flex;gap:10px">
+        <button class="btn btn-secondary">Test connectivity</button>
+        <button class="btn btn-primary" onclick="location.href='add-device.html'">Edit</button>
+      </div>
+    </div>
+
+    <div class="grid grid-4">
+      <div class="card metric"><div class="value">C9200L-48P-4G</div><div class="label">Model</div></div>
+      <div class="card metric"><div class="value">17.9.4</div><div class="label">Software</div></div>
+      <div class="card metric"><div class="value">42 days</div><div class="label">Uptime</div></div>
+      <div class="card metric"><div class="value">48</div><div class="label">Interfaces</div></div>
+    </div>
+
+    <div class="grid" style="grid-template-columns:1fr 1fr;margin-top:18px">
+      <section class="card panel">
+        <h2 style="margin-top:0;font-size:18px">Inventory</h2>
+        <dl class="kv">
+          <dt>Management IP</dt><dd class="mono">10.10.1.11</dd>
+          <dt>Serial</dt><dd class="mono">FCW2436D0AB</dd>
+          <dt>Transport</dt><dd>SSH (port 22)</dd>
+          <dt>Credential profile</dt><dd>Cisco Production RW</dd>
+          <dt>Tags</dt><dd><span class="tagchip">production</span><span class="tagchip">building-a</span></dd>
+          <dt>Protected</dt><dd>No <span class="small muted">(protected devices cannot be modified by write tasks)</span></dd>
+          <dt>Last facts refresh</dt><dd>Sep 23, 2026 09:12</dd>
+        </dl>
+      </section>
+      <section class="card panel">
+        <h2 style="margin-top:0;font-size:18px">SSH Host Key</h2>
+        <dl class="kv">
+          <dt>Key type</dt><dd class="mono">ssh-ed25519</dd>
+          <dt>Fingerprint</dt><dd class="mono">SHA256:7f3a...c41d</dd>
+          <dt>Enrolled</dt><dd>Sep 23, 2026 09:12 (first connection)</dd>
+        </dl>
+        <div class="infobox">Connections verify against this fingerprint. If the device presents a different key, Netcomply stops and raises <span class="mono">HOST_KEY_MISMATCH</span>.</div>
+        <button class="btn btn-danger" style="margin-top:12px">Reset host key (re-enroll)</button>
+      </section>
+    </div>
+
+    <section class="card panel" style="margin-top:18px">
+      <div class="section-title" style="margin-top:0"><h2>Recent Tasks</h2></div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>Task</th><th>Request</th><th>Status</th><th>When</th></tr></thead>
+          <tbody>
+            <tr class="rowlink" onclick="location.href='completed.html'"><td class="link">T-1007</td><td>Shutdown unused ports</td><td><span class="status amber">Partial</span></td><td>Sep 23, 10:32</td></tr>
+            <tr class="rowlink" onclick="location.href='completed.html'"><td class="link">T-1006</td><td>Show down interfaces</td><td><span class="status green">Success</span></td><td>Sep 23, 09:02</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</div>
+</body>
+</html>

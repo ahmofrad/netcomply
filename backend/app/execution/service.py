@@ -1,0 +1,500 @@
+"""Execution engine (PRD §18-§19, TASK_LIFECYCLE.md).
+
+Runs an approved plan: fresh pre-check → per-device lock → pre-change
+snapshot → deterministic apply → post-change verify → snapshot → release.
+Per-item outcomes are authoritative; partial success is first-class.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.audit.service import AuditService
+from app.core.enums import (
+    AuditEventType,
+    ChangeItemStatus,
+    ChangePlanStatus,
+    ExecutionStatus,
+    ExecutionStepStage,
+    ExecutionStepStatus,
+    TaskStatus,
+)
+from app.core.errors import ErrorCode, NetcomplyError
+from app.core.logging import get_logger
+from app.core.security import redact_deep
+from app.devices.base.models import InterfaceState
+from app.devices.connect import open_device_driver
+from app.execution.locks import DeviceLockService
+from app.models.execution import Execution, ExecutionStep, Snapshot
+from app.models.inventory import Device
+from app.models.planning import ChangeItem, ChangePlan
+from app.models.tasks import Task
+from app.safety.interface_safety import evaluate_interface_shutdown
+from app.tasks.state import validate_transition
+
+log = get_logger(__name__)
+
+
+class ExecutionEngine:
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+        self.audit = AuditService(session)
+        self.locks = DeviceLockService(session)
+        self._sequence = 0
+
+    async def run(self, execution: Execution) -> None:
+        log.info("execution_run_start", execution_id=str(execution.id))
+        task = await self.session.get(Task, execution.task_id)
+        assert task is not None
+        plan = await self._approved_plan(task)
+        log.info(
+            "execution_plan_loaded",
+            execution_id=str(execution.id),
+            plan_id=str(plan.id),
+            items=len(plan.items),
+        )
+
+        execution.status = ExecutionStatus.PRECHECK.value
+        execution.started_at = datetime.now(UTC)
+        validate_transition(TaskStatus(task.status), TaskStatus.PRECHECK)
+        task.status = TaskStatus.PRECHECK.value
+        await self.audit.record(
+            AuditEventType.EXECUTION_STARTED, task_id=task.id, execution_id=execution.id
+        )
+        await self.session.commit()
+
+        if plan.expires_at < datetime.now(UTC):
+            await self._abort_expired(task, execution, plan)
+            return
+
+        items_by_device: dict[uuid.UUID, list[ChangeItem]] = {}
+        for item in plan.items:
+            if item.status in (ChangeItemStatus.BLOCKED.value, ChangeItemStatus.NO_CHANGE.value):
+                continue  # blocked/no-change items never execute (no override in v0.1)
+            items_by_device.setdefault(item.device_id, []).append(item)
+
+        verified = failed = skipped = 0
+        first_apply = True
+        for device_id, items in items_by_device.items():
+            if await self._cancel_requested(task):
+                for item in items:
+                    item.status = ChangeItemStatus.SKIPPED.value
+                    skipped += 1
+                continue
+            outcome = await self._run_device_items(task, execution, device_id, items)
+            verified += outcome["verified"]
+            failed += outcome["failed"]
+            skipped += outcome["skipped"]
+            if outcome["applied"] and first_apply:
+                validate_transition(TaskStatus(task.status), TaskStatus.EXECUTING)
+                task.status = TaskStatus.EXECUTING.value
+                first_apply = False
+            await self.session.commit()  # persist per-device progress (REL-004)
+
+        await self._finalize(task, execution, verified=verified, failed=failed, skipped=skipped)
+
+    # ------------------------------------------------------------- per device
+
+    async def _run_device_items(
+        self,
+        task: Task,
+        execution: Execution,
+        device_id: uuid.UUID,
+        items: list[ChangeItem],
+    ) -> dict[str, int]:
+        outcome = {"verified": 0, "failed": 0, "skipped": 0, "applied": 0}
+        log.info("execution_device_begin", device_id=str(device_id), items=len(items))
+        device = await self.session.get(Device, device_id)
+        if device is None or not device.enabled:
+            for item in items:
+                await self._fail_item(
+                    task, execution, item, "TARGET_NOT_FOUND", "Device missing or disabled."
+                )
+                outcome["failed"] += 1
+            return outcome
+
+        try:
+            log.info("execution_lock_acquire", device_id=str(device_id))
+            await self.locks.acquire(device_id, execution.id, task.id)
+        except NetcomplyError as exc:
+            for item in items:
+                await self._fail_item(task, execution, item, exc.code.value, exc.message)
+                outcome["failed"] += 1
+            return outcome
+
+        await self.audit.record(
+            AuditEventType.EXECUTION_DEVICE_STARTED,
+            task_id=task.id,
+            execution_id=execution.id,
+            device_id=device_id,
+        )
+        try:
+            try:
+                log.info("execution_device_connect", device_id=str(device_id))
+                driver, _ = await open_device_driver(self.session, device)
+            except NetcomplyError as exc:
+                for item in items:
+                    await self._fail_item(task, execution, item, exc.code.value, exc.message)
+                    outcome["failed"] += 1
+                return outcome
+
+            try:
+                await self._step(
+                    execution,
+                    device_id,
+                    None,
+                    ExecutionStepStage.CONNECT,
+                    ExecutionStepStatus.SUCCESS,
+                )
+                for item in items:
+                    if await self._cancel_requested(task):
+                        item.status = ChangeItemStatus.SKIPPED.value
+                        outcome["skipped"] += 1
+                        continue
+                    result = await self._run_item(task, execution, device, driver, item)
+                    outcome[result] += 1
+                    await self.session.commit()
+            finally:
+                await driver.close()
+                await self._step(
+                    execution,
+                    device_id,
+                    None,
+                    ExecutionStepStage.DISCONNECT,
+                    ExecutionStepStatus.SUCCESS,
+                )
+        finally:
+            await self.locks.release(device_id, execution.id)
+
+        event = (
+            AuditEventType.EXECUTION_DEVICE_SUCCEEDED
+            if outcome["failed"] == 0
+            else AuditEventType.EXECUTION_DEVICE_FAILED
+        )
+        await self.audit.record(
+            event, task_id=task.id, execution_id=execution.id, device_id=device_id
+        )
+        return outcome
+
+    # ------------------------------------------------------------- per item
+
+    async def _run_item(self, task, execution, device, driver, item) -> str:
+        """Returns one of: verified | failed | skipped | applied."""
+        item.status = ChangeItemStatus.EXECUTING.value
+        await self.session.flush()
+
+        # Fresh pre-check (EXEC-001/002)
+        try:
+            current = await driver.get_interface(item.resource_id)
+        except Exception as exc:  # driver errors must fail the item, never the run
+            code = exc.code.value if isinstance(exc, NetcomplyError) else "INTERNAL_ERROR"
+            await self._fail_item(task, execution, item, code, str(exc)[:300])
+            return "failed"
+        await self._step(
+            execution,
+            device.id,
+            item.id,
+            ExecutionStepStage.PRECHECK,
+            ExecutionStepStatus.SUCCESS,
+            result={"observed": current.model_dump() if current else None},
+        )
+
+        if current is None:
+            await self._fail_item(
+                task, execution, item, "TARGET_NOT_FOUND", "Interface no longer exists."
+            )
+            return "failed"
+
+        capability = item.capability_name
+        params = self._item_params(item)
+
+        if self._desired_state_met(capability, current, params):
+            item.status = ChangeItemStatus.NO_CHANGE.value  # idempotency (EXEC-009/PLAN-008)
+            await self.session.flush()
+            return "verified"
+
+        evaluation = (
+            evaluate_interface_shutdown(device, current)
+            if capability == "interface.shutdown"
+            else self._evaluate_non_shutdown(device, current)
+        )
+        if evaluation.blocked:
+            item.status = ChangeItemStatus.SKIPPED.value
+            item.reason = "Blocked at pre-check: " + " ".join(evaluation.block_reasons)
+            item.prechecks_json = list(evaluation.prechecks)
+            await self.session.flush()
+            await self.audit.record(
+                AuditEventType.CHANGE_FAILED,
+                task_id=task.id,
+                execution_id=execution.id,
+                device_id=device.id,
+                metadata={"item": item.resource_id, "reason": "blocked_at_precheck"},
+            )
+            return "skipped"
+
+        before = item.before_state_json or {}
+        compare_field = (
+            "description" if capability == "interface.set_description" else "oper_status"
+        )
+        if before.get(compare_field) is not None and before.get(compare_field) != getattr(
+            current, compare_field
+        ):
+            item.status = ChangeItemStatus.STALE.value
+            item.reason = "STATE_CHANGED_AFTER_PLANNING"
+            await self.session.flush()
+            return "skipped"
+
+        # Pre-change evidence (EXEC-005)
+        await self._snapshot(task, execution, device, item, "PRE_CHANGE", current.model_dump())
+
+        # Deterministic apply (EXEC-006) — capability dispatch, never raw CLI.
+        try:
+            await self._apply(driver, capability, current.name, params)
+        except Exception as exc:
+            code = exc.code.value if isinstance(exc, NetcomplyError) else "COMMAND_REJECTED"
+            await self._fail_item(task, execution, item, code, str(exc)[:300])
+            return "failed"
+        await self._step(
+            execution, device.id, item.id, ExecutionStepStage.EXECUTION, ExecutionStepStatus.SUCCESS
+        )
+        item.status = ChangeItemStatus.APPLIED.value
+        await self.audit.record(
+            AuditEventType.CHANGE_EXECUTED,
+            task_id=task.id,
+            execution_id=execution.id,
+            device_id=device.id,
+            metadata={"item": item.resource_id, "capability": capability},
+        )
+
+        # Verification (EXEC-007/VER-001/VER-002)
+        try:
+            after = await driver.get_interface(item.resource_id)
+        except Exception as exc:
+            code = exc.code.value if isinstance(exc, NetcomplyError) else "INTERNAL_ERROR"
+            await self._fail_item(task, execution, item, code, str(exc)[:300])
+            return "failed"
+
+        if after is None or not self._desired_state_met(capability, after, params):
+            await self._fail_item(
+                task,
+                execution,
+                item,
+                "VERIFICATION_FAILED",
+                "Command accepted but the intended state is not observed.",
+            )
+            await self.audit.record(
+                AuditEventType.EXECUTION_VERIFICATION_FAILED,
+                task_id=task.id,
+                execution_id=execution.id,
+                device_id=device.id,
+                metadata={"item": item.resource_id},
+            )
+            return "failed"
+
+        await self._step(
+            execution,
+            device.id,
+            item.id,
+            ExecutionStepStage.VERIFY,
+            ExecutionStepStatus.SUCCESS,
+            result={"observed": after.model_dump()},
+        )
+        await self._snapshot(task, execution, device, item, "POST_CHANGE", after.model_dump())
+        item.status = ChangeItemStatus.VERIFIED.value
+        await self.audit.record(
+            AuditEventType.CHANGE_VERIFIED,
+            task_id=task.id,
+            execution_id=execution.id,
+            device_id=device.id,
+            metadata={"item": item.resource_id},
+        )
+        return "verified"
+
+    # ------------------------------------------------------------- helpers
+
+    @staticmethod
+    def _item_params(item: ChangeItem) -> dict[str, Any]:
+        proposed = item.proposed_state_json or {}
+        return dict(proposed)
+
+    @staticmethod
+    def _desired_state_met(capability: str, interface: InterfaceState, params: dict) -> bool:
+        if capability == "interface.shutdown":
+            return interface.admin_status == "down"
+        if capability == "interface.no_shutdown":
+            return interface.admin_status == "up"
+        if capability == "interface.set_description":
+            return interface.description == params.get("description")
+        return False
+
+    @staticmethod
+    async def _apply(driver, capability: str, name: str, params: dict) -> None:
+        if capability == "interface.shutdown":
+            await driver.shutdown_interface(name)
+        elif capability == "interface.no_shutdown":
+            await driver.no_shutdown_interface(name)
+        elif capability == "interface.set_description":
+            await driver.set_interface_description(name, params.get("description", ""))
+        else:
+            raise NetcomplyError(
+                f"No executor for capability {capability}.",
+                code=ErrorCode.UNSUPPORTED_CAPABILITY,
+                http_status=422,
+            )
+
+    @staticmethod
+    def _evaluate_non_shutdown(device, interface):
+        from app.planning.service import PlanningService
+
+        return PlanningService._evaluate_non_shutdown(device, interface)
+
+    async def _approved_plan(self, task: Task) -> ChangePlan:
+        result = await self.session.execute(
+            select(ChangePlan)
+            .options(selectinload(ChangePlan.items))
+            .where(ChangePlan.task_id == task.id)
+            .order_by(ChangePlan.version.desc())
+            .limit(1)
+        )
+        plan = result.scalar_one_or_none()
+        if plan is None or plan.status != ChangePlanStatus.APPROVED.value:
+            raise NetcomplyError(
+                "No approved plan exists for this task.",
+                code=ErrorCode.TASK_STATE_CONFLICT,
+                http_status=409,
+            )
+        return plan
+
+    async def _fail_item(self, task, execution, item, code: str, message: str) -> None:
+        item.status = ChangeItemStatus.FAILED.value
+        item.reason = f"{code}: {message}"
+        await self._step(
+            execution,
+            item.device_id,
+            item.id,
+            ExecutionStepStage.EXECUTION,
+            ExecutionStepStatus.FAILED,
+            error_code=code,
+            error_message=message,
+        )
+        await self.audit.record(
+            AuditEventType.CHANGE_FAILED,
+            task_id=task.id,
+            execution_id=execution.id,
+            device_id=item.device_id,
+            metadata={"item": item.resource_id, "error_code": code},
+        )
+        await self.session.flush()
+
+    async def _step(
+        self,
+        execution,
+        device_id,
+        item_id,
+        stage,
+        status,
+        result: dict | None = None,
+        error_code=None,
+        error_message=None,
+    ) -> None:
+        self._sequence += 1
+        now = datetime.now(UTC)
+        self.session.add(
+            ExecutionStep(
+                execution_id=execution.id,
+                device_id=device_id,
+                change_item_id=item_id,
+                stage=stage.value,
+                status=status.value,
+                sequence=self._sequence,
+                started_at=now,
+                finished_at=now,
+                result_json=redact_deep(result) if result else None,
+                error_code=error_code,
+                error_message=error_message,
+            )
+        )
+        await self.session.flush()
+
+    async def _snapshot(
+        self, task, execution, device, item, snapshot_type: str, data: dict
+    ) -> None:
+        payload = redact_deep(data)
+        digest = hashlib.sha256(str(sorted(payload.items())).encode()).hexdigest()
+        self.session.add(
+            Snapshot(
+                device_id=device.id,
+                task_id=task.id,
+                execution_id=execution.id,
+                snapshot_type=snapshot_type,
+                resource_type=item.resource_type,
+                resource_id=item.resource_id,
+                captured_at=datetime.now(UTC),
+                data_json=payload,
+                content_hash=digest,
+            )
+        )
+        await self.session.flush()
+
+    async def _cancel_requested(self, task: Task) -> bool:
+        await self.session.refresh(task, attribute_names=["cancel_requested_at"])
+        return task.cancel_requested_at is not None
+
+    async def _abort_expired(self, task: Task, execution: Execution, plan: ChangePlan) -> None:
+        execution.status = ExecutionStatus.FAILED.value
+        execution.error_code = ErrorCode.PLAN_EXPIRED.value
+        execution.error_message = "The approved plan expired before execution."
+        execution.finished_at = datetime.now(UTC)
+        validate_transition(TaskStatus(task.status), TaskStatus.EXPIRED)
+        task.status = TaskStatus.EXPIRED.value
+        task.completed_at = execution.finished_at
+        await self.session.commit()
+
+    async def _finalize(
+        self, task: Task, execution: Execution, *, verified: int, failed: int, skipped: int
+    ) -> None:
+        now = datetime.now(UTC)
+        cancelled = await self._cancel_requested(task)
+
+        if cancelled:
+            final = TaskStatus.CANCELLED
+            exec_final = ExecutionStatus.CANCELLED
+        elif failed == 0:
+            final = TaskStatus.SUCCESS
+            exec_final = ExecutionStatus.SUCCESS
+        elif verified > 0:
+            final = TaskStatus.PARTIAL
+            exec_final = ExecutionStatus.PARTIAL
+        else:
+            final = TaskStatus.FAILED
+            exec_final = ExecutionStatus.FAILED
+
+        if task.status in (TaskStatus.PRECHECK.value, TaskStatus.APPROVED.value):
+            validate_transition(TaskStatus(task.status), TaskStatus.EXECUTING)
+            task.status = TaskStatus.EXECUTING.value
+        validate_transition(TaskStatus(task.status), TaskStatus.VERIFYING)
+        task.status = TaskStatus.VERIFYING.value
+        validate_transition(TaskStatus.VERIFYING, final)
+        task.status = final.value
+        task.completed_at = now
+
+        execution.status = exec_final.value
+        execution.finished_at = now
+        # The approved plan version is consumed by this attempt (STATES.md §5).
+        plan = await self.session.get(ChangePlan, execution.change_plan_id)
+        if plan is not None and plan.status == ChangePlanStatus.APPROVED.value:
+            plan.status = ChangePlanStatus.EXECUTED.value
+        await self.audit.record(
+            AuditEventType.EXECUTION_COMPLETED,
+            task_id=task.id,
+            execution_id=execution.id,
+            metadata={"verified": verified, "failed": failed, "skipped": skipped},
+        )
+        await self.session.commit()

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Netcomply — Execution</title><link rel="stylesheet" href="styles.css"></head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <a class="brand" href="chat.html"><div class="logo">N</div><span>Netcomply</span></a>
+    <nav class="nav">
+      <a href="chat.html"><span class="ico" aria-hidden="true">&#128172;</span><span class="label">Chat</span></a>
+      <a href="devices.html"><span class="ico" aria-hidden="true">&#9635;</span><span class="label">Devices</span></a>
+      <a class="active" href="tasks.html"><span class="ico" aria-hidden="true">&#9745;</span><span class="label">Tasks</span></a>
+      <a href="approval.html"><span class="ico" aria-hidden="true">&#10003;</span><span class="label">Approvals</span></a>
+      <a href="history.html"><span class="ico" aria-hidden="true">&#9719;</span><span class="label">History</span></a>
+    </nav>
+    <div class="sidebar-bottom">
+      <a href="#" class="small settings-label">&#9881; Settings</a>
+      <div class="user-card"><div class="avatar">JD</div><div class="user-meta">John Doe<small>Network Engineer</small></div></div>
+    </div>
+  </aside>
+  <main class="main">
+    <div class="topbar">
+      <div class="title"><h1>Task #T-1007 <span class="status blue">Executing</span></h1></div>
+      <div class="small muted">Started<br><b>Sep 23, 2026 10:28</b></div>
+    </div>
+    <div class="card panel">
+      <div class="task-prompt">Check every port that is not connected on Cisco switches and shut them. <span class="small muted">(Plan v3, approved by Jane Smith 10:27)</span></div>
+      <div class="tabs"><span class="tab">Overview</span><span class="tab">Plan</span><span class="tab">Devices (5)</span><span class="tab">Changes (10)</span><span class="tab active">Logs</span></div>
+      <div class="section-title"><h2>Execution Progress</h2><b>6 / 10 completed</b></div>
+      <div class="progress" role="progressbar" aria-valuenow="60" aria-valuemin="0" aria-valuemax="100"><span></span></div>
+      <div class="timeline">
+        <div class="step done"><div class="step-dot">&#10003;</div><div><h4>Fresh pre-checks</h4><p>Completed &mdash; 1 item skipped (state changed after planning)</p></div><span class="small muted">10:28:14</span></div>
+        <div class="step done"><div class="step-dot">&#10003;</div><div><h4>Device locks acquired</h4><p>Completed &mdash; 5 devices locked</p></div><span class="small muted">10:28:20</span></div>
+        <div class="step done"><div class="step-dot">&#10003;</div><div><h4>Pre-change evidence</h4><p>Completed</p></div><span class="small muted">10:28:37</span></div>
+        <div class="step active"><div class="step-dot">&#9679;</div><div><h4>Applying changes</h4><p>In progress &mdash; SW-HQ-01, SW-BR-01 remaining</p></div><span class="small muted">10:29:12</span></div>
+        <div class="step"><div class="step-dot">&#9675;</div><div><h4>Verification</h4><p>Pending</p></div><span></span></div>
+        <div class="step"><div class="step-dot">&#9675;</div><div><h4>Completed</h4><p>Pending</p></div><span></span></div>
+      </div>
+      <div class="console">10:29:02&nbsp;&nbsp;[SW-HQ-02] Gi1/0/7 &rarr; shutdown &mdash; verified admin down
+10:29:05&nbsp;&nbsp;[SW-HQ-02] Gi1/0/48 &mdash; skipped (blocked: trunk uplink)
+10:29:09&nbsp;&nbsp;[SW-BR-02] Gi1/0/19 &mdash; skipped (stale: state changed after plan)
+10:29:12&nbsp;&nbsp;[SW-HQ-01] Applying: interface Gi1/0/15
+10:29:12&nbsp;&nbsp;[SW-HQ-01] Applying: shutdown
+10:29:13&nbsp;&nbsp;[SW-HQ-01] Command accepted
+10:29:15&nbsp;&nbsp;[SW-HQ-01] Verifying admin state...</div>
+      <div class="approval-actions">
+        <button class="btn btn-danger">Cancel task</button>
+        <button class="btn btn-secondary" onclick="location.href='completed.html'">View completed example</button>
+      </div>
+      <p class="small muted">Cancellation requests stop new device work; steps already committed on a device still complete and are reported honestly.</p>
+    </div>
+  </main>
+</div>
+</body>
+</html>

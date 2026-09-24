@@ -1,0 +1,150 @@
+"""Task API (API.md §12). Backend is authoritative for task state."""
+from __future__ import annotations
+
+import uuid
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.schemas import TaskOut
+from app.core.auth import CurrentUser, require
+from app.database.session import get_db
+from app.execution.runner import get_runner
+from app.models.tasks import Task
+from app.tasks.service import TaskService
+
+router = APIRouter(prefix="/tasks", tags=["tasks"])
+
+
+class TaskListOut(BaseModel):
+    items: list[TaskOut]
+    page: dict[str, int]
+
+
+class TaskDetailOut(TaskOut):
+    original_prompt: str | None = None
+    intent: dict | None = None
+    targets: list[dict] = []
+
+
+class TaskTargetOut(BaseModel):
+    device_id: str
+    status: str
+
+
+class ExplicitActionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    capability: str
+    parameters: dict = {}
+
+
+class ExplicitTargetsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    device_ids: list[str] = Field(min_length=1)
+
+
+class TaskCreateIn(BaseModel):
+    """Explicit task creation (API.md §12.1). No AI involved; identical
+    validation/planning/approval pipeline applies."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["OBSERVE", "CHANGE"]
+    targets: ExplicitTargetsIn
+    actions: list[ExplicitActionIn] = Field(min_length=1)
+
+
+def _serialize_task(task: Task) -> TaskOut:
+    return TaskOut(
+        id=str(task.id),
+        task_type=task.task_type,
+        status=task.status,
+        error_code=task.error_code,
+        error_message=task.error_message,
+        created_at=task.created_at.isoformat() if task.created_at else None,
+        completed_at=task.completed_at.isoformat() if task.completed_at else None,
+    )
+
+
+@router.post("", status_code=201, response_model=TaskOut)
+async def create_task(
+    payload: TaskCreateIn,
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("task.create")),
+):
+    service = TaskService(session, get_runner())
+    task = await service.create_explicit(
+        task_type=payload.type,
+        targets={"devices": payload.targets.device_ids},
+        actions=[a.model_dump() for a in payload.actions],
+        requester_id=current.id,
+        current_user=current,
+    )
+    return _serialize_task(task)
+
+
+@router.get("", response_model=TaskListOut)
+async def list_tasks(
+    status: str | None = None,
+    type: str | None = None,
+    device_id: uuid.UUID | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("task.read")),
+):
+    service = TaskService(session, get_runner())
+    tasks, total = await service.list(
+        status=status, task_type=type, device_id=device_id, limit=limit, offset=offset
+    )
+    return TaskListOut(
+        items=[_serialize_task(t) for t in tasks],
+        page={"limit": limit, "offset": offset, "total": total},
+    )
+
+
+@router.get("/{task_id}", response_model=TaskDetailOut)
+async def get_task(
+    task_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("task.read")),
+):
+    service = TaskService(session, get_runner())
+    task = await service.get(task_id)
+    return TaskDetailOut(
+        **_serialize_task(task).model_dump(),
+        original_prompt=task.original_prompt,
+        intent=task.intent_json,
+        targets=[
+            {"device_id": str(t.device_id), "status": t.status} for t in task.targets
+        ],
+    )
+
+
+@router.get("/{task_id}/results", response_model=dict)
+async def get_task_results(
+    task_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("task.read")),
+):
+    service = TaskService(session, get_runner())
+    return await service.results(task_id)
+
+
+@router.post("/{task_id}/cancel", response_model=dict)
+async def cancel_task(
+    task_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("task.create")),
+):
+    service = TaskService(session, get_runner())
+    task = await service.cancel(task_id)
+    return {
+        "id": str(task.id),
+        "status": task.status,
+        "cancel_requested": task.cancel_requested_at is not None,
+    }

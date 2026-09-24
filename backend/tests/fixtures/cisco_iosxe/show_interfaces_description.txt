@@ -1,0 +1,9 @@
+Interface          Status         Protocol Description
+Gi1/0/1            up             up       AP-FLOOR2-01
+Gi1/0/2            down           down     User-Desk-A with a very long full description
+Gi1/0/3            admin down     down
+Gi1/0/15           down           down     User-Desk
+Gi1/0/47           up             up       Printer
+Gi1/0/48           up             up       UPLINK-CORE
+Te1/1/1            down           down
+Po1                up             up

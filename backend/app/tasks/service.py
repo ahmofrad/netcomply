@@ -1,0 +1,433 @@
+"""Task service: creation pipeline and queries (TASK_LIFECYCLE.md §3).
+
+CREATE (chat/api) → INTERPRETING → RESOLVING_TARGETS → PLANNING → READY
+READY → EXECUTING via the TaskRunner for reads; writes stop at
+AWAITING_APPROVAL until Milestone 3. Every transition is validated.
+"""
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.ai.service import AIService
+from app.audit.service import AuditService
+from app.capabilities import registry as capability_registry
+from app.core.auth import CurrentUser
+from app.core.enums import AuditEventType, TaskStatus
+from app.core.errors import ErrorCode, NetcomplyError, NotFoundError
+from app.execution.runner import TaskRunner
+from app.inventory.resolver import TargetResolver
+from app.models.chat import TaskResult
+from app.models.tasks import Task, TaskAction, TaskTarget
+from app.tasks.state import validate_transition
+
+
+class TaskService:
+    def __init__(self, session: AsyncSession, runner: TaskRunner) -> None:
+        self.session = session
+        self.runner = runner
+        self.audit = AuditService(session)
+        self.resolver = TargetResolver(session)
+
+    async def create_from_message(
+        self,
+        message: str,
+        *,
+        session_id: uuid.UUID | None,
+        requester_id: uuid.UUID | None = None,
+        current_user: CurrentUser | None = None,
+    ) -> Task:
+        ai = AIService()
+        digest = await self.resolver.inventory_digest()
+        context = await self._build_context(session_id) if session_id else []
+
+        task = Task(
+            task_type="OBSERVE",
+            status=TaskStatus.CREATED.value,
+            chat_session_id=session_id,
+            original_prompt=message,
+            source="chat",
+            requester_id=requester_id,
+        )
+        self.session.add(task)
+        await self.session.flush()
+        await self.audit.record(AuditEventType.TASK_CREATED, task_id=task.id)
+
+        try:
+            await self._transition(task, TaskStatus.INTERPRETING)
+            intent = await ai.interpret(message, context=context, inventory_digest=digest)
+            return await self._run_pipeline(
+                task, intent, current_user=current_user, interpreted=True
+            )
+        except NetcomplyError as exc:
+            await self._fail(task, exc)
+        return task
+
+    async def create_explicit(
+        self,
+        *,
+        task_type: str,
+        targets: dict[str, Any],
+        actions: list[dict[str, Any]],
+        requester_id: uuid.UUID | None,
+        current_user: CurrentUser | None,
+    ) -> Task:
+        """Programmatic task creation without chat (API.md §12.1). The backend
+        performs identical validation/planning; no AI is involved."""
+        from app.ai.schemas import parse_intent
+
+        intent = parse_intent(
+            {
+                "intent_version": "1.0",
+                "operation": task_type.lower(),
+                "targets": targets,
+                "actions": actions,
+                "reason": "Explicit API task creation",
+            }
+        )
+        AIService.validate_capabilities(intent)
+
+        task = Task(
+            task_type=task_type.upper(),
+            status=TaskStatus.CREATED.value,
+            original_prompt=None,
+            source="api",
+            requester_id=requester_id,
+            intent_version=intent.intent_version,
+            intent_json=intent.model_dump(),
+        )
+        self.session.add(task)
+        await self.session.flush()
+        await self.audit.record(AuditEventType.TASK_CREATED, task_id=task.id)
+
+        try:
+            await self._transition(task, TaskStatus.INTERPRETING)
+            return await self._run_pipeline(
+                task, intent, current_user=current_user, interpreted=False
+            )
+        except NetcomplyError as exc:
+            await self._fail(task, exc)
+        return task
+
+    async def _run_pipeline(
+        self,
+        task: Task,
+        intent,
+        *,
+        current_user: CurrentUser | None,
+        interpreted: bool,
+    ) -> Task:
+        """Shared post-interpretation pipeline: authorize → resolve → plan →
+        execute(read)/await approval(write)."""
+        task.intent_version = intent.intent_version
+        task.intent_json = intent.model_dump()
+        task.task_type = AIService.task_type_for(intent).value
+        if interpreted:
+            await self.audit.record(
+                AuditEventType.TASK_INTENT_INTERPRETED,
+                task_id=task.id,
+                metadata={"intent": intent.model_dump()},
+            )
+
+        # Capability-level authorization (SECURITY.md §6): the user must
+        # hold every requested capability's permission. cli.show is not in
+        # viewer/operator defaults.
+        if current_user is not None:
+            for action in intent.actions:
+                capability = capability_registry.get(action.capability)
+                current_user.require(capability.permission)
+
+        await self._transition(task, TaskStatus.RESOLVING_TARGETS)
+        devices = await self.resolver.resolve(intent.targets)
+        for device in devices:
+            self.session.add(
+                TaskTarget(
+                    task_id=task.id,
+                    device_id=device.id,
+                    selector_metadata=intent.targets.model_dump(exclude_none=True),
+                )
+            )
+        await self.audit.record(
+            AuditEventType.TASK_TARGETS_RESOLVED,
+            task_id=task.id,
+            metadata={"device_ids": [str(d.id) for d in devices]},
+        )
+
+        await self._transition(task, TaskStatus.PLANNING)
+        task_actions_created: list[TaskAction] = []
+        for sequence, action in enumerate(intent.actions):
+            capability = capability_registry.get(action.capability)
+            task_action = TaskAction(
+                task_id=task.id,
+                sequence=sequence,
+                capability_name=capability.name,
+                capability_version=capability.version,
+                parameters_json=action.parameters,
+                access_type=capability.access,
+                risk=capability.risk.value,
+            )
+            self.session.add(task_action)
+            task_actions_created.append(task_action)
+
+        # PLAN/VERIFY classes have no executor in v0.1 yet.
+        if task.task_type in {"PLAN", "VERIFY"}:
+            await self._transition(task, TaskStatus.UNSUPPORTED)
+            task.error_code = "UNSUPPORTED"
+            task.error_message = "PLAN/VERIFY task classes arrive in a later milestone."
+            from datetime import UTC, datetime
+
+            task.completed_at = datetime.now(UTC)
+            await self.session.commit()
+            return task
+
+        if task.task_type == "CHANGE":
+            # Planning touches devices, so it runs in the TaskRunner
+            # (ADR-0007). Task stays in PLANNING; runner drives
+            # PLANNING → READY → AWAITING_APPROVAL.
+            await self.session.commit()
+            self.runner.submit(task.id)
+            return task
+
+        await self._transition(task, TaskStatus.READY)
+        # READY → EXECUTING is performed by the runner.
+        await self.session.commit()
+        self.runner.submit(task.id)
+        return task
+
+    async def _build_context(self, session_id: uuid.UUID, max_messages: int = 10) -> list[dict]:
+        """Bounded, redacted session context for the AI provider (PRD AI-008).
+
+        - only the last N messages, each truncated and redacted;
+        - assistant messages carry task status, never raw CLI output;
+        - the AI provider receives structured data, not instruction text.
+        """
+        from app.core.security import redact_text
+        from app.models.chat import ChatMessage
+
+        result = await self.session.execute(
+            select(ChatMessage)
+            .where(ChatMessage.session_id == session_id)
+            .order_by(ChatMessage.created_at.desc())
+            .limit(max_messages)
+        )
+        messages = list(reversed(result.scalars().all()))
+        context: list[dict] = []
+        for m in messages:
+            entry: dict[str, Any] = {
+                "role": m.role,
+                "content": redact_text(m.content)[:500],
+            }
+            if m.task_id:
+                entry["task"] = {"id": str(m.task_id)}
+                task = await self.session.get(Task, m.task_id)
+                if task is not None:
+                    entry["task"]["status"] = task.status
+                    entry["task"]["type"] = task.task_type
+            context.append(entry)
+        return context
+
+    async def get(self, task_id: uuid.UUID) -> Task:
+        result = await self.session.execute(
+            select(Task).options(selectinload(Task.targets)).where(Task.id == task_id)
+        )
+        task = result.scalar_one_or_none()
+        if task is None:
+            raise NotFoundError("Task not found.")
+        return task
+
+    async def list(
+        self,
+        *,
+        status: str | None = None,
+        task_type: str | None = None,
+        device_id: uuid.UUID | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[Task], int]:
+        stmt = select(Task)
+        count_stmt = select(func.count(Task.id))
+        if status:
+            stmt = stmt.where(Task.status == status.upper())
+            count_stmt = count_stmt.where(Task.status == status.upper())
+        if task_type:
+            stmt = stmt.where(Task.task_type == task_type.upper())
+            count_stmt = count_stmt.where(Task.task_type == task_type.upper())
+        if device_id:
+            stmt = stmt.join(TaskTarget).where(TaskTarget.device_id == device_id)
+            count_stmt = (
+                count_stmt.join(TaskTarget).where(TaskTarget.device_id == device_id)
+            )
+        total = (await self.session.execute(count_stmt)).scalar_one()
+        result = await self.session.execute(
+            stmt.order_by(Task.created_at.desc()).limit(limit).offset(offset)
+        )
+        return list(result.scalars().all()), total
+
+    async def results(self, task_id: uuid.UUID) -> dict[str, Any]:
+        await self.get(task_id)
+        rows = (
+            await session_results(self.session, task_id)
+        )
+        succeeded = sum(1 for r in rows if r.status == "SUCCESS")
+        failed = sum(1 for r in rows if r.status == "FAILED")
+        return {
+            "task_id": str(task_id),
+            "summary": {
+                "results": len(rows),
+                "succeeded": succeeded,
+                "failed": failed,
+            },
+            "items": [serialize_result(r) for r in rows],
+        }
+
+    async def create_rollback_task(self, source_task_id: uuid.UUID, current_user) -> Task:
+        """Rollback = a new CHANGE task of inverse actions for VERIFIED items
+        that carry rollback metadata (RB-002). Never fake rollback (RB-003)."""
+        from app.core.enums import ChangeItemStatus
+        from app.models.planning import ChangePlan
+
+        source = await self.get(source_task_id)
+        plan = (
+            await self.session.execute(
+                select(ChangePlan)
+                .options(selectinload(ChangePlan.items))
+                .where(ChangePlan.task_id == source.id)
+                .order_by(ChangePlan.version.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if plan is None:
+            raise NetcomplyError(
+                "No plan exists for this task.",
+                code=ErrorCode.TASK_STATE_CONFLICT,
+                http_status=409,
+            )
+        rollback_items = [
+            i
+            for i in plan.items
+            if i.status == ChangeItemStatus.VERIFIED.value and i.rollback_metadata_json
+        ]
+        if not rollback_items:
+            raise NetcomplyError(
+                "No verified changes with a reliable rollback inverse exist for this task.",
+                code=ErrorCode.TASK_STATE_CONFLICT,
+                http_status=409,
+            )
+
+        task = Task(
+            task_type="CHANGE",
+            status=TaskStatus.CREATED.value,
+            original_prompt=f"Rollback of task {source.id}",
+            source="api",
+            requester_id=current_user.id if current_user else None,
+        )
+        self.session.add(task)
+        await self.session.flush()
+        await self.audit.record(
+            AuditEventType.TASK_CREATED,
+            task_id=task.id,
+            metadata={"rollback_of": str(source.id)},
+        )
+
+        validate_transition(TaskStatus(task.status), TaskStatus.INTERPRETING)
+        task.status = TaskStatus.INTERPRETING.value
+        validate_transition(TaskStatus.INTERPRETING, TaskStatus.RESOLVING_TARGETS)
+        task.status = TaskStatus.RESOLVING_TARGETS.value
+
+        seen_devices: set[uuid.UUID] = set()
+        for item in rollback_items:
+            if item.device_id not in seen_devices:
+                seen_devices.add(item.device_id)
+                self.session.add(
+                    TaskTarget(
+                        task_id=task.id,
+                        device_id=item.device_id,
+                        selector_metadata={"rollback_of": str(source.id)},
+                    )
+                )
+        await self.audit.record(
+            AuditEventType.TASK_TARGETS_RESOLVED,
+            task_id=task.id,
+            metadata={"device_ids": [str(d) for d in seen_devices]},
+        )
+
+        validate_transition(TaskStatus.RESOLVING_TARGETS, TaskStatus.PLANNING)
+        task.status = TaskStatus.PLANNING.value
+        for sequence, item in enumerate(rollback_items):
+            rb = item.rollback_metadata_json
+            capability = capability_registry.get(rb["capability"])
+            parameters = {k: v for k, v in rb.items() if k != "capability"}
+            self.session.add(
+                TaskAction(
+                    task_id=task.id,
+                    sequence=sequence,
+                    capability_name=capability.name,
+                    capability_version=capability.version,
+                    parameters_json=parameters,
+                    access_type=capability.access,
+                    risk=capability.risk.value,
+                )
+            )
+        # Planning happens in the runner (fresh state collection).
+        await self.session.commit()
+        self.runner.submit(task.id)
+        return task
+
+    async def cancel(self, task_id: uuid.UUID) -> Task:
+        task = await self.get(task_id)
+        from app.core.enums import TERMINAL_TASK_STATES
+
+        if TaskStatus(task.status) in TERMINAL_TASK_STATES:
+            raise NetcomplyError(
+                "Task is already in a terminal state.",
+                code=ErrorCode.TASK_NOT_CANCELLABLE,
+                http_status=409,
+            )
+        if task.status in {TaskStatus.EXECUTING.value, TaskStatus.PRECHECK.value}:
+            from datetime import UTC, datetime
+
+            task.cancel_requested_at = datetime.now(UTC)
+            await self.session.commit()
+            return task
+        await self._transition(task, TaskStatus.CANCELLED)
+        await self.audit.record(AuditEventType.TASK_CANCELLED, task_id=task.id)
+        await self.session.commit()
+        return task
+
+    async def _transition(self, task: Task, to: TaskStatus) -> None:
+        validate_transition(TaskStatus(task.status), to)
+        task.status = to.value
+        await self.session.flush()
+
+    async def _fail(self, task: Task, exc: NetcomplyError) -> None:
+        from datetime import UTC, datetime
+
+        # Direct assignment: failures may land from any non-terminal state.
+        task.status = TaskStatus.FAILED.value
+        task.error_code = exc.code.value
+        task.error_message = exc.message
+        task.completed_at = datetime.now(UTC)
+        await self.session.commit()
+
+
+async def session_results(session: AsyncSession, task_id: uuid.UUID) -> list[TaskResult]:
+    result = await session.execute(
+        select(TaskResult).where(TaskResult.task_id == task_id).order_by(TaskResult.created_at)
+    )
+    return list(result.scalars().all())
+
+
+def serialize_result(row: TaskResult) -> dict[str, Any]:
+    return {
+        "id": str(row.id),
+        "device_id": str(row.device_id) if row.device_id else None,
+        "action_id": str(row.action_id) if row.action_id else None,
+        "result_type": row.result_type,
+        "status": row.status,
+        "data": row.result_json,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }

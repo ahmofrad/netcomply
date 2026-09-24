@@ -1,0 +1,111 @@
+"""FastAPI application factory."""
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from app.api.v1 import (
+    approvals,
+    audit,
+    auth,
+    capabilities,
+    chat,
+    credentials,
+    devices,
+    executions,
+    tasks,
+    users,
+)
+from app.core.config import get_settings
+from app.core.context import RequestIdMiddleware, get_request_id
+from app.core.errors import ErrorCode, NetcomplyError
+from app.core.logging import configure_logging, get_logger
+from app.execution.runner import get_runner
+
+log = get_logger(__name__)
+
+
+def _error_envelope(code: str, message: str, request: Request, details: dict | None = None) -> dict:
+    return {
+        "error": {
+            "code": code,
+            "message": message,
+            "details": details or {},
+            "request_id": get_request_id(request),
+        }
+    }
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    configure_logging(settings.log_level)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        # ADR-0007: in-process runner; startup reconciliation happens here.
+        runner = get_runner()
+        await runner.start()
+        from app.core.seed import run_seeds
+        from app.database.session import get_sessionmaker
+
+        async with get_sessionmaker()() as session:
+            await run_seeds(session)
+        yield
+        await runner.stop()
+
+    app = FastAPI(title="Netcomply API", version="0.1.0", docs_url="/api/docs", lifespan=lifespan)
+    app.add_middleware(RequestIdMiddleware)
+
+    @app.exception_handler(NetcomplyError)
+    async def netcomply_error_handler(request: Request, exc: NetcomplyError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.http_status,
+            content=_error_envelope(exc.code.value, exc.message, request, exc.details),
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error_handler(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=422,
+            content=_error_envelope(
+                ErrorCode.VALIDATION_FAILED.value,
+                "Request validation failed.",
+                request,
+                {"errors": exc.errors()},
+            ),
+        )
+
+    @app.exception_handler(Exception)
+    async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
+        log.error("unhandled_exception", error=str(exc))  # redaction processor scrubs secrets
+        return JSONResponse(
+            status_code=500,
+            content=_error_envelope(
+                ErrorCode.INTERNAL_ERROR.value, "An internal error occurred.", request
+            ),
+        )
+
+    app.include_router(auth.router, prefix="/api/v1")
+    app.include_router(users.router, prefix="/api/v1")
+    app.include_router(devices.router, prefix="/api/v1")
+    app.include_router(credentials.router, prefix="/api/v1")
+    app.include_router(tasks.router, prefix="/api/v1")
+    app.include_router(approvals.router, prefix="/api/v1")
+    app.include_router(executions.router, prefix="/api/v1")
+    app.include_router(audit.router, prefix="/api/v1")
+    app.include_router(chat.router, prefix="/api/v1")
+    app.include_router(capabilities.router, prefix="/api/v1")
+
+    @app.get("/api/health")
+    async def health() -> dict:
+        return {"status": "ok", "environment": settings.environment}
+
+    return app
+
+
+app = create_app()

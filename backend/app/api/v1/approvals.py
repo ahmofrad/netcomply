@@ -1,0 +1,128 @@
+"""Plan + approval API (API.md §13-§14)."""
+from __future__ import annotations
+
+import uuid
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.approvals.service import ApprovalService
+from app.core.auth import CurrentUser, require
+from app.database.session import get_db
+
+router = APIRouter(prefix="/tasks", tags=["tasks"])
+
+
+class PlanItemOut(BaseModel):
+    id: str
+    device_id: str
+    resource_type: str
+    resource_id: str
+    capability: str
+    before: dict | None
+    proposed: dict
+    prechecks: list[dict]
+    risk: str
+    status: str
+    reason: str
+    rollback: dict | None
+
+
+class PlanOut(BaseModel):
+    id: str
+    task_id: str
+    version: int
+    status: str
+    risk: str
+    expires_at: str
+    summary: dict
+    items: list[PlanItemOut]
+
+
+class ApprovalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    plan_version: int = Field(ge=1)
+    comment: str | None = Field(default=None, max_length=2000)
+
+
+class ApprovalOut(BaseModel):
+    task_id: str
+    plan_version: int
+    decision: str
+    created_at: str
+
+
+@router.get("/{task_id}/plan", response_model=PlanOut)
+async def get_plan(
+    task_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("task.read")),
+):
+    service = ApprovalService(session)
+    plan = await service.get_current_plan(task_id)
+    return PlanOut(
+        id=str(plan.id),
+        task_id=str(plan.task_id),
+        version=plan.version,
+        status=plan.status,
+        risk=plan.risk,
+        expires_at=plan.expires_at.isoformat(),
+        summary=plan.summary_json,
+        items=[
+            PlanItemOut(
+                id=str(i.id),
+                device_id=str(i.device_id),
+                resource_type=i.resource_type,
+                resource_id=i.resource_id,
+                capability=i.capability_name,
+                before=i.before_state_json,
+                proposed=i.proposed_state_json,
+                prechecks=i.prechecks_json,
+                risk=i.risk,
+                status=i.status,
+                reason=i.reason,
+                rollback=i.rollback_metadata_json,
+            )
+            for i in plan.items
+        ],
+    )
+
+
+@router.post("/{task_id}/approve", response_model=ApprovalOut)
+async def approve_task(
+    task_id: uuid.UUID,
+    payload: ApprovalRequest,
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("task.approve")),
+):
+    service = ApprovalService(session)
+    approval = await service.approve(
+        task_id, plan_version=payload.plan_version, comment=payload.comment, approver_id=current.id
+    )
+    return ApprovalOut(
+        task_id=str(approval.task_id),
+        plan_version=approval.plan_version,
+        decision=approval.decision,
+        created_at=approval.created_at.isoformat(),
+    )
+
+
+@router.post("/{task_id}/reject", response_model=ApprovalOut)
+async def reject_task(
+    task_id: uuid.UUID,
+    payload: ApprovalRequest,
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("task.approve")),
+):
+    service = ApprovalService(session)
+    approval = await service.reject(
+        task_id, plan_version=payload.plan_version, comment=payload.comment, approver_id=current.id
+    )
+    return ApprovalOut(
+        task_id=str(approval.task_id),
+        plan_version=approval.plan_version,
+        decision=approval.decision,
+        created_at=approval.created_at.isoformat(),
+    )

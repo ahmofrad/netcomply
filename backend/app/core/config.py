@@ -1,0 +1,51 @@
+"""Application configuration via environment variables (12-factor)."""
+from __future__ import annotations
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="NETCOMPLY_", env_file=".env", extra="ignore")
+
+    environment: str = "development"
+    log_level: str = "INFO"
+
+    database_url: str = "postgresql+asyncpg://netcomply:netcomply@localhost:5432/netcomply"
+    database_url_sync: str = "postgresql+psycopg2://netcomply:netcomply@localhost:5432/netcomply"
+
+    # Fernet key for the local encrypted secret provider. Must be provided
+    # outside the database (env var / mounted secret). Generate with:
+    #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    secret_encryption_key: str = ""
+
+    ai_provider: str = "mock"  # mock | openai
+    ai_api_key: str = ""  # NETCOMPLY_AI_API_KEY; never logged or serialized
+    ai_base_url: str = "https://api.openai.com/v1"
+    ai_model: str = "gpt-4o-mini"
+    ai_timeout_seconds: int = 30
+
+    # Auth (SECURITY.md §5). Required everywhere except explicit dev mode.
+    auth_required: bool = True
+    jwt_secret: str = ""  # NETCOMPLY_JWT_SECRET, outside the DB
+    jwt_ttl_minutes: int = 720
+    admin_username: str = "admin"
+    admin_password: str = ""  # NETCOMPLY_ADMIN_PASSWORD; dev default below
+    rate_limit_per_minute: int = 60
+
+    max_global_concurrency: int = 10
+    write_plan_ttl_minutes: int = 30
+    device_lock_ttl_seconds: int = 300
+
+    ssh_connect_timeout_seconds: int = 15
+    ssh_command_timeout_seconds: int = 60
+
+    @property
+    def is_development(self) -> bool:
+        return self.environment == "development"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

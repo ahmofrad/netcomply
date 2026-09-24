@@ -1,0 +1,658 @@
+# Netcomply Device Driver Architecture
+
+## 1. Purpose
+
+Device drivers isolate vendor-specific network behavior from the rest of Netcomply.
+
+The core application should work with normalized capabilities and normalized data.
+
+It should not need to know whether a Cisco IOS-XE switch uses:
+
+```text
+show interfaces status
+```
+
+or whether another vendor requires an API request or NETCONF RPC.
+
+---
+
+## 2. Architectural Model
+
+```text
+Task
+ ↓
+Capability
+ ↓
+Planner
+ ↓
+Execution Engine
+ ↓
+Device Driver
+ ↓
+Transport
+ ↓
+Device
+```
+
+Examples:
+
+```text
+interface.list
+  ↓
+CiscoIOSDriver
+  ↓
+SSHTransport
+```
+
+Future:
+
+```text
+firewall.policy.list
+  ↓
+FortiGateDriver
+  ↓
+RESTTransport
+```
+
+---
+
+## 3. Driver Responsibilities
+
+A driver is responsible for:
+
+- platform-specific connectivity expectations,
+- supported capability declaration,
+- command/API generation,
+- raw response handling,
+- parsing,
+- normalization,
+- platform-specific pre-check helpers,
+- platform-specific verification,
+- error translation.
+
+A driver is not responsible for:
+
+- user authentication,
+- RBAC,
+- approval policy,
+- global task state,
+- AI interpretation,
+- cross-device orchestration.
+
+---
+
+## 4. Driver Interface
+
+Conceptual Python interface:
+
+```python
+class DeviceDriver:
+    platform: str
+
+    def supported_capabilities(self) -> set[str]:
+        ...
+
+    async def open(self) -> None:
+        ...
+
+    async def close(self) -> None:
+        ...
+
+    async def get_facts(self):
+        ...
+
+    async def execute_capability(
+        self,
+        capability: str,
+        parameters: dict,
+        context: ExecutionContext,
+    ):
+        ...
+```
+
+A more explicit approach may use capability-specific methods:
+
+```python
+class DeviceDriver:
+    async def get_facts(self): ...
+    async def list_interfaces(self, filters): ...
+    async def get_interface(self, interface): ...
+    async def shutdown_interface(self, interface): ...
+    async def no_shutdown_interface(self, interface): ...
+```
+
+Either approach is acceptable if higher application layers remain capability-driven.
+
+---
+
+## 5. Transport Abstraction
+
+Transport and vendor logic should remain separable.
+
+Potential transports:
+
+```text
+SSH
+REST
+NETCONF
+RESTCONF
+gNMI
+```
+
+Conceptual interface:
+
+```python
+class Transport:
+    async def connect(self): ...
+    async def close(self): ...
+```
+
+SSH specialization:
+
+```python
+class CliTransport(Transport):
+    async def send_command(self, command: str): ...
+    async def send_config(self, commands: list[str]): ...
+```
+
+---
+
+## 6. Cisco IOS/IOS-XE v0.1 Driver
+
+Initial platform identifiers should be explicit.
+
+Example:
+
+```text
+vendor: cisco
+platform: ios
+platform: iosxe
+```
+
+Avoid one ambiguous `"cisco"` platform field for all products because future support may include:
+
+```text
+ios
+iosxe
+nxos
+asa
+ftd
+```
+
+with materially different behavior.
+
+---
+
+## 7. Connection Lifecycle
+
+Recommended sequence:
+
+```text
+Load device
+  ↓
+Load credential reference
+  ↓
+Resolve secret (password + optional enable_secret)
+  ↓
+Construct transport
+  ↓
+Validate host key against device_host_keys (TOFU, SECURITY.md §10.1)
+  ↓
+Connect
+  ↓
+Detect/confirm prompt
+  ↓
+Privilege-escalate via enable_secret when configured and required
+  ↓
+Run capability
+  ↓
+Close session
+```
+
+Host-key rules for v0.1:
+
+- First successful connection stores the fingerprint (`device_host_keys`, DATA_MODEL.md §9.1) and emits `device.host_key_enrolled`.
+- A changed fingerprint fails the connection with `HOST_KEY_MISMATCH`; drivers must not auto-overwrite stored fingerprints.
+- Re-enrollment is an explicit administrative API action (API.md §9.7).
+
+Privilege escalation:
+
+- If the credential profile carries an `enable_secret` and the session lands below privileged level, the driver escalates before running privileged commands.
+- The enable secret is decrypted only immediately before use and never logged (SECURITY.md §8).
+
+For batches, persistent pooled connections may be introduced later.
+
+---
+
+## 8. Normalization
+
+Raw Cisco data must be normalized.
+
+Example raw:
+
+```text
+Gi1/0/15  User-Desk  notconnect 100 auto auto 10/100/1000BaseTX
+```
+
+Normalized:
+
+```json
+{
+  "name": "GigabitEthernet1/0/15",
+  "short_name": "Gi1/0/15",
+  "description": "User-Desk",
+  "admin_status": "up",
+  "oper_status": "down",
+  "mode": "access",
+  "access_vlan": 100
+}
+```
+
+Application code outside the driver/parser layer should consume the normalized form.
+
+---
+
+## 9. Parsing Strategy
+
+v0.1 decision:
+
+- **Primary:** TextFSM with the `ntc-templates` library for common Cisco IOS/IOS-XE show commands.
+- **Fallback:** hand-rolled, driver-local parsers only where no suitable template exists or the template is demonstrably wrong. Every hand-rolled parser needs fixture-driven regression tests (TESTING.md §9).
+- **Not used as primary parser:** Genie/pyATS (heavy dependency for the initial slice) and LLM-based parsing.
+
+If ecosystem maturity justifies it later, Genie/pyATS may be introduced per-command without changing the normalized output models.
+
+Do not use an LLM as the primary parser for deterministic network command output. An LLM may help summarize already-parsed results, but parser correctness must remain testable.
+
+---
+
+## 10. Interface Identifier Normalization
+
+Cisco may represent the same interface as:
+
+```text
+Gi1/0/15
+GigabitEthernet1/0/15
+```
+
+The driver should normalize interface identifiers.
+
+Recommended normalized record:
+
+```json
+{
+  "name": "GigabitEthernet1/0/15",
+  "short_name": "Gi1/0/15"
+}
+```
+
+Input matching should detect ambiguity.
+
+Never silently guess if:
+
+```text
+Gi1/0/1
+```
+
+could map to multiple resources due to stack/member context or parsing issues.
+
+---
+
+## 11. Device Facts
+
+`device.get_facts` should ideally gather:
+
+```text
+hostname
+vendor
+platform
+model
+serial_number
+os_version
+uptime
+stack information
+```
+
+A connectivity test may also call `device.get_facts`.
+
+---
+
+## 12. Read Capability Implementation
+
+Example `interface.list` sequence on Cisco IOS/IOS-XE may use multiple commands:
+
+```text
+show interfaces status
+show interfaces switchport
+show etherchannel summary
+show cdp neighbors
+show lldp neighbors
+```
+
+Netcomply may need to combine data from several commands to derive:
+
+```text
+mode
+port-channel membership
+neighbor
+uplink likelihood
+```
+
+The driver should expose one normalized result, not force upper layers to join raw command outputs.
+
+---
+
+## 13. Write Capability Implementation
+
+Example `interface.shutdown`:
+
+Possible configuration sequence:
+
+```text
+configure terminal
+interface GigabitEthernet1/0/15
+shutdown
+end
+```
+
+The exact sequence belongs in the driver implementation, not in an AI prompt.
+
+Before execution, the planner/safety layer should already have approved the normalized change.
+
+---
+
+## 14. Verification
+
+After configuration, the driver should query state again.
+
+For `interface.shutdown`:
+
+```text
+Expected:
+admin_status == down
+```
+
+Command acceptance alone is not enough.
+
+Verification failures must be returned separately from transport failures.
+
+---
+
+## 15. Error Translation
+
+Drivers should translate low-level exceptions into normalized application errors.
+
+Examples:
+
+```text
+DEVICE_UNREACHABLE
+AUTHENTICATION_FAILED
+HOST_KEY_MISMATCH
+COMMAND_TIMEOUT
+COMMAND_REJECTED
+PARSING_FAILED
+CAPABILITY_UNSUPPORTED
+VERIFICATION_FAILED
+```
+
+Preserve detailed diagnostic information internally but return safe messages to users.
+
+---
+
+## 16. Configuration Mode Safety
+
+The driver should use a predictable config-mode lifecycle.
+
+Requirements:
+
+- do not leave sessions stuck in configuration mode,
+- handle privilege escalation intentionally,
+- handle prompt changes,
+- cleanly close sessions,
+- detect failed/invalid commands,
+- never continue blindly after a configuration error.
+
+---
+
+## 17. Idempotency
+
+Drivers should support capability-level idempotency.
+
+Example:
+
+```text
+interface.shutdown
+```
+
+If current state is already:
+
+```text
+admin_status = down
+```
+
+the driver/control plane should return:
+
+```text
+NO_CHANGE
+```
+
+rather than applying redundant configuration.
+
+---
+
+## 18. Rollback
+
+Rollback behavior belongs partly to capability semantics and partly to driver implementation.
+
+For simple interface changes:
+
+```text
+shutdown
+↔
+no shutdown
+```
+
+For complex configuration, a future driver may need:
+
+- checkpoint,
+- candidate configuration,
+- configuration replace,
+- saved pre-change configuration.
+
+Drivers must not claim rollback support unless it is implemented and tested.
+
+---
+
+## 19. Session Reuse
+
+Initial implementation may use one session per task/device.
+
+Future optimization may introduce:
+
+- connection pooling,
+- worker-local session reuse,
+- bounded concurrency.
+
+Security and correctness take precedence over connection optimization.
+
+---
+
+## 20. Multi-Device Execution
+
+The execution engine, not the driver, controls parallelism.
+
+Driver methods operate against one device context.
+
+This separation enables:
+
+```text
+10 devices
+→ execution engine schedules workers
+→ each worker invokes driver
+```
+
+A driver should not internally fan out to arbitrary devices.
+
+---
+
+## 21. Driver Capability Declaration
+
+Each driver should explicitly declare support.
+
+Example:
+
+```python
+SUPPORTED_CAPABILITIES = {
+    "device.get_facts",
+    "device.get_config",
+    "interface.list",
+    "interface.get",
+    "interface.shutdown",
+    "interface.no_shutdown",
+    "interface.set_description",
+    "config.backup",
+    "cli.show",
+}
+```
+
+If a capability is absent, Netcomply returns:
+
+```text
+UNSUPPORTED_CAPABILITY
+```
+
+No fallback guessing.
+
+---
+
+## 22. Driver Directory Structure
+
+Recommended:
+
+```text
+backend/app/devices/
+├── base/
+│   ├── driver.py
+│   ├── transport.py
+│   ├── exceptions.py
+│   └── models.py
+│
+├── transports/
+│   ├── ssh.py
+│   ├── rest.py
+│   └── netconf.py
+│
+└── cisco_ios/
+    ├── driver.py
+    ├── capabilities/
+    │   ├── device.py
+    │   └── interface.py
+    ├── parsers/
+    ├── commands.py
+    └── tests/
+```
+
+---
+
+## 23. Driver Test Strategy
+
+### Unit tests
+
+Mock transport output.
+
+Test:
+
+- parser behavior,
+- normalization,
+- capability command generation,
+- error handling.
+
+### Integration tests
+
+Use lab devices or emulators.
+
+Validate:
+
+- authentication,
+- commands,
+- prompt handling,
+- configuration mode,
+- verification.
+
+### Regression fixtures
+
+Store sanitized device outputs as fixtures.
+
+Example:
+
+```text
+tests/fixtures/cisco_iosxe/
+├── show_version.txt
+├── show_interfaces_status.txt
+├── show_interfaces_switchport.txt
+└── show_etherchannel_summary.txt
+```
+
+### Safety rule
+
+Automated CI must never run destructive integration tests against production inventory.
+
+---
+
+## 24. Adding a New Driver
+
+Checklist:
+
+```text
+[ ] Define vendor/platform identifiers
+[ ] Implement transport choice
+[ ] Implement device facts
+[ ] Declare supported capabilities
+[ ] Implement required parsers
+[ ] Normalize outputs
+[ ] Implement pre-check helpers
+[ ] Implement write operations
+[ ] Implement verification
+[ ] Implement normalized errors
+[ ] Add unit fixtures
+[ ] Add integration tests
+[ ] Update CAPABILITIES.md support matrix
+[ ] Update documentation
+```
+
+---
+
+## 25. Future FortiGate Driver
+
+A future FortiGate driver may use REST API rather than SSH.
+
+This should not require core architecture changes.
+
+Example:
+
+```text
+Capability:
+firewall.address.list
+
+Driver:
+FortiGateDriver
+
+Transport:
+RESTTransport
+```
+
+The Netcomply task, planning, approval, execution, and audit layers remain unchanged.
+
+---
+
+## 26. UI Relationship
+
+The device inventory and task views represented in:
+
+```text
+.\designs\mockups
+```
+
+must display normalized device information.
+
+The frontend should not need to understand the difference between Cisco raw CLI and future vendor API output.

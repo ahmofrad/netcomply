@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Netcomply — Devices</title><link rel="stylesheet" href="styles.css"></head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <a class="brand" href="chat.html"><div class="logo">N</div><span>Netcomply</span></a>
+    <nav class="nav">
+      <a href="chat.html"><span class="ico" aria-hidden="true">&#128172;</span><span class="label">Chat</span></a>
+      <a class="active" href="devices.html"><span class="ico" aria-hidden="true">&#9635;</span><span class="label">Devices</span></a>
+      <a href="tasks.html"><span class="ico" aria-hidden="true">&#9745;</span><span class="label">Tasks</span></a>
+      <a href="approval.html"><span class="ico" aria-hidden="true">&#10003;</span><span class="label">Approvals</span></a>
+      <a href="history.html"><span class="ico" aria-hidden="true">&#9719;</span><span class="label">History</span></a>
+    </nav>
+    <div class="sidebar-bottom">
+      <a href="#" class="small settings-label">&#9881; Settings</a>
+      <div class="user-card"><div class="avatar">JD</div><div class="user-meta">John Doe<small>Network Engineer</small></div></div>
+    </div>
+  </aside>
+  <main class="main">
+    <div class="topbar">
+      <div class="title"><h1>Devices</h1><p>Manage your network inventory.</p></div>
+      <button class="btn btn-primary" onclick="location.href='add-device.html'">+ Add Device</button>
+    </div>
+    <section class="card panel">
+      <div class="toolbar">
+        <input class="input" placeholder="Search devices..." aria-label="Search devices">
+        <select class="select" aria-label="Site filter"><option>All Sites</option><option>HQ</option><option>Branch</option></select>
+        <select class="select" aria-label="Role filter"><option>All Roles</option><option>Access</option><option>Core</option></select>
+        <select class="select" aria-label="Status filter"><option>All Statuses</option><option>Reachable</option><option>Unreachable</option><option>Unknown</option></select>
+      </div>
+      <div class="table-wrap" style="margin-top:16px">
+        <table class="table">
+          <thead><tr><th>Hostname</th><th>IP Address</th><th>Vendor</th><th>Type</th><th>Site</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>
+            <tr class="rowlink" onclick="location.href='device-detail.html'"><td class="link">SW-HQ-01</td><td class="mono">10.10.1.11</td><td>Cisco</td><td>Switch</td><td>HQ</td><td>Access</td><td><span class="status green">Reachable</span></td><td>&#183;&#183;&#183;</td></tr>
+            <tr class="rowlink" onclick="location.href='device-detail.html'"><td class="link">SW-HQ-02</td><td class="mono">10.10.1.12</td><td>Cisco</td><td>Switch</td><td>HQ</td><td>Access</td><td><span class="status green">Reachable</span></td><td>&#183;&#183;&#183;</td></tr>
+            <tr class="rowlink" onclick="location.href='device-detail.html'"><td class="link">SW-BR-01</td><td class="mono">10.20.1.11</td><td>Cisco</td><td>Switch</td><td>Branch</td><td>Access</td><td><span class="status red">Unreachable</span></td><td>&#183;&#183;&#183;</td></tr>
+            <tr class="rowlink" onclick="location.href='device-detail.html'"><td class="link">SW-BR-02</td><td class="mono">10.20.1.12</td><td>Cisco</td><td>Switch</td><td>Branch</td><td>Access</td><td><span class="status grey">Unknown</span></td><td>&#183;&#183;&#183;</td></tr>
+            <tr class="rowlink" onclick="location.href='device-detail.html'"><td class="link">SW-CORE-01 <span class="tagchip">protected</span></td><td class="mono">10.10.0.2</td><td>Cisco</td><td>Switch</td><td>HQ</td><td>Core</td><td><span class="status green">Reachable</span></td><td>&#183;&#183;&#183;</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Empty state (shown when no devices match or inventory is empty) -->
+      <div class="empty" hidden>
+        <div aria-hidden="true" style="font-size:28px">&#9635;</div>
+        <h3>No devices found</h3>
+        <p>Add your first Cisco switch to start running tasks.</p>
+        <button class="btn btn-primary">+ Add Device</button>
+      </div>
+
+      <div class="pagination"><button class="page" aria-label="Previous page">&lsaquo;</button><button class="page active">1</button><button class="page">2</button><button class="page" aria-label="Next page">&rsaquo;</button></div>
+    </section>
+  </main>
+</div>
+</body>
+</html>

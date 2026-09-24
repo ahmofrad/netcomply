@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Netcomply — Add Device</title><link rel="stylesheet" href="styles.css"></head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <a class="brand" href="chat.html"><div class="logo">N</div><span>Netcomply</span></a>
+    <nav class="nav">
+      <a href="chat.html"><span class="ico" aria-hidden="true">&#128172;</span><span class="label">Chat</span></a>
+      <a class="active" href="devices.html"><span class="ico" aria-hidden="true">&#9635;</span><span class="label">Devices</span></a>
+      <a href="tasks.html"><span class="ico" aria-hidden="true">&#9745;</span><span class="label">Tasks</span></a>
+      <a href="approval.html"><span class="ico" aria-hidden="true">&#10003;</span><span class="label">Approvals</span></a>
+      <a href="history.html"><span class="ico" aria-hidden="true">&#9719;</span><span class="label">History</span></a>
+    </nav>
+    <div class="sidebar-bottom">
+      <a href="#" class="small settings-label">&#9881; Settings</a>
+      <div class="user-card"><div class="avatar">JD</div><div class="user-meta">John Doe<small>Network Engineer</small></div></div>
+    </div>
+  </aside>
+  <main class="main">
+    <a href="devices.html" class="small muted">&larr; Back to Devices</a>
+    <div class="topbar" style="margin-top:10px">
+      <div class="title"><h1>Add Device</h1><p>Register a Cisco IOS / IOS-XE switch for management.</p></div>
+    </div>
+    <div class="card panel" style="max-width:760px">
+      <form>
+        <div class="form-row">
+          <label class="field">Hostname
+            <input class="input" placeholder="SW-ACCESS-01">
+            <span class="hint">Must be unique (case-insensitive). Used when you target devices in chat.</span>
+          </label>
+          <label class="field">Management IP / FQDN
+            <input class="input" placeholder="10.10.2.11">
+            <span class="hint">Must be unique in this environment.</span>
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="field">Vendor
+            <select class="select"><option>Cisco</option></select>
+          </label>
+          <label class="field">Platform
+            <select class="select"><option>IOS-XE</option><option>IOS</option></select>
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="field">Device type
+            <select class="select"><option>Switch</option></select>
+          </label>
+          <label class="field">SSH port
+            <input class="input" type="number" value="22">
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="field">Credential profile
+            <select class="select"><option>Cisco Production RW</option><option>Cisco Read-Only</option></select>
+            <span class="hint">Passwords live in the credential profile; they are never stored on the device record.</span>
+          </label>
+          <label class="field">Site
+            <input class="input" placeholder="HQ">
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="field">Role
+            <select class="select"><option>Access</option><option>Distribution</option><option>Core</option></select>
+          </label>
+          <label class="field">Tags
+            <input class="input" placeholder="production, building-a">
+          </label>
+        </div>
+        <label class="field">
+          <span><input type="checkbox" style="margin-right:8px">Protected device</span>
+          <span class="hint">Protected devices are never modified by write tasks in this release. Use for core/uplink-heavy switches.</span>
+        </label>
+
+        <div class="infobox">On first connection, Netcomply records the device&rsquo;s SSH host key fingerprint (trust on first use). Later key changes stop connectivity and require explicit re-enrollment.</div>
+
+        <div class="approval-actions">
+          <button class="btn btn-secondary" type="button">Test connectivity</button>
+          <button class="btn btn-primary" type="button" onclick="location.href='device-detail.html'">Save device</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Example inline error state after a failed connectivity test -->
+    <div class="card panel" style="max-width:760px;margin-top:18px" hidden>
+      <h2 style="margin-top:0;font-size:18px">Connectivity test</h2>
+      <div class="errorbox"><b>Authentication failed.</b> The device rejected the credentials in profile &ldquo;Cisco Production RW&rdquo;. Verify the profile or the automation account on the device.</div>
+    </div>
+  </main>
+</div>
+</body>
+</html>

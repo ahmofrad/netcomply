@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Netcomply — Task Complete</title><link rel="stylesheet" href="styles.css"></head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <a class="brand" href="chat.html"><div class="logo">N</div><span>Netcomply</span></a>
+    <nav class="nav">
+      <a href="chat.html"><span class="ico" aria-hidden="true">&#128172;</span><span class="label">Chat</span></a>
+      <a href="devices.html"><span class="ico" aria-hidden="true">&#9635;</span><span class="label">Devices</span></a>
+      <a class="active" href="tasks.html"><span class="ico" aria-hidden="true">&#9745;</span><span class="label">Tasks</span></a>
+      <a href="approval.html"><span class="ico" aria-hidden="true">&#10003;</span><span class="label">Approvals</span></a>
+      <a href="history.html"><span class="ico" aria-hidden="true">&#9719;</span><span class="label">History</span></a>
+    </nav>
+    <div class="sidebar-bottom">
+      <a href="#" class="small settings-label">&#9881; Settings</a>
+      <div class="user-card"><div class="avatar">JD</div><div class="user-meta">John Doe<small>Network Engineer</small></div></div>
+    </div>
+  </aside>
+  <main class="main">
+    <div class="topbar">
+      <div class="title"><h1>Task #T-1007 <span class="status amber">Partial</span></h1></div>
+      <div class="small muted">Started <b>10:28</b>&nbsp;&nbsp; Completed <b>10:32</b></div>
+    </div>
+    <div class="card panel">
+      <div class="tabs"><span class="tab active">Overview</span><span class="tab">Plan</span><span class="tab">Devices (5)</span><span class="tab">Changes (12)</span><span class="tab">Logs</span></div>
+      <div class="section-title"><h2>Summary</h2></div>
+      <div class="summary-row">
+        <div class="summary-box"><strong>5</strong><small>Devices targeted</small></div>
+        <div class="summary-box"><strong class="success-text">8</strong><small>Successful</small></div>
+        <div class="summary-box"><strong class="danger-text">1</strong><small>Failed</small></div>
+        <div class="summary-box"><strong>2m 14s</strong><small>Execution time</small></div>
+      </div>
+      <div class="grid grid-3" style="margin-top:18px">
+        <div><div class="small muted">Type</div><b>Change</b></div>
+        <div><div class="small muted">Requested by</div><b>John Doe</b></div>
+        <div><div class="small muted">Approved by</div><b>Jane Smith (plan v3)</b></div>
+      </div>
+
+      <div class="warnbox"><b>Completed with errors.</b> 8 of 12 changes verified. 1 failed, 1 skipped (stale), 2 blocked by safety checks. All outcomes are preserved below and in History.</div>
+
+      <div class="section-title"><h2>Change Results</h2><button class="btn btn-secondary">Download Report</button></div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>Device</th><th>Interface</th><th>Result</th><th>Details</th></tr></thead>
+          <tbody>
+            <tr><td>SW-HQ-01</td><td>Gi1/0/15</td><td><span class="status green">Verified</span></td><td>admin up &rarr; down, verified</td></tr>
+            <tr><td>SW-HQ-01</td><td>Gi1/0/23</td><td><span class="status green">Verified</span></td><td>admin up &rarr; down, verified</td></tr>
+            <tr><td>SW-HQ-02</td><td>Gi1/0/7</td><td><span class="status green">Verified</span></td><td>admin up &rarr; down, verified</td></tr>
+            <tr><td>SW-HQ-02</td><td>Gi1/0/48</td><td><span class="status red">Blocked</span></td><td>Safety: trunk uplink &mdash; not executed</td></tr>
+            <tr><td>SW-BR-01</td><td>Gi1/0/12</td><td><span class="status red">Failed</span></td><td>SSH authentication failed</td></tr>
+            <tr><td>SW-BR-02</td><td>Gi1/0/19</td><td><span class="status grey">Skipped</span></td><td>Stale: port connected after plan was made</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="approval-actions">
+        <button class="btn btn-secondary">Retry failed item</button>
+      </div>
+    </div>
+  </main>
+</div>
+</body>
+</html>

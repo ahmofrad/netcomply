@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Netcomply — Chat</title><link rel="stylesheet" href="styles.css"></head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <a class="brand" href="chat.html"><div class="logo">N</div><span>Netcomply</span></a>
+    <nav class="nav">
+      <a class="active" href="chat.html"><span class="ico" aria-hidden="true">&#128172;</span><span class="label">Chat</span></a>
+      <a href="devices.html"><span class="ico" aria-hidden="true">&#9635;</span><span class="label">Devices</span></a>
+      <a href="tasks.html"><span class="ico" aria-hidden="true">&#9745;</span><span class="label">Tasks</span></a>
+      <a href="approval.html"><span class="ico" aria-hidden="true">&#10003;</span><span class="label">Approvals</span></a>
+      <a href="history.html"><span class="ico" aria-hidden="true">&#9719;</span><span class="label">History</span></a>
+    </nav>
+    <div class="sidebar-bottom">
+      <a href="#" class="small settings-label">&#9881; Settings</a>
+      <div class="user-card"><div class="avatar">JD</div><div class="user-meta">John Doe<small>Network Engineer</small></div></div>
+    </div>
+  </aside>
+  <main class="main">
+    <div class="chat-wrap">
+      <section class="hero">
+        <h1>Good morning, John</h1>
+        <p>What do you want to do with your network?</p>
+      </section>
+      <div class="quick-actions">
+        <div class="card quick"><div aria-hidden="true">&#129513;</div><h3>Find unused ports</h3><p>Check for access ports that are down and plan a safe shutdown.</p></div>
+        <div class="card quick"><div aria-hidden="true">&#128187;</div><h3>Show device info</h3><p>Get facts, version, and configuration details.</p></div>
+        <div class="card quick"><div aria-hidden="true">&#128736;</div><h3>Run a custom command</h3><p>Execute approved show commands across multiple devices.</p></div>
+      </div>
+
+      <div class="msg user"><div class="avatar">JD</div><div class="bubble">Show me down interfaces on SW-HQ-01.</div></div>
+      <div class="msg"><div class="logo" aria-hidden="true">N</div><div class="bubble">
+        <b>Task T-1006</b> &mdash; <span class="status green">Success</span>
+        <p class="small muted" style="margin:6px 0">interface.list on SW-HQ-01 &middot; 48 interfaces checked &middot; 3 matched</p>
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>Interface</th><th>Description</th><th>Admin</th><th>Oper</th><th>VLAN</th></tr></thead>
+          <tbody>
+            <tr><td>Gi1/0/15</td><td>User desk</td><td>up</td><td>down</td><td>100</td></tr>
+            <tr><td>Gi1/0/23</td><td>&mdash;</td><td>up</td><td>down</td><td>100</td></tr>
+            <tr><td>Gi1/0/31</td><td>Printer</td><td>up</td><td>down</td><td>120</td></tr>
+          </tbody>
+        </table></div>
+        <p class="small muted" style="margin:8px 0 0"><a class="link" href="completed.html">View task details &rarr;</a></p>
+      </div></div>
+
+      <div class="chat-input">
+        <input class="input" value="Shutdown Gi1/0/15 and Gi1/0/23 on SW-HQ-01" aria-label="Network request">
+        <button class="btn btn-primary" onclick="location.href='approval.html'" aria-label="Send">&#8594;</button>
+      </div>
+      <div class="chips">
+        <span class="chip">Show down interfaces on HQ switches</span>
+        <span class="chip">Backup configs for all switches</span>
+        <span class="chip">Run show spanning-tree vlan 200 on SW01-SW05</span>
+      </div>
+      <div class="hint">Tip: You can ask for reports, run one-time tasks, or get device information. Write requests always produce a reviewable plan first.</div>
+    </div>
+  </main>
+</div>
+</body>
+</html>

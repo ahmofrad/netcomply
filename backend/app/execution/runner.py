@@ -1,0 +1,470 @@
+"""In-process async TaskRunner (ADR-0007).
+
+HTTP handlers create/transition tasks and submit IDs; the runner owns all
+long-running network work. Runs inside the backend process behind this
+abstraction so a queue/worker model can replace it later without API changes.
+"""
+from __future__ import annotations
+
+import asyncio
+import uuid
+from datetime import UTC, datetime
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.audit.service import AuditService
+from app.core.config import get_settings
+from app.core.enums import (
+    TERMINAL_TASK_STATES,
+    AuditEventType,
+    CapabilityResultStatus,
+    TaskStatus,
+    TaskType,
+)
+from app.core.errors import NetcomplyError
+from app.core.logging import get_logger
+from app.database.session import get_sessionmaker
+from app.devices.connect import open_device_driver
+from app.execution.executor import execute_read_capability
+from app.models.chat import TaskResult
+from app.models.inventory import Device
+from app.models.tasks import Task, TaskAction, TaskTarget
+from app.tasks.state import validate_transition
+
+log = get_logger(__name__)
+
+
+class TaskRunner:
+    def __init__(self) -> None:
+        # Sessionmaker and asyncio primitives are bound in start(), never in
+        # __init__: tests run one event loop + database per test.
+        self._sessionmaker: async_sessionmaker[AsyncSession] | None = None
+        # Queue items: (task_id, execution_id). execution_id=None → pipeline
+        # work (read execution / change planning); otherwise execution of an
+        # approved plan.
+        self._queue: asyncio.Queue[tuple[uuid.UUID, uuid.UUID | None]] | None = None
+        self._workers: list[asyncio.Task] = []
+        self._device_semaphore: asyncio.Semaphore | None = None
+
+    async def start(self) -> None:
+        self._sessionmaker = get_sessionmaker()
+        self._queue = asyncio.Queue()
+        self._device_semaphore = asyncio.Semaphore(get_settings().max_global_concurrency)
+        await self.reconcile_interrupted()
+        worker_count = max(1, min(4, get_settings().max_global_concurrency))
+        queue = self._queue
+        for i in range(worker_count):
+            self._workers.append(
+                asyncio.create_task(self._worker(queue), name=f"task-runner-{i}")
+            )
+        log.info("task_runner_started", workers=worker_count)
+
+    async def stop(self) -> None:
+        for w in self._workers:
+            w.cancel()
+        await asyncio.gather(*self._workers, return_exceptions=True)
+        self._workers.clear()
+        self._queue = None
+        self._device_semaphore = None
+        self._sessionmaker = None
+
+    def submit(self, task_id: uuid.UUID, execution_id: uuid.UUID | None = None) -> None:
+        if self._queue is None:
+            log.error("task_submitted_before_runner_start", task_id=str(task_id))
+            return
+        self._queue.put_nowait((task_id, execution_id))
+
+    # ------------------------------------------------------------ internals
+
+    async def _worker(self, queue: asyncio.Queue[tuple[uuid.UUID, uuid.UUID | None]]) -> None:
+        while True:
+            task_id, execution_id = await queue.get()
+            try:
+                await self._run_task(task_id, execution_id)
+            except Exception as exc:  # runner must never die on a bad task
+                log.error(
+                    "task_runner_unhandled",
+                    task_id=str(task_id),
+                    execution_id=str(execution_id) if execution_id else None,
+                    error=str(exc),
+                )
+            finally:
+                queue.task_done()
+
+    async def _run_task(self, task_id: uuid.UUID, execution_id: uuid.UUID | None) -> None:
+        assert self._sessionmaker is not None
+        async with self._sessionmaker() as session:
+            if execution_id is not None:
+                from app.core.enums import ExecutionStatus
+                from app.execution.service import ExecutionEngine
+                from app.models.execution import Execution
+
+                execution = await session.get(Execution, execution_id)
+                if execution is not None:
+                    try:
+                        await ExecutionEngine(session).run(execution)
+                    except Exception as exc:
+                        # Never leave task/execution stuck on an unexpected
+                        # engine error (REL-004/partial-failure model).
+                        log.error(
+                            "execution_unhandled_error",
+                            execution_id=str(execution_id),
+                            error=str(exc),
+                        )
+                        execution.status = ExecutionStatus.FAILED.value
+                        execution.error_code = "INTERNAL_ERROR"
+                        execution.error_message = "Unexpected execution engine error."
+                        execution.finished_at = datetime.now(UTC)
+                        task = await session.get(Task, execution.task_id)
+                        if task is not None:
+                            task.status = TaskStatus.FAILED.value
+                            task.error_code = "INTERNAL_ERROR"
+                            task.error_message = "Unexpected execution engine error."
+                            task.completed_at = datetime.now(UTC)
+                        await session.commit()
+                return
+            task = await session.get(Task, task_id)
+            if task is None:
+                return
+            if task.status in TERMINAL_TASK_STATES:
+                return
+            if task.task_type == TaskType.OBSERVE.value:
+                await self._run_observe_task(session, task)
+                return
+            if task.task_type == TaskType.CHANGE.value:
+                await self._run_change_planning(session, task)
+                return
+            # PLAN/VERIFY are filtered out by TaskService; defensive fallback.
+            log.error("unsupported_task_submitted", task_id=str(task.id), task_type=task.task_type)
+            task.status = TaskStatus.FAILED.value
+            task.error_code = "UNSUPPORTED"
+            task.error_message = "Unsupported task type submitted to the runner."
+            task.completed_at = datetime.now(UTC)
+            await session.commit()
+
+    async def _run_observe_task(self, session: AsyncSession, task: Task) -> None:
+        audit = AuditService(session)
+        await self._transition(session, task, TaskStatus.EXECUTING)
+        await audit.record(AuditEventType.EXECUTION_STARTED, task_id=task.id)
+        await session.commit()
+
+        targets = (
+            await session.execute(select(TaskTarget).where(TaskTarget.task_id == task.id))
+        ).scalars().all()
+        actions = (
+            await session.execute(
+                select(TaskAction)
+                .where(TaskAction.task_id == task.id)
+                .order_by(TaskAction.sequence)
+            )
+        ).scalars().all()
+
+        successes = 0
+        failures = 0
+        for target in targets:
+            if await self._cancel_requested(session, task):
+                break
+            assert self._device_semaphore is not None
+            async with self._device_semaphore:
+                ok = await self._run_device(session, task, target, actions)
+            if ok:
+                successes += 1
+            else:
+                failures += 1
+            await session.commit()  # persist per-device progress immediately (REL-004)
+
+        cancelled = await self._cancel_requested(session, task)
+        if cancelled:
+            await self._transition(session, task, TaskStatus.CANCELLED)
+        elif failures == 0:
+            await self._transition(session, task, TaskStatus.SUCCESS)
+        elif successes > 0:
+            await self._transition(session, task, TaskStatus.PARTIAL)
+        else:
+            await self._transition(session, task, TaskStatus.FAILED)
+        task.completed_at = datetime.now(UTC)
+        await audit.record(
+            AuditEventType.EXECUTION_COMPLETED,
+            task_id=task.id,
+            metadata={"succeeded": successes, "failed": failures},
+        )
+        await session.commit()
+        log.info(
+            "task_completed",
+            task_id=str(task.id),
+            status=task.status,
+            succeeded=successes,
+            failed=failures,
+        )
+
+    async def _run_device(
+        self,
+        session: AsyncSession,
+        task: Task,
+        target: TaskTarget,
+        actions: list[TaskAction],
+    ) -> bool:
+        audit = AuditService(session)
+        device = await session.get(Device, target.device_id)
+        if device is None or not device.enabled:
+            target.status = "FAILED"
+            return False
+
+        await audit.record(
+            AuditEventType.EXECUTION_DEVICE_STARTED, task_id=task.id, device_id=device.id
+        )
+        try:
+            driver, _ = await open_device_driver(session, device)
+        except NetcomplyError as exc:
+            await self._record_device_failure(session, task, target, device, actions[0], exc)
+            return False
+
+        device_ok = True
+        try:
+            for action in actions:
+                try:
+                    result = await execute_read_capability(
+                        driver,
+                        device,
+                        action.capability_name,
+                        action.parameters_json,
+                        session=session,
+                        task_id=task.id,
+                    )
+                except NetcomplyError as exc:
+                    result = None
+                    self._persist_result(
+                        session, task, device, action,
+                        status="FAILED",
+                        result_type="error",
+                        payload={"error_code": exc.code.value, "message": exc.message},
+                    )
+                    device_ok = False
+                    continue
+
+                status = result.status
+                error_payload = None
+                if result.error_code:
+                    error_payload = {
+                        "error_code": result.error_code,
+                        "message": result.error_message,
+                    }
+                self._persist_result(
+                    session,
+                    task,
+                    device,
+                    action,
+                    status=status.value,
+                    result_type=self._result_type_for(action.capability_name),
+                    payload=result.data or error_payload or {},
+                )
+                if status not in (CapabilityResultStatus.SUCCESS, CapabilityResultStatus.NO_CHANGE):
+                    device_ok = False
+        finally:
+            await driver.close()
+
+        target.status = "SUCCESS" if device_ok else "FAILED"
+        event = (
+            AuditEventType.EXECUTION_DEVICE_SUCCEEDED
+            if device_ok
+            else AuditEventType.EXECUTION_DEVICE_FAILED
+        )
+        await audit.record(event, task_id=task.id, device_id=device.id)
+        return device_ok
+
+    async def _record_device_failure(self, session, task, target, device, action, exc) -> None:
+        target.status = "FAILED"
+        self._persist_result(
+            session, task, device, action,
+            status="FAILED",
+            result_type="error",
+            payload={"error_code": exc.code.value, "message": exc.message},
+        )
+        await AuditService(session).record(
+            AuditEventType.EXECUTION_DEVICE_FAILED, task_id=task.id, device_id=device.id
+        )
+
+    @staticmethod
+    def _result_type_for(capability: str) -> str:
+        return {
+            "device.get_facts": "facts",
+            "device.get_config": "config",
+            "config.backup": "backup",
+            "interface.list": "interfaces",
+            "interface.get": "interface",
+            "cli.show": "cli_output",
+        }.get(capability, "data")
+
+    @staticmethod
+    def _persist_result(session, task, device, action, *, status, result_type, payload) -> None:
+        session.add(
+            TaskResult(
+                task_id=task.id,
+                device_id=device.id if device else None,
+                action_id=action.id if action else None,
+                result_type=result_type,
+                status=status,
+                result_json=payload,
+            )
+        )
+
+    async def _run_change_planning(self, session: AsyncSession, task: Task) -> None:
+        """CHANGE tasks: PLANNING → READY → AWAITING_APPROVAL.
+
+        Planning collects fresh device state and builds a persisted, versioned
+        plan. No mutation happens here. If every item is already in the
+        desired state, the task completes as SUCCESS (idempotency, PLAN-008).
+        """
+        from app.planning.service import PlanningService
+
+        try:
+            plan = await PlanningService(session).build_plan(task)
+        except NetcomplyError as exc:
+            task.status = TaskStatus.FAILED.value
+            task.error_code = exc.code.value
+            task.error_message = exc.message
+            task.completed_at = datetime.now(UTC)
+            await session.commit()
+            return
+
+        await self._transition(session, task, TaskStatus.READY)
+        changes = plan.summary_json.get("changes", 0)
+        all_no_change = bool(changes) and changes == plan.summary_json.get("no_change")
+        if all_no_change:
+            await self._transition(session, task, TaskStatus.EXECUTING)
+            await self._transition(session, task, TaskStatus.VERIFYING)
+            await self._transition(session, task, TaskStatus.SUCCESS)
+            task.completed_at = datetime.now(UTC)
+        else:
+            await self._transition(session, task, TaskStatus.AWAITING_APPROVAL)
+        await session.commit()
+        log.info(
+            "plan_created",
+            task_id=str(task.id),
+            plan_id=str(plan.id),
+            version=plan.version,
+            risk=plan.risk,
+        )
+
+    async def _cancel_requested(self, session: AsyncSession, task: Task) -> bool:
+        await session.refresh(task, attribute_names=["cancel_requested_at"])
+        return task.cancel_requested_at is not None
+
+    async def _transition(self, session: AsyncSession, task: Task, to: TaskStatus) -> None:
+        validate_transition(TaskStatus(task.status), to)
+        task.status = to.value
+        await session.flush()
+
+    async def _fail(
+        self,
+        session: AsyncSession,
+        task: Task,
+        code: str,
+        message: str,
+        *,
+        to: TaskStatus,
+    ) -> None:
+        await self._transition(session, task, to)
+        task.error_code = code
+        task.error_message = message
+        task.completed_at = datetime.now(UTC)
+        await session.commit()
+
+    # ------------------------------------------------------- reconciliation
+
+    async def reconcile_interrupted(self) -> None:
+        """Startup pass (TASK_LIFECYCLE.md §22.1): release expired device locks,
+        fail interrupted executions/items, and fail non-terminal tasks."""
+        assert self._sessionmaker is not None
+        async with self._sessionmaker() as session:
+            from app.core.enums import ChangeItemStatus, ExecutionStatus
+            from app.execution.locks import DeviceLockService
+            from app.models.execution import Execution
+            from app.models.planning import ChangeItem
+
+            released = await DeviceLockService(session).release_expired()
+
+            now = datetime.now(UTC)
+            non_terminal_executions = (
+                await session.execute(
+                    select(Execution).where(
+                        Execution.status.in_(
+                            [
+                                ExecutionStatus.QUEUED.value,
+                                ExecutionStatus.PRECHECK.value,
+                                ExecutionStatus.EXECUTING.value,
+                                ExecutionStatus.VERIFYING.value,
+                                ExecutionStatus.ROLLING_BACK.value,
+                            ]
+                        )
+                    )
+                )
+            ).scalars().all()
+            for execution in non_terminal_executions:
+                execution.status = ExecutionStatus.FAILED.value
+                execution.error_code = "EXECUTION_INTERRUPTED"
+                execution.error_message = "Execution was interrupted by a process restart."
+                execution.finished_at = now
+
+            interrupted_items = (
+                await session.execute(
+                    select(ChangeItem).where(
+                        ChangeItem.status.in_(
+                            [
+                                ChangeItemStatus.EXECUTING.value,
+                                ChangeItemStatus.APPLIED.value,
+                                ChangeItemStatus.ROLLING_BACK.value,
+                            ]
+                        )
+                    )
+                )
+            ).scalars().all()
+            for item in interrupted_items:
+                item.status = ChangeItemStatus.FAILED.value
+                item.reason = "EXECUTION_INTERRUPTED: requires reconciliation"
+
+            result = await session.execute(select(Task))
+            interrupted_tasks = [
+                t for t in result.scalars().all()
+                if TaskStatus(t.status) not in TERMINAL_TASK_STATES
+            ]
+            audit = AuditService(session)
+            for task in interrupted_tasks:
+                task.status = TaskStatus.FAILED.value
+                task.error_code = "EXECUTION_INTERRUPTED"
+                task.error_message = (
+                    "Execution was interrupted by a process restart; no further device "
+                    "mutations will occur for this task."
+                )
+                task.completed_at = now
+                await audit.record(
+                    AuditEventType.EXECUTION_COMPLETED,
+                    task_id=task.id,
+                    metadata={"reconciled": True, "error_code": "EXECUTION_INTERRUPTED"},
+                )
+            await session.commit()
+            if interrupted_tasks or non_terminal_executions or released:
+                log.warning(
+                    "startup_reconciliation",
+                    tasks=len(interrupted_tasks),
+                    executions=len(non_terminal_executions),
+                    items=len(interrupted_items),
+                    locks_released=released,
+                )
+
+
+_runner: TaskRunner | None = None
+
+
+def get_runner() -> TaskRunner:
+    global _runner
+    if _runner is None:
+        _runner = TaskRunner()
+    return _runner
+
+
+def reset_runner() -> None:
+    """Tests call this between event loops so no loop-bound state leaks."""
+    global _runner
+    _runner = None

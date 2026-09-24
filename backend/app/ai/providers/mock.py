@@ -1,0 +1,177 @@
+"""Deterministic mock AI provider for development and tests.
+
+This is NOT an LLM. It pattern-matches a small set of request shapes so the
+full pipeline (schema validation, capability checks, resolution, execution,
+audit) can be exercised without an external provider. A real provider
+implements the same Protocol and its output passes through the identical
+validation path.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+_INTERFACE_RE = re.compile(
+    r"\b(Gi(?:gabitEthernet)?\s?\d+(?:/\d+)+|Te\d+(?:/\d+)+|Fa\d+(?:/\d+)+)\b",
+    re.IGNORECASE,
+)
+_ON_RE = re.compile(r"\b(?:on|of|for)\s+([A-Za-z0-9][A-Za-z0-9\-_.]*)")
+_SHOW_CMD_RE = re.compile(r"\b(?:run|execute)\s+(show\s+[a-z0-9 \-\./]+?)\s*$", re.IGNORECASE)
+_TAG_RE = re.compile(r"\btag(?:ged)?\s+([a-z0-9\-_]+)", re.IGNORECASE)
+
+
+class MockAIProvider:
+    name = "mock"
+
+    async def interpret(
+        self,
+        message: str,
+        *,
+        context: list[dict[str, Any]],
+        inventory_digest: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        text = message.strip()
+        lower = text.lower()
+
+        # CHAT-004: conversational references ("shutdown those two ports")
+        # inherit interfaces/targets from the most recent user message in
+        # bounded context. Backend still resolves and renders them explicitly.
+        reference_text = text
+        if ("those" in lower or "them" in lower or "these" in lower) and context:
+            for entry in reversed(context):
+                if entry.get("role") == "user" and (
+                    _INTERFACE_RE.search(entry.get("content", ""))
+                ):
+                    reference_text = f"{text} {entry['content']}"
+                    break
+
+        targets = self._targets(reference_text, reference_text.lower(), inventory_digest)
+        reason = f"Mock interpretation of: {text[:120]}"
+
+        if "no shutdown" in lower or "no-shutdown" in lower or "unshut" in lower:
+            interfaces = _INTERFACE_RE.findall(reference_text)
+            actions = [
+                {
+                    "capability": "interface.no_shutdown",
+                    "parameters": {"interface": i.replace(" ", "")},
+                }
+                for i in interfaces
+            ]
+            return {
+                "intent_version": "1.0",
+                "operation": "change",
+                "targets": targets,
+                "actions": actions,
+                "reason": reason,
+            }
+
+        if "shutdown" in lower or "shut " in lower:
+            interfaces = _INTERFACE_RE.findall(reference_text)
+            actions = [
+                {
+                    "capability": "interface.shutdown",
+                    "parameters": {"interface": i.replace(" ", "")},
+                }
+                for i in interfaces
+            ]
+            if not actions:
+                actions = [{"capability": "interface.shutdown", "parameters": {}}]
+            return {
+                "intent_version": "1.0",
+                "operation": "change",
+                "targets": targets,
+                "actions": actions,
+                "reason": reason,
+            }
+
+        show_cmd = _SHOW_CMD_RE.search(text)
+        if show_cmd:
+            # The capture may include a trailing target clause ("... on SW01");
+            # split it off — the target belongs to targets, not the command.
+            command = re.split(r"\s+on\s+", show_cmd.group(1).strip(), maxsplit=1)[0]
+            return {
+                "intent_version": "1.0",
+                "operation": "observe",
+                "targets": targets,
+                "actions": [
+                    {"capability": "cli.show", "parameters": {"command": command}}
+                ],
+                "reason": reason,
+            }
+
+        if "backup" in lower and "config" in lower:
+            return {
+                "intent_version": "1.0",
+                "operation": "observe",
+                "targets": targets,
+                "actions": [{"capability": "config.backup", "parameters": {}}],
+                "reason": reason,
+            }
+
+        if "running config" in lower or "get config" in lower or "show config" in lower:
+            return {
+                "intent_version": "1.0",
+                "operation": "observe",
+                "targets": targets,
+                "actions": [{"capability": "device.get_config", "parameters": {}}],
+                "reason": reason,
+            }
+
+        if "version" in lower or "facts" in lower or "device info" in lower:
+            return {
+                "intent_version": "1.0",
+                "operation": "observe",
+                "targets": targets,
+                "actions": [{"capability": "device.get_facts", "parameters": {}}],
+                "reason": reason,
+            }
+
+        if "interface" in lower or "port" in lower:
+            params: dict[str, Any] = {}
+            if "down" in lower or "not connected" in lower or "notconnect" in lower:
+                params["oper_status"] = "down"
+            if "admin down" in lower or "disabled" in lower:
+                params["admin_status"] = "down"
+            if "access" in lower:
+                params["mode"] = "access"
+            if "trunk" in lower:
+                params["mode"] = "trunk"
+            return {
+                "intent_version": "1.0",
+                "operation": "observe",
+                "targets": targets,
+                "actions": [{"capability": "interface.list", "parameters": params}],
+                "reason": reason,
+            }
+
+        from app.core.errors import ErrorCode, NetcomplyError
+
+        raise NetcomplyError(
+            "Mock provider cannot interpret this request. Supported: list interfaces "
+            "(optionally down/access), device facts, 'run show ...', 'shutdown Gi... on ...'.",
+            code=ErrorCode.UNSUPPORTED_CAPABILITY,
+            http_status=422,
+        )
+
+    @staticmethod
+    def _targets(
+        text: str, lower: str, inventory_digest: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        devices: list[str] = []
+        for d in inventory_digest:
+            if d["hostname"].lower() in lower:
+                devices.append(d["hostname"])
+        filters: dict[str, Any] = {}
+        tag = _TAG_RE.search(text)
+        if tag:
+            filters["tag"] = tag.group(1)
+        if " hq " in f" {lower} " or lower.endswith(" hq"):
+            filters["site"] = "HQ"
+        if "branch" in lower:
+            filters["site"] = "Branch"
+        # No fallback: an unrecognized request must resolve to nothing and
+        # fail loudly (TARGET_NOT_FOUND), never to a guessed device set.
+        out: dict[str, Any] = {"devices": devices}
+        if filters:
+            out["device_filters"] = filters
+        return out

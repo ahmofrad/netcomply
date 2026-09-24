@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Netcomply — Tasks</title><link rel="stylesheet" href="styles.css"></head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <a class="brand" href="chat.html"><div class="logo">N</div><span>Netcomply</span></a>
+    <nav class="nav">
+      <a href="chat.html"><span class="ico" aria-hidden="true">&#128172;</span><span class="label">Chat</span></a>
+      <a href="devices.html"><span class="ico" aria-hidden="true">&#9635;</span><span class="label">Devices</span></a>
+      <a class="active" href="tasks.html"><span class="ico" aria-hidden="true">&#9745;</span><span class="label">Tasks</span></a>
+      <a href="approval.html"><span class="ico" aria-hidden="true">&#10003;</span><span class="label">Approvals</span></a>
+      <a href="history.html"><span class="ico" aria-hidden="true">&#9719;</span><span class="label">History</span></a>
+    </nav>
+    <div class="sidebar-bottom">
+      <a href="#" class="small settings-label">&#9881; Settings</a>
+      <div class="user-card"><div class="avatar">JD</div><div class="user-meta">John Doe<small>Network Engineer</small></div></div>
+    </div>
+  </aside>
+  <main class="main">
+    <div class="topbar">
+      <div class="title"><h1>Tasks</h1><p>Every request becomes an auditable task.</p></div>
+    </div>
+    <section class="card panel">
+      <div class="toolbar">
+        <input class="input" placeholder="Search tasks or prompts..." aria-label="Search tasks">
+        <select class="select" aria-label="Status filter"><option>All Statuses</option><option>Awaiting Approval</option><option>Executing</option><option>Success</option><option>Partial</option><option>Failed</option><option>Rejected</option><option>Expired</option></select>
+        <select class="select" aria-label="Type filter"><option>All Types</option><option>Observe</option><option>Plan</option><option>Change</option><option>Verify</option></select>
+        <select class="select" aria-label="Requester filter"><option>All Users</option><option>John Doe</option><option>Jane Smith</option></select>
+      </div>
+      <div class="table-wrap" style="margin-top:16px">
+        <table class="table">
+          <thead><tr><th>Task</th><th>Request</th><th>Type</th><th>Devices</th><th>Risk</th><th>Status</th><th>Created</th></tr></thead>
+          <tbody>
+            <tr class="rowlink" onclick="location.href='approval.html'"><td class="link">T-1007</td><td>Check every port that is not connected on Cisco switches and shut them.</td><td>Change</td><td>5</td><td><span class="status amber">Medium</span></td><td><span class="status amber">Awaiting Approval</span></td><td>Sep 23, 10:14</td></tr>
+            <tr class="rowlink" onclick="location.href='execution.html'"><td class="link">T-1008</td><td>Set description on Gi1/0/9 (SW-BR-02).</td><td>Change</td><td>1</td><td><span class="status green">Low</span></td><td><span class="status blue">Executing</span></td><td>Sep 23, 10:28</td></tr>
+            <tr class="rowlink" onclick="location.href='completed.html'"><td class="link">T-1006</td><td>Show me down interfaces on SW-HQ-01.</td><td>Observe</td><td>1</td><td><span class="status grey">&mdash;</span></td><td><span class="status green">Success</span></td><td>Sep 23, 09:02</td></tr>
+            <tr class="rowlink" onclick="location.href='completed.html'"><td class="link">T-1005</td><td>Shutdown unused ports on branch switches.</td><td>Change</td><td>4</td><td><span class="status amber">Medium</span></td><td><span class="status amber">Partial</span></td><td>Sep 22, 16:40</td></tr>
+            <tr class="rowlink" onclick="location.href='completed.html'"><td class="link">T-1004</td><td>Show spanning-tree vlan 200 on SW01-SW05.</td><td>Observe</td><td>5</td><td><span class="status grey">&mdash;</span></td><td><span class="status red">Failed</span></td><td>Sep 22, 14:02</td></tr>
+            <tr class="rowlink" onclick="location.href='approval.html'"><td class="link">T-1003</td><td>Shutdown Gi2/0/5 on SW-CORE-01.</td><td>Change</td><td>1</td><td><span class="status red">High</span></td><td><span class="status red">Blocked</span></td><td>Sep 22, 11:47</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Empty state -->
+      <div class="empty" hidden>
+        <h3>No tasks yet</h3>
+        <p>Ask something in Chat to create your first task.</p>
+        <button class="btn btn-primary" onclick="location.href='chat.html'">Open Chat</button>
+      </div>
+
+      <!-- Loading state -->
+      <div class="loading-state" hidden>
+        <div class="skeleton" style="height:18px;width:40%;margin:0 auto 10px"></div>
+        <div class="skeleton" style="height:14px;width:65%;margin:0 auto"></div>
+      </div>
+
+      <div class="pagination"><button class="page" aria-label="Previous page">&lsaquo;</button><button class="page active">1</button><button class="page">2</button><button class="page">3</button><button class="page" aria-label="Next page">&rsaquo;</button></div>
+    </section>
+  </main>
+</div>
+</body>
+</html>

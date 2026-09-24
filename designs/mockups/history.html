@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Netcomply — History</title><link rel="stylesheet" href="styles.css"></head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <a class="brand" href="chat.html"><div class="logo">N</div><span>Netcomply</span></a>
+    <nav class="nav">
+      <a href="chat.html"><span class="ico" aria-hidden="true">&#128172;</span><span class="label">Chat</span></a>
+      <a href="devices.html"><span class="ico" aria-hidden="true">&#9635;</span><span class="label">Devices</span></a>
+      <a href="tasks.html"><span class="ico" aria-hidden="true">&#9745;</span><span class="label">Tasks</span></a>
+      <a href="approval.html"><span class="ico" aria-hidden="true">&#10003;</span><span class="label">Approvals</span></a>
+      <a class="active" href="history.html"><span class="ico" aria-hidden="true">&#9719;</span><span class="label">History</span></a>
+    </nav>
+    <div class="sidebar-bottom">
+      <a href="#" class="small settings-label">&#9881; Settings</a>
+      <div class="user-card"><div class="avatar">JD</div><div class="user-meta">John Doe<small>Network Engineer</small></div></div>
+    </div>
+  </aside>
+  <main class="main">
+    <div class="topbar">
+      <div class="title"><h1>History</h1><p>Append-only audit trail of all activity in Netcomply.</p></div>
+    </div>
+    <section class="card panel">
+      <div class="toolbar">
+        <select class="select" aria-label="Event type filter"><option>All Events</option><option>Tasks</option><option>Devices</option><option>Approvals</option><option>Auth</option></select>
+        <select class="select" aria-label="User filter"><option>All Users</option><option>John Doe</option><option>Jane Smith</option><option>System</option></select>
+        <input class="input" value="Sep 16, 2026 - Sep 23, 2026" aria-label="Date range">
+        <input class="input" placeholder="Task or device ID..." aria-label="Task or device filter">
+      </div>
+      <div class="table-wrap" style="margin-top:16px">
+        <table class="table">
+          <thead><tr><th>Time</th><th>Event</th><th>User</th><th>Details</th></tr></thead>
+          <tbody>
+            <tr><td class="small muted">Sep 23, 10:32</td><td class="mono">execution.completed</td><td>System</td><td><a class="link" href="completed.html">Task T-1007</a> partial (8 verified, 1 failed, 1 skipped, 2 blocked)</td></tr>
+            <tr><td class="small muted">Sep 23, 10:29</td><td class="mono">execution.device_failed</td><td>System</td><td>SW-BR-01: SSH authentication failed</td></tr>
+            <tr><td class="small muted">Sep 23, 10:28</td><td class="mono">execution.started</td><td>System</td><td>Task T-1007 execution started (attempt 1)</td></tr>
+            <tr><td class="small muted">Sep 23, 10:27</td><td class="mono">task.approved</td><td>Jane Smith</td><td>Task T-1007 approved, plan v3</td></tr>
+            <tr><td class="small muted">Sep 23, 10:14</td><td class="mono">task.plan_created</td><td>System</td><td>Task T-1007 plan v3, risk Medium, 12 items</td></tr>
+            <tr><td class="small muted">Sep 23, 10:14</td><td class="mono">task.created</td><td>John Doe</td><td>&ldquo;Check every port that is not connected...&rdquo;</td></tr>
+            <tr><td class="small muted">Sep 23, 09:12</td><td class="mono">device.host_key_enrolled</td><td>System</td><td>SW-HQ-01 ssh-ed25519 fingerprint enrolled</td></tr>
+            <tr><td class="small muted">Sep 23, 09:11</td><td class="mono">device.added</td><td>John Doe</td><td><a class="link" href="device-detail.html">SW-HQ-01</a> (10.10.1.11) added</td></tr>
+            <tr><td class="small muted">Sep 22, 16:43</td><td class="mono">user.login</td><td>John Doe</td><td>Successful login</td></tr>
+            <tr><td class="small muted">Sep 22, 14:21</td><td class="mono">execution.completed</td><td>System</td><td>Task T-1006 success (5/5)</td></tr>
+            <tr><td class="small muted">Sep 22, 11:33</td><td class="mono">user.login</td><td>Jane Smith</td><td>Successful login</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="pagination"><button class="page" aria-label="Previous page">&lsaquo;</button><button class="page active">1</button><button class="page">2</button><button class="page">3</button><button class="page" aria-label="Next page">&rsaquo;</button></div>
+    </section>
+  </main>
+</div>
+</body>
+</html>

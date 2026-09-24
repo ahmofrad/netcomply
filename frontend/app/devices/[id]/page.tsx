@@ -1,0 +1,203 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { api, type Device, type HostKey, type Task } from "@/lib/api";
+
+function statusClass(status: Device["connectivity_status"]): string {
+  switch (status) {
+    case "REACHABLE":
+      return "status green";
+    case "UNREACHABLE":
+    case "AUTH_FAILED":
+      return "status red";
+    default:
+      return "status grey";
+  }
+}
+
+export default function DeviceDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const [id, setId] = useState<string | null>(null);
+  const [device, setDevice] = useState<Device | null>(null);
+  const [hostKeys, setHostKeys] = useState<HostKey[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [testing, setTesting] = useState(false);
+
+  useEffect(() => {
+    params.then((p) => setId(p.id));
+  }, [params]);
+
+  useEffect(() => {
+    if (!id) return;
+    Promise.all([
+      api.getDevice(id),
+      api.listHostKeys(id).catch(() => [] as HostKey[]),
+      api.listTasks({ device_id: id, limit: "5" }).catch(() => ({ items: [] as Task[] })),
+    ])
+      .then(([d, keys, t]) => {
+        setDevice(d);
+        setHostKeys(keys);
+        setTasks(t.items ?? []);
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : "Failed to load device"));
+  }, [id]);
+
+  async function test() {
+    if (!id || testing) return;
+    setTesting(true);
+    try {
+      await api.testDevice(id);
+      setDevice(await api.getDevice(id));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Test failed");
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  return (
+    <>
+      <Link href="/devices" className="small muted">
+        &larr; Back to Devices
+      </Link>
+      {error && (
+        <div className="errorbox" role="alert" style={{ marginTop: 10 }}>
+          {error}
+        </div>
+      )}
+      {device && (
+        <>
+          <div className="topbar" style={{ marginTop: 10 }}>
+            <div className="title">
+              <h1>
+                {device.hostname}{" "}
+                <span className={statusClass(device.connectivity_status)}>
+                  {device.connectivity_status}
+                </span>
+                {device.protected && <span className="status violet">Protected</span>}
+              </h1>
+              <p>
+                {device.vendor} {device.platform} &middot; {device.site ?? "—"} &middot;{" "}
+                {device.role ?? "—"}
+              </p>
+            </div>
+            <div style={{ display: "flex", gap: 10 }}>
+              <button className="btn btn-secondary" onClick={test} disabled={testing || !device.enabled}>
+                {testing ? "Testing…" : "Test connectivity"}
+              </button>
+              <Link className="btn btn-primary" href={`/devices/${device.id}/edit`}>
+                Edit
+              </Link>
+            </div>
+          </div>
+
+          <div className="grid grid-4">
+            <div className="card metric">
+              <div className="value">{device.model ?? "—"}</div>
+              <div className="label">Model</div>
+            </div>
+            <div className="card metric">
+              <div className="value">{device.os_version ?? "—"}</div>
+              <div className="label">Software</div>
+            </div>
+            <div className="card metric">
+              <div className="value">{device.serial_number ?? "—"}</div>
+              <div className="label">Serial</div>
+            </div>
+            <div className="card metric">
+              <div className="value">{device.transport.port}</div>
+              <div className="label">SSH Port</div>
+            </div>
+          </div>
+
+          <div className="grid" style={{ gridTemplateColumns: "1fr 1fr", marginTop: 18 }}>
+            <section className="card panel">
+              <h2 style={{ marginTop: 0, fontSize: 18 }}>Inventory</h2>
+              <dl className="kv">
+                <dt>Management IP</dt>
+                <dd className="mono">{device.management_ip}</dd>
+                <dt>Tags</dt>
+                <dd>
+                  {device.tags.length
+                    ? device.tags.map((t) => (
+                        <span key={t} className="tagchip">
+                          {t}
+                        </span>
+                      ))
+                    : "—"}
+                </dd>
+                <dt>Enabled</dt>
+                <dd>{device.enabled ? "Yes" : "No"}</dd>
+                {device.protected && (
+                  <>
+                    <dt>Protection reason</dt>
+                    <dd>{device.protected_reason ?? "—"}</dd>
+                  </>
+                )}
+                <dt>Last facts refresh</dt>
+                <dd>{device.last_seen_at?.slice(0, 19).replace("T", " ") ?? "Never"}</dd>
+              </dl>
+            </section>
+            <section className="card panel">
+              <h2 style={{ marginTop: 0, fontSize: 18 }}>SSH Host Keys</h2>
+              {hostKeys.length === 0 && (
+                <p className="small muted">
+                  No fingerprint enrolled yet. The first successful connection records it (TOFU).
+                </p>
+              )}
+              {hostKeys.map((k) => (
+                <dl className="kv" key={k.id}>
+                  <dt>Key type</dt>
+                  <dd className="mono">{k.key_type}</dd>
+                  <dt>Fingerprint</dt>
+                  <dd className="mono">{k.fingerprint}</dd>
+                  <dt>Enrolled</dt>
+                  <dd>{k.first_seen_at?.slice(0, 19).replace("T", " ")}</dd>
+                </dl>
+              ))}
+            </section>
+          </div>
+
+          <section className="card panel" style={{ marginTop: 18 }}>
+            <div className="section-title" style={{ marginTop: 0 }}>
+              <h2>Recent Tasks</h2>
+            </div>
+            {tasks.length === 0 ? (
+              <p className="small muted">No tasks for this device yet.</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Task</th>
+                      <th>Type</th>
+                      <th>Status</th>
+                      <th>Created</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tasks.map((t) => (
+                      <tr key={t.id}>
+                        <td>
+                          <Link className="link" href={`/tasks/${t.id}`}>
+                            {t.id.slice(0, 8)}
+                          </Link>
+                        </td>
+                        <td>{t.task_type}</td>
+                        <td>{t.status}</td>
+                        <td className="small muted">
+                          {t.created_at?.slice(0, 19).replace("T", " ")}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
+      )}
+    </>
+  );
+}

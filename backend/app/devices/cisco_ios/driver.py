@@ -1,0 +1,278 @@
+"""Cisco IOS / IOS-XE driver over SSH via Scrapli (DEVICE_DRIVERS.md §6).
+
+Milestone 1 implements facts + connectivity; interface capabilities land in
+Milestone 2 with TextFSM parsing (DEVICE_DRIVERS.md §9).
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+# Scrapli's IOS-XE core driver covers classic IOS CLI semantics as well;
+# there is no separate AsyncIOSDriver in scrapli.core.
+from scrapli.driver.core import AsyncIOSXEDriver
+
+from app.core.config import get_settings
+from app.core.errors import (
+    AuthenticationFailedError,
+    CommandTimeoutError,
+    DeviceUnreachableError,
+    ParsingFailedError,
+)
+from app.devices.base.driver import ConnectionTarget
+from app.devices.base.models import DeviceFacts, HostKeyInfo
+
+_UPTIME_RE = re.compile(r"uptime is (.+)$", re.IGNORECASE)
+
+
+def _parse_uptime_seconds(text: str) -> int | None:
+    """Parse 'X weeks, Y days, H hours, M minutes' into seconds."""
+    units = {
+        "week": 604800,
+        "day": 86400,
+        "hour": 3600,
+        "minute": 60,
+    }
+    total = 0
+    found = False
+    for amount, unit in re.findall(r"(\d+)\s+(week|day|hour|minute)s?", text, re.IGNORECASE):
+        total += int(amount) * units[unit.lower()]
+        found = True
+    return total if found else None
+
+
+class CiscoIOSDriver:
+    platform = "iosxe"
+
+    SUPPORTED = {"device.get_facts", "config.backup"}
+
+    def __init__(self) -> None:
+        self._conn: Any = None
+
+    def supported_capabilities(self) -> set[str]:
+        return set(self.SUPPORTED)
+
+    async def open(self, target: ConnectionTarget, secret: Any) -> None:
+        settings = get_settings()
+        driver_cls = AsyncIOSXEDriver  # covers both ios and iosxe targets
+        kwargs: dict[str, Any] = {
+            "host": target.host,
+            "port": target.port,
+            "auth_username": secret.username,
+            "auth_password": secret.password,
+            # Host key verification is enforced at the application layer
+            # (HostKeyPolicy) with persisted fingerprints.
+            "auth_strict_key": False,
+            "ssh_config_file": True,
+            "timeout_socket": settings.ssh_connect_timeout_seconds,
+            "timeout_transport": settings.ssh_command_timeout_seconds,
+            "transport": "asyncssh",
+        }
+        if secret.enable_secret:
+            kwargs["auth_secondary"] = secret.enable_secret
+        conn = driver_cls(**kwargs)
+        try:
+            await conn.open()
+        except Exception as exc:  # scrapli raises broad types; normalize here
+            msg = str(exc).lower()
+            if "authentication" in msg or "auth" in msg and "failed" in msg:
+                raise AuthenticationFailedError(
+                    "Authentication failed for the selected device.",
+                    details={"device_id": target.device_id},
+                ) from exc
+            if "timed out" in msg or "timeout" in msg:
+                raise CommandTimeoutError(
+                    "Connection to the device timed out.",
+                    details={"device_id": target.device_id},
+                ) from exc
+            raise DeviceUnreachableError(
+                "The device is unreachable.",
+                details={"device_id": target.device_id},
+            ) from exc
+        await self._ensure_privilege(conn, secret)
+        self._conn = conn
+
+    @staticmethod
+    async def _ensure_privilege(conn: Any, secret: Any) -> None:
+        """Intentional privilege handling (DEVICE_DRIVERS.md §16).
+
+        Escalate only when the session is at user-exec level ('>' prompt).
+        Accounts landing at '#'-level need no enable step — and forcing
+        acquire_priv there breaks the channel (verified against lab IOS-XE).
+        """
+        prompt = await conn.channel.get_prompt()
+        if prompt.rstrip().endswith("#"):
+            return
+        if not secret.enable_secret:
+            return  # reads may still work at user exec; writes will fail visibly
+        try:
+            await conn.acquire_priv("privilege_exec")
+        except Exception as exc:
+            raise AuthenticationFailedError(
+                "Privilege escalation failed; check the credential profile's enable secret.",
+            ) from exc
+
+    async def close(self) -> None:
+        # close() must be safe on a connection that never opened; scrapli's
+        # on_close hook otherwise raises ScrapliConnectionNotOpened and masks
+        # the original connection error (DEVICE_DRIVERS.md §16).
+        if self._conn is not None:
+            try:
+                await self._conn.close()
+            except Exception:  # noqa: BLE001, S110 - cleanup must never raise
+                pass
+            finally:
+                self._conn = None
+
+    async def get_host_key(self) -> HostKeyInfo | None:
+        # scrapli's asyncssh transport exposes the SSHClientConnection at
+        # .session; asyncssh hands us the server host key from there.
+        transport = getattr(self._conn, "transport", None)
+        session = getattr(transport, "session", None) if transport is not None else None
+        if session is None:
+            return None
+        key = session.get_server_host_key()
+        if key is None:
+            return None
+        return HostKeyInfo(
+            key_type=key.get_algorithm(),
+            fingerprint=key.get_fingerprint(hash_name="sha256"),
+        )
+
+    async def get_facts(self) -> DeviceFacts:
+        assert self._conn is not None
+        response = await self._conn.send_command("show version")
+        if response.failed:
+            raise ParsingFailedError("Failed to read device facts (show version rejected).")
+        return self._parse_show_version(response.result)
+
+    async def list_interfaces(self, filters: dict[str, Any] | None = None):
+        from app.devices.cisco_ios.interfaces import apply_filters, parse_interfaces
+
+        assert self._conn is not None
+        status = await self._conn.send_command("show interfaces status")
+        switchport = await self._conn.send_command("show interfaces switchport")
+        etherchannel = await self._conn.send_command("show etherchannel summary")
+        descriptions = await self._conn.send_command("show interfaces description")
+        for resp in (status, switchport, etherchannel):
+            if resp.failed:
+                raise ParsingFailedError(
+                    f"Command failed during interface collection: {resp.channel_input}"
+                )
+        interfaces = parse_interfaces(
+            status.result,
+            switchport.result,
+            etherchannel.result,
+            descriptions.result if not descriptions.failed else None,
+        )
+        return apply_filters(interfaces, filters or {})
+
+    async def get_interface(self, name: str):
+        from app.devices.base.names import interfaces_equal
+
+        for iface in await self.list_interfaces():
+            if interfaces_equal(iface.name, name):
+                return iface
+        return None
+
+    async def run_show(self, command: str) -> str:
+        assert self._conn is not None
+        response = await self._conn.send_command(command)
+        if response.failed:
+            from app.core.errors import ErrorCode, NetcomplyError
+
+            raise NetcomplyError(
+                "The device rejected the command.",
+                code=ErrorCode.COMMAND_REJECTED,
+                http_status=502,
+            )
+        return response.result
+
+    async def shutdown_interface(self, name: str) -> None:
+        await self._configure_interface(name, "shutdown")
+
+    async def no_shutdown_interface(self, name: str) -> None:
+        await self._configure_interface(name, "no shutdown")
+
+    async def set_interface_description(self, name: str, description: str) -> None:
+        await self._configure_interface(name, f"description {description}")
+
+    async def get_config(self, config_type: str = "running") -> str:
+        assert self._conn is not None
+        if config_type != "running":
+            from app.core.errors import ErrorCode, NetcomplyError
+
+            raise NetcomplyError(
+                "Only running-config is supported in v0.1.",
+                code=ErrorCode.VALIDATION_FAILED,
+                http_status=422,
+            )
+        response = await self._conn.send_command("show running-config")
+        if response.failed:
+            from app.core.errors import ErrorCode, NetcomplyError
+
+            raise NetcomplyError(
+                "The device rejected show running-config.",
+                code=ErrorCode.COMMAND_REJECTED,
+                http_status=502,
+            )
+        return response.result
+
+    async def _configure_interface(self, name: str, command: str) -> None:
+        """Deterministic config-mode lifecycle (DEVICE_DRIVERS.md §16).
+
+        The exact command sequence lives here — never in an AI prompt.
+        """
+        from app.devices.base.names import expand_interface_name
+
+        assert self._conn is not None
+        full_name = expand_interface_name(name)
+        # scrapli: send_config takes one string; send_configs takes a list and
+        # returns a MultiResponse (iterable, with an aggregate .failed flag).
+        response = await self._conn.send_configs(
+            [f"interface {full_name}", command]
+        )
+        if response.failed:
+            from app.core.errors import ErrorCode, NetcomplyError
+
+            raise NetcomplyError(
+                f"The device rejected the configuration command for {full_name}.",
+                code=ErrorCode.COMMAND_REJECTED,
+                http_status=502,
+            )
+
+    @staticmethod
+    def _parse_show_version(text: str) -> DeviceFacts:
+        hostname = ""
+        model = None
+        serial = None
+        version = None
+        uptime_seconds: int | None = None
+        for line in text.splitlines():
+            m = _UPTIME_RE.search(line)
+            if m:
+                hostname = line.split(" uptime is ")[0].strip()
+                uptime_seconds = _parse_uptime_seconds(m.group(1))
+            if "Model Number" in line or "Model number" in line:
+                model = line.split(":")[-1].strip()
+            if "System Serial Number" in line or "System serial number" in line:
+                serial = line.split(":")[-1].strip()
+            if version is None and "Cisco IOS" in line and "Version" in line:
+                vm = re.search(r"Version\s+([^,\s]+)", line)
+                if vm:
+                    version = vm.group(1)
+        if not hostname:
+            raise ParsingFailedError("Could not parse hostname from show version output.")
+        return DeviceFacts(
+            hostname=hostname,
+            vendor="cisco",
+            platform="iosxe",
+            model=model,
+            serial_number=serial,
+            os_version=version,
+            uptime_seconds=uptime_seconds,
+        )
+
+
+# Registration happens in app.devices.__init__ so importing a driver module
+# never has import-time side effects beyond its own definition.

@@ -1,0 +1,170 @@
+"""Authentication and authorization core (SECURITY.md §5-§6).
+
+Local users in v0.1 behind an abstraction-compatible seam: passwords are
+Argon2id-hashed; API auth is Bearer JWT; permissions are checked server-side
+per endpoint and per capability. The frontend is never authoritative.
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import jwt
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHash, VerificationError, VerifyMismatchError
+from fastapi import Depends, Request
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings
+from app.core.errors import ErrorCode, NetcomplyError
+from app.database.session import get_db
+from app.models.rbac import Permission, Role, User
+
+_hasher = PasswordHasher()
+
+# Canonical permission set (SECURITY.md §6). Capability permissions mirror
+# the capability registry; cli.show is deliberately excluded from viewer and
+# operator defaults.
+ALL_PERMISSIONS = [
+    "device.read", "device.create", "device.update", "device.disable", "device.test",
+    "credential.read", "credential.create",
+    "task.create", "task.read", "task.approve",
+    "audit.read",
+    "user.manage",
+    "device.get_facts", "device.get_config", "config.backup",
+    "interface.list", "interface.get", "cli.show",
+    "interface.shutdown", "interface.no_shutdown", "interface.set_description",
+]
+
+ROLE_PERMISSIONS: dict[str, list[str]] = {
+    "viewer": ["device.read", "task.read", "audit.read"],
+    "operator": [
+        "device.read", "task.read", "audit.read", "task.create",
+        "device.get_facts", "interface.list", "interface.get", "device.test",
+    ],
+    "engineer": [
+        "device.read", "task.read", "audit.read", "task.create", "device.test",
+        "device.get_facts", "device.get_config", "config.backup",
+        "interface.list", "interface.get", "cli.show",
+        "interface.shutdown", "interface.no_shutdown", "interface.set_description",
+    ],
+    "approver": [
+        "device.read", "task.read", "audit.read", "task.create", "device.test",
+        "device.get_facts", "device.get_config", "config.backup",
+        "interface.list", "interface.get", "cli.show",
+        "interface.shutdown", "interface.no_shutdown", "interface.set_description",
+        "task.approve",
+    ],
+    "admin": ALL_PERMISSIONS,
+}
+
+
+def hash_password(password: str) -> str:
+    return _hasher.hash(password)
+
+
+def verify_password(password_hash: str, password: str) -> bool:
+    try:
+        return _hasher.verify(password_hash, password)
+    except (VerifyMismatchError, VerificationError, InvalidHash):
+        return False
+
+
+def issue_token(user: User) -> str:
+    settings = get_settings()
+    if not settings.jwt_secret:
+        raise NetcomplyError(
+            "JWT secret is not configured (NETCOMPLY_JWT_SECRET).",
+            code=ErrorCode.INTERNAL_ERROR,
+        )
+    now = datetime.now(UTC)
+    payload = {
+        "sub": str(user.id),
+        "username": user.username,
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(minutes=settings.jwt_ttl_minutes)).timestamp()),
+    }
+    return jwt.encode(payload, settings.jwt_secret, algorithm="HS256")
+
+
+def decode_token(token: str) -> dict[str, Any]:
+    settings = get_settings()
+    try:
+        return jwt.decode(token, settings.jwt_secret, algorithms=["HS256"])
+    except jwt.PyJWTError as exc:
+        raise NetcomplyError(
+            "Invalid or expired token.",
+            code=ErrorCode.PERMISSION_DENIED,
+            http_status=401,
+        ) from exc
+
+
+class CurrentUser:
+    def __init__(self, user: User | None, permissions: frozenset[str]) -> None:
+        self.user = user
+        self.id = user.id if user else None
+        self.username = user.username if user else "system"
+        self.permissions = permissions
+
+    @property
+    def is_authenticated(self) -> bool:
+        return self.user is not None
+
+    def require(self, permission: str) -> None:
+        if permission not in self.permissions:
+            raise NetcomplyError(
+                f"Permission '{permission}' is required for this operation.",
+                code=ErrorCode.PERMISSION_DENIED,
+                http_status=403,
+                details={"permission": permission},
+            )
+
+
+async def get_current_user(
+    request: Request, session: AsyncSession = Depends(get_db)
+) -> CurrentUser:
+    """Authentication dependency. When NETCOMPLY_AUTH_REQUIRED=false
+    (development only), returns an all-permissions synthetic admin."""
+    settings = get_settings()
+    if not settings.auth_required:
+        return CurrentUser(None, frozenset(ALL_PERMISSIONS))
+
+    header = request.headers.get("Authorization", "")
+    if not header.startswith("Bearer "):
+        raise NetcomplyError(
+            "Authentication required.",
+            code=ErrorCode.PERMISSION_DENIED,
+            http_status=401,
+        )
+    payload = decode_token(header.removeprefix("Bearer ").strip())
+    user = await session.get(User, uuid.UUID(payload["sub"]))
+    if user is None or not user.enabled:
+        raise NetcomplyError(
+            "Account not found or disabled.",
+            code=ErrorCode.PERMISSION_DENIED,
+            http_status=401,
+        )
+    permissions = await load_permissions(session, user.id)
+    return CurrentUser(user, permissions)
+
+
+async def load_permissions(session: AsyncSession, user_id: uuid.UUID) -> frozenset[str]:
+    result = await session.execute(
+        select(Permission.name)
+        .join(Permission.roles)
+        .join(Role.users)
+        .where(User.id == user_id, User.enabled.is_(True))
+    )
+    return frozenset(result.scalars().all())
+
+
+def require(permission: str):
+    """Dependency factory: enforce a permission on an endpoint."""
+
+    async def checker(current: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+        current.require(permission)
+        return current
+
+    return checker

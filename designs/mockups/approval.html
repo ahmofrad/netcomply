@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Netcomply — Approval</title><link rel="stylesheet" href="styles.css"></head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <a class="brand" href="chat.html"><div class="logo">N</div><span>Netcomply</span></a>
+    <nav class="nav">
+      <a href="chat.html"><span class="ico" aria-hidden="true">&#128172;</span><span class="label">Chat</span></a>
+      <a href="devices.html"><span class="ico" aria-hidden="true">&#9635;</span><span class="label">Devices</span></a>
+      <a href="tasks.html"><span class="ico" aria-hidden="true">&#9745;</span><span class="label">Tasks</span></a>
+      <a class="active" href="approval.html"><span class="ico" aria-hidden="true">&#10003;</span><span class="label">Approvals</span></a>
+      <a href="history.html"><span class="ico" aria-hidden="true">&#9719;</span><span class="label">History</span></a>
+    </nav>
+    <div class="sidebar-bottom">
+      <a href="#" class="small settings-label">&#9881; Settings</a>
+      <div class="user-card"><div class="avatar">JD</div><div class="user-meta">John Doe<small>Network Engineer</small></div></div>
+    </div>
+  </aside>
+  <main class="main">
+    <a href="tasks.html" class="small muted">&larr; Back to Tasks</a>
+    <div class="topbar" style="margin-top:10px">
+      <div class="title"><h1>Task #T-1007 <span class="status amber">Awaiting Approval</span></h1></div>
+      <div class="small muted">Created<br><b>Sep 23, 2026 10:14</b></div>
+    </div>
+    <div class="card panel">
+      <div class="card-head">
+        <div class="task-prompt" style="flex:1">Check every port that is not connected on Cisco switches and shut them.</div>
+        <div class="user-card" style="border:0;padding:0"><div class="avatar">JD</div><div class="user-meta" style="color:var(--text)">John Doe<small>Requested by</small></div></div>
+      </div>
+      <div class="plan-meta">
+        <span>Plan version <b>v3</b></span>
+        <span>Expires <b>10:44 (in 26 min)</b></span>
+        <span>Capability <b class="mono">interface.shutdown</b></span>
+      </div>
+      <div class="tabs"><span class="tab">Overview</span><span class="tab active">Plan</span><span class="tab">Devices (5)</span><span class="tab">Changes (12)</span><span class="tab">Logs</span></div>
+      <div class="section-title"><div><h2>Proposed Changes</h2><div class="small muted">Review the changes below before approving. Approval applies to plan version v3 only.</div></div></div>
+      <div class="summary-row">
+        <div class="summary-box"><strong>5</strong><small>Devices affected</small></div>
+        <div class="summary-box"><strong>12</strong><small>Interface changes</small></div>
+        <div class="summary-box"><strong class="danger-text">2</strong><small>Blocked items</small></div>
+        <div class="summary-box"><strong class="warn-text">Medium</strong><small>Overall risk</small></div>
+      </div>
+
+      <div class="warnbox"><b>Safety checks blocked 2 items.</b> These items will not execute even if you approve. Blocked items have no override in this release; adjust the request scope or inventory protection metadata to include them.</div>
+
+      <div class="table-wrap" style="margin-top:18px">
+        <table class="table">
+          <thead><tr><th>Device</th><th>Interface</th><th>Current State</th><th>Proposed State</th><th>Reason</th><th>Checks</th></tr></thead>
+          <tbody>
+            <tr><td>SW-HQ-01</td><td>Gi1/0/15</td><td>up (notconnect)</td><td><b>shutdown</b></td><td>Unused port</td><td><span class="status green">Pass</span></td></tr>
+            <tr><td>SW-HQ-01</td><td>Gi1/0/23</td><td>up (notconnect)</td><td><b>shutdown</b></td><td>Unused port</td><td><span class="status green">Pass</span></td></tr>
+            <tr><td>SW-HQ-02</td><td>Gi1/0/7</td><td>up (notconnect)</td><td><b>shutdown</b></td><td>Unused port</td><td><span class="status green">Pass</span></td></tr>
+            <tr><td>SW-HQ-02</td><td>Gi1/0/48</td><td>up (connected)</td><td><b>shutdown</b></td><td>Matched filter</td><td><span class="status red">Blocked &mdash; trunk uplink</span></td></tr>
+            <tr><td>SW-BR-01</td><td>Gi1/0/12</td><td>up (notconnect)</td><td><b>shutdown</b></td><td>Unused port</td><td><span class="status green">Pass</span></td></tr>
+            <tr><td>SW-CORE-01</td><td>Gi2/0/5</td><td>up (notconnect)</td><td><b>shutdown</b></td><td>Matched filter</td><td><span class="status red">Blocked &mdash; protected device</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="small muted" style="margin-top:10px">Showing 6 of 12 items. Approving executes only the 10 items that passed safety checks.</p>
+
+      <div class="approval-actions">
+        <button class="btn btn-danger">Reject plan</button>
+        <button class="btn btn-primary" onclick="location.href='execution.html'">Approve plan v3</button>
+      </div>
+    </div>
+  </main>
+</div>
+</body>
+</html>

@@ -1,0 +1,294 @@
+/** Typed API client (AGENTS.md §24: centralized client; server stays authoritative). */
+
+export interface ApiError {
+  code: string;
+  message: string;
+  details: Record<string, unknown>;
+  request_id: string;
+}
+
+export interface Page {
+  limit: number;
+  offset: number;
+  total: number;
+}
+
+export interface Device {
+  id: string;
+  hostname: string;
+  management_ip: string;
+  vendor: string;
+  platform: string;
+  model: string | null;
+  serial_number: string | null;
+  os_version: string | null;
+  device_type: string;
+  role: string | null;
+  site: string | null;
+  tags: string[];
+  transport: { type: string; port: number };
+  enabled: boolean;
+  protected: boolean;
+  protected_reason: string | null;
+  connectivity_status: "UNKNOWN" | "REACHABLE" | "UNREACHABLE" | "AUTH_FAILED";
+  last_seen_at: string | null;
+  created_at: string | null;
+}
+
+export interface DeviceListResponse {
+  items: Device[];
+  page: Page;
+}
+
+export interface Task {
+  id: string;
+  task_type: string;
+  status: string;
+  error_code: string | null;
+  error_message: string | null;
+  created_at: string | null;
+  completed_at: string | null;
+}
+
+export interface TaskDetail extends Task {
+  original_prompt: string | null;
+  intent: Record<string, unknown> | null;
+  targets: { device_id: string; status: string }[];
+}
+
+export interface TaskListResponse {
+  items: Task[];
+  page: Page;
+}
+
+export interface TaskResultItem {
+  id: string;
+  device_id: string | null;
+  result_type: string;
+  status: string;
+  data: Record<string, unknown>;
+  created_at: string | null;
+}
+
+export interface TaskResultsResponse {
+  task_id: string;
+  summary: { results: number; succeeded: number; failed: number };
+  items: TaskResultItem[];
+}
+
+export interface ChatSession {
+  id: string;
+  created_at: string | null;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant" | "system_internal";
+  content: string;
+  task_id: string | null;
+  created_at: string | null;
+}
+
+export interface ChatMessageResponse {
+  message: ChatMessage;
+  assistant_message: ChatMessage | null;
+  task: { id: string; status: string } | null;
+}
+
+export interface PlanItem {
+  id: string;
+  device_id: string;
+  resource_type: string;
+  resource_id: string;
+  capability: string;
+  before: Record<string, unknown> | null;
+  proposed: Record<string, unknown>;
+  prechecks: { name: string; status: string }[];
+  risk: string;
+  status: string;
+  reason: string;
+  rollback: Record<string, unknown> | null;
+}
+
+export interface Plan {
+  id: string;
+  task_id: string;
+  version: number;
+  status: string;
+  risk: string;
+  expires_at: string;
+  summary: { devices: number; changes: number; blocked: number; no_change: number; actionable: number };
+  items: PlanItem[];
+}
+
+export interface Execution {
+  id: string;
+  task_id: string;
+  change_plan_id: string | null;
+  attempt_number: number;
+  status: string;
+  started_at: string | null;
+  finished_at: string | null;
+  error_code: string | null;
+  error_message: string | null;
+}
+
+export interface ExecutionStep {
+  id: string;
+  device_id: string | null;
+  change_item_id: string | null;
+  stage: string;
+  status: string;
+  sequence: number;
+  started_at: string | null;
+  finished_at: string | null;
+  error_code: string | null;
+  error_message: string | null;
+}
+
+export interface AuditEvent {
+  id: string;
+  event_type: string;
+  actor_user_id: string | null;
+  task_id: string | null;
+  execution_id: string | null;
+  device_id: string | null;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+const TOKEN_KEY = "netcomply_token";
+
+export function getToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function setToken(token: string | null): void {
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getToken();
+  const res = await fetch(path, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(init?.headers ?? {}),
+    },
+  });
+  if (res.status === 401 && typeof window !== "undefined" && !path.includes("/auth/login")) {
+    setToken(null);
+    window.location.href = "/login";
+    throw new Error("Authentication required");
+  }
+  if (!res.ok) {
+    let error: ApiError | null = null;
+    try {
+      error = (await res.json()).error ?? null;
+    } catch {
+      /* non-JSON error body */
+    }
+    throw new Error(error ? `${error.code}: ${error.message}` : `HTTP ${res.status}`);
+  }
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+export interface HostKey {
+  id: string;
+  key_type: string;
+  fingerprint: string;
+  first_seen_at: string | null;
+  last_verified_at: string | null;
+}
+
+export interface DeviceCreatePayload {
+  hostname: string;
+  management_ip: string;
+  vendor: "cisco" | "fake";
+  platform: string;
+  device_type: "switch";
+  role: string | null;
+  site: string | null;
+  tags: string[];
+  transport: { type: "ssh"; port: number };
+  credential_profile_id: string | null;
+  enabled: boolean;
+  protected: boolean;
+  protected_reason: string | null;
+}
+
+export interface CredentialProfile {
+  id: string;
+  name: string;
+  provider: string;
+  username_hint: string | null;
+  has_enable_secret: boolean;
+  enabled: boolean;
+  created_at: string | null;
+}
+
+export const api = {
+  login: (username: string, password: string) =>
+    request<{ user: { id: string; username: string; display_name: string }; access_token: string }>(
+      "/api/v1/auth/login",
+      { method: "POST", body: JSON.stringify({ username, password }) }
+    ),
+  me: () =>
+    request<{ id: string | null; username: string; permissions: string[] }>("/api/v1/auth/me"),
+  listDevices: (params?: Record<string, string>) => {
+    const qs = params ? "?" + new URLSearchParams(params).toString() : "";
+    return request<DeviceListResponse>(`/api/v1/devices${qs}`);
+  },
+  getDevice: (id: string) => request<Device>(`/api/v1/devices/${id}`),
+  createDevice: (payload: DeviceCreatePayload) =>
+    request<Device>(`/api/v1/devices`, { method: "POST", body: JSON.stringify(payload) }),
+  updateDevice: (id: string, payload: Partial<DeviceCreatePayload>) =>
+    request<Device>(`/api/v1/devices/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  testDevice: (id: string) =>
+    request<Task>(`/api/v1/devices/${id}/test`, { method: "POST" }),
+  listHostKeys: (id: string) => request<HostKey[]>(`/api/v1/devices/${id}/host-keys`),
+  resetHostKeys: (id: string) =>
+    request<void>(`/api/v1/devices/${id}/host-keys/reset`, { method: "POST" }),
+  listCredentialProfiles: () =>
+    request<{ items: CredentialProfile[] }>(`/api/v1/credential-profiles`),
+  listTasks: (params?: Record<string, string>) => {
+    const qs = params ? "?" + new URLSearchParams(params).toString() : "";
+    return request<TaskListResponse>(`/api/v1/tasks${qs}`);
+  },
+  getTask: (id: string) => request<TaskDetail>(`/api/v1/tasks/${id}`),
+  getTaskResults: (id: string) =>
+    request<TaskResultsResponse>(`/api/v1/tasks/${id}/results`),
+  createChatSession: () =>
+    request<ChatSession>(`/api/v1/chat/sessions`, { method: "POST" }),
+  sendChatMessage: (sessionId: string, content: string) =>
+    request<ChatMessageResponse>(`/api/v1/chat/sessions/${sessionId}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ content }),
+    }),
+  listChatMessages: (sessionId: string) =>
+    request<ChatMessage[]>(`/api/v1/chat/sessions/${sessionId}/messages`),
+  getTaskPlan: (id: string) => request<Plan>(`/api/v1/tasks/${id}/plan`),
+  approveTask: (id: string, planVersion: number, comment?: string) =>
+    request(`/api/v1/tasks/${id}/approve`, {
+      method: "POST",
+      body: JSON.stringify({ plan_version: planVersion, comment: comment ?? null }),
+    }),
+  rejectTask: (id: string, planVersion: number, comment?: string) =>
+    request(`/api/v1/tasks/${id}/reject`, {
+      method: "POST",
+      body: JSON.stringify({ plan_version: planVersion, comment: comment ?? null }),
+    }),
+  executeTask: (id: string) =>
+    request<Execution>(`/api/v1/tasks/${id}/execute`, { method: "POST" }),
+  getExecution: (id: string) => request<Execution>(`/api/v1/executions/${id}`),
+  getExecutionSteps: (id: string) =>
+    request<ExecutionStep[]>(`/api/v1/executions/${id}/steps`),
+  listAuditEvents: (params?: Record<string, string>) => {
+    const qs = params ? "?" + new URLSearchParams(params).toString() : "";
+    return request<{ items: AuditEvent[]; page: Page }>(`/api/v1/audit-events${qs}`);
+  },
+};

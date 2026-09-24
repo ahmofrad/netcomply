@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+
+# Environment & secrets — never commit real keys
+.env
+*.local
+
+# OS / editors
+Thumbs.db
+.DS_Store
+
+# Build artifacts
+*.egg-info/
+dist/
+build/

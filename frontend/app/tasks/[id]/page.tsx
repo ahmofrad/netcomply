@@ -1,0 +1,246 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import {
+  api,
+  type Execution,
+  type ExecutionStep,
+  type Plan,
+  type TaskDetail,
+  type TaskResultsResponse,
+} from "@/lib/api";
+
+function statusBadge(status: string): string {
+  const map: Record<string, string> = {
+    SUCCESS: "status green",
+    VERIFIED: "status green",
+    NO_CHANGE: "status grey",
+    PARTIAL: "status amber",
+    AWAITING_APPROVAL: "status amber",
+    STALE: "status amber",
+    FAILED: "status red",
+    BLOCKED: "status red",
+    EXECUTING: "status blue",
+    PRECHECK: "status blue",
+    VERIFYING: "status blue",
+    READY: "status blue",
+    APPROVED: "status blue",
+    PLANNED: "status blue",
+    UNSUPPORTED: "status red",
+    CANCELLED: "status grey",
+    SKIPPED: "status grey",
+    REJECTED: "status red",
+    EXPIRED: "status grey",
+  };
+  return map[status] ?? "status grey";
+}
+
+const STAGE_LABELS = ["PRECHECK", "EXECUTION", "VERIFY"];
+
+export default function TaskDetailPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ execution?: string }>;
+}) {
+  const [id, setId] = useState<string | null>(null);
+  const [executionId, setExecutionId] = useState<string | null>(null);
+  const [task, setTask] = useState<TaskDetail | null>(null);
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [execution, setExecution] = useState<Execution | null>(null);
+  const [steps, setSteps] = useState<ExecutionStep[]>([]);
+  const [results, setResults] = useState<TaskResultsResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    params.then((p) => setId(p.id));
+    searchParams.then((s) => setExecutionId(s.execution ?? null));
+  }, [params, searchParams]);
+
+  useEffect(() => {
+    if (!id) return;
+    const taskId = id;
+    let cancelled = false;
+
+    async function load() {
+      try {
+        const t = await api.getTask(taskId);
+        if (cancelled) return;
+        setTask(t);
+        if (t.task_type === "CHANGE") {
+          try {
+            setPlan(await api.getTaskPlan(taskId));
+          } catch {
+            /* plan may not exist yet */
+          }
+        }
+        if (executionId) {
+          setExecution(await api.getExecution(executionId));
+          setSteps(await api.getExecutionSteps(executionId));
+        }
+        if (["SUCCESS", "PARTIAL", "FAILED"].includes(t.status)) {
+          try {
+            setResults(await api.getTaskResults(taskId));
+          } catch {
+            /* results optional */
+          }
+        }
+        const terminal = ["SUCCESS", "PARTIAL", "FAILED", "CANCELLED", "UNSUPPORTED", "REJECTED"];
+        if (!terminal.includes(t.status)) setTimeout(load, 1000);
+      } catch (e) {
+        if (!cancelled) setError(e instanceof Error ? e.message : "Failed to load task");
+      }
+    }
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [id, executionId]);
+
+  const changeItems = plan?.items ?? [];
+  const verified = changeItems.filter((i) => i.status === "VERIFIED").length;
+  const failedItems = changeItems.filter((i) => i.status === "FAILED").length;
+
+  return (
+    <>
+      <Link href="/tasks" className="small muted">
+        &larr; Back to Tasks
+      </Link>
+      <div className="topbar" style={{ marginTop: 10 }}>
+        <div className="title">
+          <h1>
+            Task {id?.slice(0, 8)}{" "}
+            {task && <span className={statusBadge(task.status)}>{task.status}</span>}
+          </h1>
+          <p>{task?.original_prompt}</p>
+        </div>
+        {task?.status === "AWAITING_APPROVAL" && (
+          <Link className="btn btn-primary" href={`/approvals/${task.id}`}>
+            Review plan &rarr;
+          </Link>
+        )}
+      </div>
+
+      {error && (
+        <div className="errorbox" role="alert">
+          {error}
+        </div>
+      )}
+      {task?.error_message && (
+        <div className="errorbox" role="alert">
+          <b>{task.error_code}:</b> {task.error_message}
+        </div>
+      )}
+
+      {execution && (
+        <section className="card panel" style={{ marginBottom: 18 }}>
+          <div className="section-title" style={{ marginTop: 0 }}>
+            <h2>Execution #{execution.attempt_number}</h2>
+            <span className={statusBadge(execution.status)}>{execution.status}</span>
+          </div>
+          <div className="timeline">
+            {STAGE_LABELS.map((stage) => {
+              const stageSteps = steps.filter((s) => s.stage === stage);
+              const done = stageSteps.length > 0 && stageSteps.every((s) => s.status === "SUCCESS");
+              const failed = stageSteps.some((s) => s.status === "FAILED");
+              return (
+                <div
+                  key={stage}
+                  className={`step ${done ? "done" : ""} ${failed ? "failed" : ""}`}
+                >
+                  <div className="step-dot">{done ? "\u2713" : failed ? "\u2717" : "\u25CB"}</div>
+                  <div>
+                    <h4>{stage}</h4>
+                    <p>
+                      {stageSteps.length
+                        ? `${stageSteps.filter((s) => s.status === "SUCCESS").length}/${stageSteps.length} steps succeeded`
+                        : "Pending"}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {changeItems.length > 0 && (
+        <section className="card panel">
+          <div className="section-title" style={{ marginTop: 0 }}>
+            <h2>Change Results</h2>
+            <b>
+              {verified} verified &middot; {failedItems} failed
+            </b>
+          </div>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Interface</th>
+                  <th>Capability</th>
+                  <th>Before</th>
+                  <th>Result</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody>
+                {changeItems.map((item) => (
+                  <tr key={item.id}>
+                    <td>{item.resource_id}</td>
+                    <td className="mono">{item.capability}</td>
+                    <td>
+                      {item.before ? `admin ${item.before.admin_status}` : "—"}
+                    </td>
+                    <td>
+                      <span className={statusBadge(item.status)}>{item.status}</span>
+                    </td>
+                    <td className="small">{item.reason}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {results && results.items.length > 0 && (
+        <section className="card panel" style={{ marginTop: 18 }}>
+          <div className="section-title" style={{ marginTop: 0 }}>
+            <h2>Read Results</h2>
+            <b>
+              {results.summary.succeeded} succeeded &middot; {results.summary.failed} failed
+            </b>
+          </div>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Type</th>
+                  <th>Status</th>
+                  <th>Data</th>
+                </tr>
+              </thead>
+              <tbody>
+                {results.items.map((item) => (
+                  <tr key={item.id}>
+                    <td>{item.result_type}</td>
+                    <td>
+                      <span className={statusBadge(item.status)}>{item.status}</span>
+                    </td>
+                    <td className="mono" style={{ maxWidth: 480, overflow: "auto" }}>
+                      {item.result_type === "interfaces"
+                        ? `${(item.data.interfaces as unknown[])?.length ?? 0} interfaces`
+                        : JSON.stringify(item.data).slice(0, 240)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+    </>
+  );
+}

@@ -1,0 +1,49 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: netcomply
+      POSTGRES_PASSWORD: netcomply
+      POSTGRES_DB: netcomply
+    ports:
+      - "5432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U netcomply"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    environment:
+      NETCOMPLY_ENVIRONMENT: development
+      NETCOMPLY_DATABASE_URL: postgresql+asyncpg://netcomply:netcomply@db:5432/netcomply
+      NETCOMPLY_DATABASE_URL_SYNC: postgresql+psycopg2://netcomply:netcomply@db:5432/netcomply
+      NETCOMPLY_SECRET_ENCRYPTION_KEY: ${NETCOMPLY_SECRET_ENCRYPTION_KEY}
+      NETCOMPLY_JWT_SECRET: ${NETCOMPLY_JWT_SECRET}
+      NETCOMPLY_AUTH_REQUIRED: ${NETCOMPLY_AUTH_REQUIRED:-true}
+      NETCOMPLY_AI_PROVIDER: ${NETCOMPLY_AI_PROVIDER:-mock}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    environment:
+      NETCOMPLY_API_URL: http://backend:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+volumes:
+  db-data:
