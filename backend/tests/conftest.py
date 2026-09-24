@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -51,7 +52,7 @@ def migrated_db(postgres_url):
     )
 
     result = subprocess.run(
-        [str(BACKEND_ROOT / ".venv" / "Scripts" / "alembic.exe"), "upgrade", "head"],
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
         cwd=BACKEND_ROOT,
         env=env,
         capture_output=True,
