@@ -135,6 +135,31 @@ async def get_task_results(
     return await service.results(task_id)
 
 
+@router.post("/{task_id}/save-as-runbook", status_code=201)
+async def save_as_runbook(
+    task_id: uuid.UUID,
+    payload: dict,
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("runbook.manage")),
+):
+    """Save a task's intent as a reusable runbook (v0.3, PRD §42)."""
+    from app.runbooks.service import RunbookService
+
+    runbook = await RunbookService(session).save_from_task(
+        task_id,
+        name=payload.get("name", ""),
+        description=payload.get("description", ""),
+    )
+    return {
+        "id": str(runbook.id),
+        "name": runbook.name,
+        "actions": [
+            {"capability": a.capability_name, "parameters": a.parameters_json}
+            for a in runbook.actions
+        ],
+    }
+
+
 @router.post("/{task_id}/cancel", response_model=dict)
 async def cancel_task(
     task_id: uuid.UUID,

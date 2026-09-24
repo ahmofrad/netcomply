@@ -8,6 +8,7 @@ from app.models.idempotency import IdempotencyKey
 from app.models.inventory import CredentialProfile, Device, DeviceHostKey, DeviceTag, Tag
 from app.models.planning import Approval, ChangeItem, ChangePlan
 from app.models.rbac import Permission, Role, RolePermission, User, UserRole
+from app.models.runbooks import Runbook, RunbookAction
 from app.models.tasks import Task, TaskAction, TaskTarget
 
 __all__ = [
@@ -33,6 +34,8 @@ __all__ = [
     "Permission",
     "Role",
     "RolePermission",
+    "Runbook",
+    "RunbookAction",
     "Tag",
     "Task",
     "TaskAction",

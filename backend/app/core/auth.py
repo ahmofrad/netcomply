@@ -36,6 +36,7 @@ ALL_PERMISSIONS = [
     "device.get_facts", "device.get_config", "config.backup",
     "interface.list", "interface.get", "interface.unused_ports", "cli.show",
     "interface.shutdown", "interface.no_shutdown", "interface.set_description",
+    "runbook.manage",
 ]
 
 ROLE_PERMISSIONS: dict[str, list[str]] = {
@@ -50,6 +51,7 @@ ROLE_PERMISSIONS: dict[str, list[str]] = {
         "device.get_facts", "device.get_config", "config.backup",
         "interface.list", "interface.get", "interface.unused_ports", "cli.show",
         "interface.shutdown", "interface.no_shutdown", "interface.set_description",
+        "runbook.manage",
     ],
     "approver": [
         "device.read", "task.read", "audit.read", "task.create", "device.test",
@@ -57,6 +59,7 @@ ROLE_PERMISSIONS: dict[str, list[str]] = {
         "interface.list", "interface.get", "interface.unused_ports", "cli.show",
         "interface.shutdown", "interface.no_shutdown", "interface.set_description",
         "task.approve",
+        "runbook.manage",
     ],
     "admin": ALL_PERMISSIONS,
 }

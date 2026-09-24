@@ -146,6 +146,16 @@ export interface ExecutionStep {
   error_message: string | null;
 }
 
+export interface Runbook {
+  id: string;
+  name: string;
+  description: string;
+  target_selector: Record<string, unknown>;
+  actions: { capability: string; parameters: Record<string, unknown> }[];
+  required_variables: string[];
+  created_at: string | null;
+}
+
 export interface AuditEvent {
   id: string;
   event_type: string;
@@ -289,6 +299,23 @@ export const api = {
   getExecution: (id: string) => request<Execution>(`/api/v1/executions/${id}`),
   getExecutionSteps: (id: string) =>
     request<ExecutionStep[]>(`/api/v1/executions/${id}/steps`),
+  listRunbooks: () => request<{ items: Runbook[] }>(`/api/v1/runbooks`),
+  createRunbook: (payload: {
+    name: string;
+    description: string;
+    target_selector: Record<string, unknown>;
+    actions: { capability: string; parameters: Record<string, unknown> }[];
+  }) => request<Runbook>(`/api/v1/runbooks`, { method: "POST", body: JSON.stringify(payload) }),
+  launchRunbook: (id: string, variables: Record<string, unknown>) =>
+    request<{ task_id: string; status: string }>(`/api/v1/runbooks/${id}/launch`, {
+      method: "POST",
+      body: JSON.stringify({ variables }),
+    }),
+  saveTaskAsRunbook: (taskId: string, name: string, description: string) =>
+    request<Runbook>(`/api/v1/tasks/${taskId}/save-as-runbook`, {
+      method: "POST",
+      body: JSON.stringify({ name, description }),
+    }),
   listAuditEvents: (params?: Record<string, string>) => {
     const qs = params ? "?" + new URLSearchParams(params).toString() : "";
     return request<{ items: AuditEvent[]; page: Page }>(`/api/v1/audit-events${qs}`);

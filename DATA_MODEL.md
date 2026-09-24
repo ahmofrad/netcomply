@@ -1071,13 +1071,16 @@ totals — the evidence coverage record for time-based queries.
 
 # 38. Future Tables
 
-When Runbooks arrive:
+Runbooks (implemented in v0.3):
 
 ```text
-runbooks
-runbook_versions
-runbook_actions
+runbooks            # name, description, target_selector JSONB, created_by
+runbook_actions     # sequence, capability_name, parameters_json (may hold {{vars}})
 ```
+
+Launching a runbook instantiates a Task with `source="runbook"`; the audit
+record links `runbook_id` (ADR-0006: runbooks create tasks, never a second
+execution engine).
 
 When Policies arrive:
 

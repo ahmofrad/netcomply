@@ -1825,13 +1825,17 @@ Still future:
 
 ## v0.3 — Runbooks
 
-Potential features:
+Delivered in v0.3 (this branch):
 
-- save completed task/workflow as runbook;
-- parameterized runbooks;
-- manual execution;
-- runbook approvals;
-- reusable audit workflows.
+- save completed task as runbook (`POST /tasks/{id}/save-as-runbook`);
+- parameterized runbooks with `{{variable}}` placeholders;
+- manual launch through the standard task pipeline (`POST /runbooks/{id}/launch`);
+- write runbooks produce change plans requiring approval like any write task;
+- audit trail links launched tasks to their runbook.
+
+Still future:
+
+- runbook versioning and scheduled/policy-triggered execution.
 
 ## v0.4 — Policies
 

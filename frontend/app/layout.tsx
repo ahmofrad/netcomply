@@ -11,6 +11,7 @@ const NAV = [
   { href: "/devices", label: "Devices", icon: "\u25A3" },
   { href: "/tasks", label: "Tasks", icon: "\u2611" },
   { href: "/approvals", label: "Approvals", icon: "\u2713" },
+  { href: "/runbooks", label: "Runbooks", icon: "\u25B7" },
   { href: "/history", label: "History", icon: "\u25F7" },
 ];
 

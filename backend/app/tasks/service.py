@@ -75,6 +75,8 @@ class TaskService:
         actions: list[dict[str, Any]],
         requester_id: uuid.UUID | None,
         current_user: CurrentUser | None,
+        source: str = "api",
+        source_metadata: dict[str, Any] | None = None,
     ) -> Task:
         """Programmatic task creation without chat (API.md §12.1). The backend
         performs identical validation/planning; no AI is involved."""
@@ -95,14 +97,16 @@ class TaskService:
             task_type=task_type.upper(),
             status=TaskStatus.CREATED.value,
             original_prompt=None,
-            source="api",
+            source=source,
             requester_id=requester_id,
             intent_version=intent.intent_version,
             intent_json=intent.model_dump(),
         )
         self.session.add(task)
         await self.session.flush()
-        await self.audit.record(AuditEventType.TASK_CREATED, task_id=task.id)
+        await self.audit.record(
+            AuditEventType.TASK_CREATED, task_id=task.id, metadata=source_metadata or {}
+        )
 
         try:
             await self._transition(task, TaskStatus.INTERPRETING)

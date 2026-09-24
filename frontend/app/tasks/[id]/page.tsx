@@ -54,6 +54,7 @@ export default function TaskDetailPage({
   const [results, setResults] = useState<TaskResultsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
+  const [savingRunbook, setSavingRunbook] = useState(false);
 
   useEffect(() => {
     params.then((p) => setId(p.id));
@@ -121,6 +122,28 @@ export default function TaskDetailPage({
           <Link className="btn btn-primary" href={`/approvals/${task.id}`}>
             Review plan &rarr;
           </Link>
+        )}
+        {task && ["SUCCESS", "PARTIAL", "FAILED"].includes(task.status) && (
+          <button
+            className="btn btn-secondary"
+            disabled={savingRunbook}
+            onClick={async () => {
+              if (!id) return;
+              const name = window.prompt("Runbook name:");
+              if (!name) return;
+              setSavingRunbook(true);
+              setError(null);
+              try {
+                await api.saveTaskAsRunbook(id, name, "");
+                window.location.href = `/runbooks`;
+              } catch (e) {
+                setError(e instanceof Error ? e.message : "Save failed");
+                setSavingRunbook(false);
+              }
+            }}
+          >
+            Save as runbook
+          </button>
         )}
         {task && ["PARTIAL", "FAILED"].includes(task.status) && (
           <button
