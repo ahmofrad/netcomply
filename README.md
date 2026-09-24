@@ -513,6 +513,22 @@ npx playwright test  # E2E against the live stack (needs: compose up + playwrigh
 The dev server proxies `/api/*` to `http://localhost:8000` (override with `NETCOMPLY_API_URL`).
 `docker compose up -d --build` also builds and serves the frontend on :3000.
 
+### Dev mode when Docker bridge NAT is broken
+
+If containers can't reach external hosts (devices, registries), run the app
+processes on the host and keep only Postgres in Docker:
+
+```powershell
+docker compose up -d db
+# backend (loads .env; DB via published port)
+.\backend\.venv\Scripts\python -m uvicorn app.main:app --host 0.0.0.0 --port 8000  # from backend/
+# frontend (bakes localhost:8000 by default)
+npm start   # from frontend/, after npm run build
+```
+
+Everything works in this mode: backend → devices via host networking,
+frontend → host backend, backend → Postgres via localhost:5432.
+
 ### AI provider
 
 The default `mock` provider is a deterministic pattern-matcher for development and

@@ -50,7 +50,23 @@ class AIService:
         )
         intent = parse_intent(raw)  # raises INTENT_SCHEMA_INVALID on bad shape
         self.validate_capabilities(intent)  # AI-003: allow-list + parameters
+        self._normalize(intent)  # canonical enums after validation
         return intent
+
+    @staticmethod
+    def _normalize(intent: Intent) -> None:
+        """Normalize common LLM label variants onto canonical values.
+
+        Models occasionally emit near-misses ("status" for "oper_status",
+        trailing periods in reasons). Normalization is a post-validation
+        convenience, never a trust boundary: unknown capabilities and bad
+        shapes are already rejected.
+        """
+        for action in intent.actions:
+            if action.capability == "interface.list":
+                params = action.parameters
+                if "status" in params and "oper_status" not in params:
+                    params["oper_status"] = params.pop("status")
 
     @staticmethod
     def validate_capabilities(intent: Intent) -> None:
