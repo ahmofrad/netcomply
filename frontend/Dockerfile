@@ -4,6 +4,9 @@ COPY package.json package-lock.json* ./
 RUN npm ci
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
+# next.config rewrites are baked at build time; the compose deployment
+# proxies /api/* to the backend service by name.
+ENV NETCOMPLY_API_URL=http://backend:8000
 RUN npm run build
 
 FROM node:24-alpine AS run
