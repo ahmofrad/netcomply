@@ -1839,14 +1839,23 @@ Still future:
 
 ## v0.4 — Policies
 
-Potential features:
+Delivered in v0.4 (this branch):
 
-- persistent desired-state policy model;
-- schedules;
-- compliance findings;
-- drift detection;
-- approval-required remediation;
-- policy history/versioning.
+- persistent policy model (`policies`, `policy_runs`, `findings`);
+- scheduled evaluation riding the collection sweep, plus manual `evaluate`;
+- compliance findings with OPEN/RESOLVED drift transitions;
+- approval-required remediation: one change task per affected device through
+  the standard plan → approve → execute → verify pipeline (ADR-0004 unchanged);
+- policy run history with remediation task linkage.
+
+Constraints in v0.4: conditions are `interface.unused_ports`-class read
+capabilities; remediation is a single write capability; remediation always
+requires approval.
+
+Still future:
+
+- multi-capability conditions, automatic (approval-free) remediation, policy
+  versioning.
 
 ## v0.5 — Multi-vendor
 

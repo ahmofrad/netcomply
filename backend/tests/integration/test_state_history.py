@@ -13,7 +13,6 @@ from sqlalchemy import select, update
 
 from app.database.session import get_sessionmaker
 from app.models.history import (
-    CollectionRun,
     InterfaceStateCurrent,
     InterfaceStateHistory,
 )
@@ -190,9 +189,11 @@ async def test_unused_ports_finds_backdated_down_port(client):
             )
             .values(state_since=forty_days_ago)
         )
-        # Simulate long coverage by backdating the earliest collection run.
+        # Simulate long coverage of this device (per-device evidence).
         await s.execute(
-            update(CollectionRun).values(started_at=forty_days_ago, finished_at=forty_days_ago)
+            update(InterfaceStateCurrent)
+            .where(InterfaceStateCurrent.device_id == uuid.UUID(device_id))
+            .values(first_seen_at=forty_days_ago)
         )
         await s.commit()
 

@@ -17,6 +17,7 @@ from app.api.v1 import (
     credentials,
     devices,
     executions,
+    policies,
     runbooks,
     tasks,
     users,
@@ -103,6 +104,7 @@ def create_app() -> FastAPI:
     app.include_router(chat.router, prefix="/api/v1")
     app.include_router(collection.router, prefix="/api/v1")
     app.include_router(runbooks.router, prefix="/api/v1")
+    app.include_router(policies.router, prefix="/api/v1")
     app.include_router(capabilities.router, prefix="/api/v1")
 
     @app.get("/api/health")

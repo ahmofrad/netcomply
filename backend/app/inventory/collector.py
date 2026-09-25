@@ -80,7 +80,32 @@ class StateCollector:
             ok=run.devices_succeeded,
             failed=run.devices_failed,
         )
+
+        # v0.4: policy evaluation rides the collection sweep — fresh state,
+        # then evaluate. Failures in one policy never break the sweep.
+        await self._evaluate_policies()
         return run
+
+    async def _evaluate_policies(self) -> None:
+        from app.models.policies import Policy
+        from app.policies.service import PolicyService
+
+        policies = list(
+            (
+                await self.session.execute(
+                    select(Policy).where(
+                        Policy.enabled.is_(True), Policy.archived_at.is_(None)
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for policy in policies:
+            try:
+                await PolicyService(self.session).evaluate(policy.id, trigger="scheduled")
+            except Exception as exc:  # one bad policy must not break others
+                log.error("policy_evaluate_error", policy_id=str(policy.id), error=str(exc)[:300])
 
     async def _collect_device(self, device: Device, run: CollectionRun) -> None:
         driver, _ = await open_device_driver(self.session, device)

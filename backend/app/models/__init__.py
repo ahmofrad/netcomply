@@ -7,6 +7,7 @@ from app.models.history import CollectionRun, InterfaceStateCurrent, InterfaceSt
 from app.models.idempotency import IdempotencyKey
 from app.models.inventory import CredentialProfile, Device, DeviceHostKey, DeviceTag, Tag
 from app.models.planning import Approval, ChangeItem, ChangePlan
+from app.models.policies import Finding, Policy, PolicyRun
 from app.models.rbac import Permission, Role, RolePermission, User, UserRole
 from app.models.runbooks import Runbook, RunbookAction
 from app.models.tasks import Task, TaskAction, TaskTarget
@@ -27,11 +28,14 @@ __all__ = [
     "DeviceTag",
     "Execution",
     "ExecutionStep",
+    "Finding",
     "IdempotencyKey",
     "InterfaceStateCurrent",
     "InterfaceStateHistory",
     "Snapshot",
     "Permission",
+    "Policy",
+    "PolicyRun",
     "Role",
     "RolePermission",
     "Runbook",

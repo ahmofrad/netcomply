@@ -99,6 +99,16 @@ class TargetResolver:
             )
         return devices
 
+    async def resolve_from_selector(self, selector: dict) -> list[Device]:
+        """Resolve a stored target selector (runbooks/policies) to devices.
+
+        Selector shape mirrors IntentTargets: {"devices": [...], "device_filters": {...}}.
+        """
+        from app.ai.schemas import IntentTargets
+
+        targets = IntentTargets.model_validate(selector or {"devices": []})
+        return await self.resolve(targets)
+
     async def inventory_digest(self, limit: int = 200) -> list[dict]:
         """Bounded digest passed to the AI provider for target hinting.
         Contains identifiers and grouping metadata only — never credentials.

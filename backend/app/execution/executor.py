@@ -170,21 +170,24 @@ async def _unused_ports(
 
     from sqlalchemy import func, select
 
-    from app.models.history import CollectionRun, InterfaceStateCurrent
+    from app.models.history import InterfaceStateCurrent
 
     now = datetime.now(UTC)
     cutoff = now - timedelta(days=min_days)
 
-    earliest_run = (
+    # Per-device coverage: how long we have observed THIS device. Evidence is
+    # per-device (PRD §25) — a freshly onboarded device has no long history
+    # regardless of how long Netcomply has watched the rest of the network.
+    first_seen = (
         await session.execute(
-            select(func.min(CollectionRun.started_at)).where(
-                CollectionRun.finished_at.is_not(None)
+            select(func.min(InterfaceStateCurrent.first_seen_at)).where(
+                InterfaceStateCurrent.device_id == device.id
             )
         )
     ).scalar_one_or_none()
     coverage_days = 0.0
-    if earliest_run is not None:
-        coverage_days = max(0.0, (now - earliest_run).total_seconds() / 86400)
+    if first_seen is not None:
+        coverage_days = max(0.0, (now - first_seen).total_seconds() / 86400)
 
     rows = (
         await session.execute(

@@ -10,6 +10,10 @@ from pathlib import Path
 
 import pytest
 
+# Ryuk (testcontainers' cleanup sidecar) is optional; skip it so tests work
+# on offline/restricted Docker setups. Containers are cleaned by context exit.
+os.environ.setdefault("TESTCONTAINERS_RYUK_DISABLED", "true")
+
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 
 

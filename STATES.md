@@ -244,6 +244,12 @@ task.approved
 task.rejected
 task.cancelled
 task.expired
+policy.created
+policy.updated
+policy.evaluated
+policy.remediation_task_created
+finding.opened
+finding.resolved
 execution.started
 execution.precheck_started
 execution.precheck_completed

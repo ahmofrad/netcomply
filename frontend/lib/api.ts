@@ -146,6 +146,30 @@ export interface ExecutionStep {
   error_message: string | null;
 }
 
+export interface Policy {
+  id: string;
+  name: string;
+  description: string;
+  target_selector: Record<string, unknown>;
+  condition: Record<string, unknown>;
+  remediation: Record<string, unknown> | null;
+  enabled: boolean;
+  schedule_seconds: number;
+  created_at: string | null;
+}
+
+export interface Finding {
+  id: string;
+  device_id: string;
+  resource_type: string;
+  resource_id: string;
+  status: string;
+  detail: Record<string, unknown>;
+  first_seen_at: string;
+  last_seen_at: string;
+  resolved_at: string | null;
+}
+
 export interface Runbook {
   id: string;
   name: string;
@@ -316,6 +340,27 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ name, description }),
     }),
+  listPolicies: () => request<{ items: Policy[] }>(`/api/v1/policies`),
+  createPolicy: (payload: {
+    name: string;
+    description: string;
+    target_selector: Record<string, unknown>;
+    condition: Record<string, unknown>;
+    remediation: Record<string, unknown> | null;
+    enabled: boolean;
+  }) => request<Policy>(`/api/v1/policies`, { method: "POST", body: JSON.stringify(payload) }),
+  setPolicyEnabled: (id: string, enabled: boolean) =>
+    request<Policy>(`/api/v1/policies/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ enabled }),
+    }),
+  evaluatePolicy: (id: string) =>
+    request<{ id: string; status: string; devices_evaluated: number; findings_count: number; task_id: string | null }>(
+      `/api/v1/policies/${id}/evaluate`,
+      { method: "POST" }
+    ),
+  listFindings: (policyId: string) =>
+    request<{ items: Finding[] }>(`/api/v1/policies/${policyId}/findings`),
   listAuditEvents: (params?: Record<string, string>) => {
     const qs = params ? "?" + new URLSearchParams(params).toString() : "";
     return request<{ items: AuditEvent[]; page: Page }>(`/api/v1/audit-events${qs}`);

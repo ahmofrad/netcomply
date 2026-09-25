@@ -37,21 +37,22 @@ ALL_PERMISSIONS = [
     "interface.list", "interface.get", "interface.unused_ports", "cli.show",
     "interface.shutdown", "interface.no_shutdown", "interface.set_description",
     "runbook.manage",
+    "policy.read", "policy.manage",
 ]
 
 ROLE_PERMISSIONS: dict[str, list[str]] = {
-    "viewer": ["device.read", "task.read", "audit.read"],
+    "viewer": ["device.read", "task.read", "audit.read", "policy.read"],
     "operator": [
         "device.read", "task.read", "audit.read", "task.create",
         "device.get_facts", "interface.list", "interface.get",
-        "interface.unused_ports", "device.test",
+        "interface.unused_ports", "device.test", "policy.read",
     ],
     "engineer": [
         "device.read", "task.read", "audit.read", "task.create", "device.test",
         "device.get_facts", "device.get_config", "config.backup",
         "interface.list", "interface.get", "interface.unused_ports", "cli.show",
         "interface.shutdown", "interface.no_shutdown", "interface.set_description",
-        "runbook.manage",
+        "runbook.manage", "policy.read", "policy.manage",
     ],
     "approver": [
         "device.read", "task.read", "audit.read", "task.create", "device.test",
@@ -59,7 +60,7 @@ ROLE_PERMISSIONS: dict[str, list[str]] = {
         "interface.list", "interface.get", "interface.unused_ports", "cli.show",
         "interface.shutdown", "interface.no_shutdown", "interface.set_description",
         "task.approve",
-        "runbook.manage",
+        "runbook.manage", "policy.read", "policy.manage",
     ],
     "admin": ALL_PERMISSIONS,
 }

@@ -1,0 +1,340 @@
+"""Policy service (v0.4). Policies evaluate desired state on a schedule and
+remediate only through approval-gated tasks (ADR-0006, TASK_LIFECYCLE §20).
+
+v0.4 scope: condition = one read capability; remediation = one write
+capability; remediation always approval-required (ADR-0004).
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.audit.service import AuditService
+from app.capabilities import registry as capability_registry
+from app.core.auth import CurrentUser
+from app.core.enums import AuditEventType, TaskStatus
+from app.core.errors import ErrorCode, NetcomplyError, NotFoundError
+from app.core.logging import get_logger
+from app.inventory.resolver import TargetResolver
+from app.models.inventory import Device
+from app.models.policies import Finding, Policy, PolicyRun
+from app.models.tasks import Task
+
+log = get_logger(__name__)
+
+# Condition capabilities are read-only and return an interfaces list.
+_ALLOWED_CONDITIONS = {"interface.unused_ports"}
+_ALLOWED_REMEDIATIONS = {"interface.shutdown", "interface.no_shutdown", "interface.set_description"}
+
+
+class PolicyService:
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+        self.audit = AuditService(session)
+        self.resolver = TargetResolver(session)
+
+    # ------------------------------------------------------------------ CRUD
+
+    async def create(
+        self,
+        *,
+        name: str,
+        description: str,
+        target_selector: dict[str, Any],
+        condition: dict[str, Any],
+        remediation: dict[str, Any] | None,
+        enabled: bool,
+        schedule_seconds: int,
+        created_by: uuid.UUID | None,
+    ) -> Policy:
+        self._validate(condition=condition, remediation=remediation)
+        existing = (
+            await self.session.execute(select(Policy).where(Policy.name == name))
+        ).scalar_one_or_none()
+        if existing is not None:
+            raise NetcomplyError(
+                "A policy with this name already exists.",
+                code=ErrorCode.VALIDATION_FAILED,
+                http_status=409,
+            )
+        policy = Policy(
+            name=name,
+            description=description,
+            target_selector=target_selector,
+            condition_json=condition,
+            remediation_json=remediation,
+            enabled=enabled,
+            schedule_seconds=schedule_seconds,
+            created_by=created_by,
+        )
+        self.session.add(policy)
+        await self.audit.record(
+            AuditEventType.POLICY_CREATED, metadata={"policy": name}
+        )
+        await self.session.commit()
+        return policy
+
+    async def list(self) -> list[Policy]:
+        result = await self.session.execute(
+            select(Policy).where(Policy.archived_at.is_(None)).order_by(Policy.name)
+        )
+        return list(result.scalars().all())
+
+    async def get(self, policy_id: uuid.UUID) -> Policy:
+        policy = await self.session.get(Policy, policy_id)
+        if policy is None or policy.archived_at is not None:
+            raise NotFoundError("Policy not found.")
+        return policy
+
+    async def set_enabled(self, policy_id: uuid.UUID, enabled: bool) -> Policy:
+        policy = await self.get(policy_id)
+        policy.enabled = enabled
+        await self.audit.record(
+            AuditEventType.POLICY_UPDATED, metadata={"policy": policy.name, "enabled": enabled}
+        )
+        await self.session.commit()
+        return policy
+
+    async def findings(self, policy_id: uuid.UUID) -> list[Finding]:
+        await self.get(policy_id)
+        result = await self.session.execute(
+            select(Finding)
+            .where(Finding.policy_id == policy_id)
+            .order_by(Finding.last_seen_at.desc())
+        )
+        return list(result.scalars().all())
+
+    @staticmethod
+    def _validate(condition: dict[str, Any], remediation: dict[str, Any] | None) -> None:
+        capability_registry.get(condition.get("capability", ""))  # raises UNKNOWN_CAPABILITY
+        if condition.get("capability") not in _ALLOWED_CONDITIONS:
+            raise NetcomplyError(
+                f"Policy conditions in v0.4 support: {sorted(_ALLOWED_CONDITIONS)}.",
+                code=ErrorCode.VALIDATION_FAILED,
+                http_status=422,
+            )
+        if capability_registry.get(condition["capability"]).access != "read":
+            raise NetcomplyError(
+                "Policy conditions must be read-only capabilities.",
+                code=ErrorCode.VALIDATION_FAILED,
+                http_status=422,
+            )
+        if remediation is not None:
+            cap = remediation.get("capability", "")
+            capability_registry.get(cap)
+            if cap not in _ALLOWED_REMEDIATIONS:
+                raise NetcomplyError(
+                    f"Policy remediation in v0.4 supports: {sorted(_ALLOWED_REMEDIATIONS)}.",
+                    code=ErrorCode.VALIDATION_FAILED,
+                    http_status=422,
+                )
+            if capability_registry.get(cap).access != "write":
+                raise NetcomplyError(
+                    "Policy remediation must be a write capability.",
+                    code=ErrorCode.VALIDATION_FAILED,
+                    http_status=422,
+                )
+
+    # -------------------------------------------------------------- evaluate
+
+    async def evaluate(
+        self, policy_id: uuid.UUID, *, trigger: str = "manual", actor: CurrentUser | None = None
+    ) -> PolicyRun:
+        from app.execution.executor import execute_read_capability
+
+        policy = await self.get(policy_id)
+        run = PolicyRun(
+            policy_id=policy.id, started_at=datetime.now(UTC), trigger=trigger, status="RUNNING"
+        )
+        self.session.add(run)
+        await self.session.flush()
+
+        devices = await self.resolver.resolve_from_selector(policy.target_selector)
+        run.devices_evaluated = len(devices)
+        open_keys: set[tuple[uuid.UUID, str]] = set()
+
+        for device in devices:
+            result = await execute_read_capability(
+                driver=None,
+                device=device,
+                capability_name=policy.condition_json["capability"],
+                parameters=policy.condition_json.get("parameters", {}),
+                session=self.session,
+                task_id=None,
+            )
+            for iface in result.data.get("interfaces", []):
+                open_keys.add((device.id, iface["name"]))
+                await self._record_finding(policy, run, device, iface)
+            run.findings_count = len(open_keys)
+
+        await self._resolve_closed_findings(policy, open_keys)
+
+        task = None
+        if policy.remediation_json and open_keys:
+            task = await self._maybe_create_remediation(policy, devices, open_keys, actor)
+            run.task_id = task.id if task else None
+
+        run.status = "SUCCESS"
+        run.finished_at = datetime.now(UTC)
+        await self.audit.record(
+            AuditEventType.POLICY_EVALUATED,
+            task_id=run.task_id,
+            metadata={
+                "policy": policy.name,
+                "trigger": trigger,
+                "devices": run.devices_evaluated,
+                "findings": run.findings_count,
+            },
+        )
+        await self.session.commit()
+        return run
+
+    async def _record_finding(
+        self, policy: Policy, run: PolicyRun, device: Device, iface: dict
+    ) -> None:
+        existing = (
+            await self.session.execute(
+                select(Finding).where(
+                    Finding.policy_id == policy.id,
+                    Finding.device_id == device.id,
+                    Finding.resource_id == iface["name"],
+                )
+            )
+        ).scalar_one_or_none()
+        now = datetime.now(UTC)
+        detail = {
+            "short_name": iface.get("short_name"),
+            "description": iface.get("description"),
+            "down_days": iface.get("down_days"),
+            "state_since": iface.get("state_since"),
+        }
+        if existing is None:
+            self.session.add(
+                Finding(
+                    policy_id=policy.id,
+                    policy_run_id=run.id,
+                    device_id=device.id,
+                    resource_type="interface",
+                    resource_id=iface["name"],
+                    status="OPEN",
+                    detail_json=detail,
+                    first_seen_at=now,
+                    last_seen_at=now,
+                )
+            )
+            await self.audit.record(
+                AuditEventType.FINDING_OPENED,
+                device_id=device.id,
+                metadata={"policy": policy.name, "resource": iface["name"]},
+            )
+        else:
+            if existing.status == "RESOLVED":
+                existing.status = "OPEN"
+                existing.resolved_at = None
+            existing.last_seen_at = now
+            existing.detail_json = detail
+            existing.policy_run_id = run.id
+
+    async def _resolve_closed_findings(
+        self, policy: Policy, open_keys: set[tuple[uuid.UUID, str]]
+    ) -> None:
+        current_open = (
+            await self.session.execute(
+                select(Finding).where(Finding.policy_id == policy.id, Finding.status == "OPEN")
+            )
+        ).scalars().all()
+        now = datetime.now(UTC)
+        for finding in current_open:
+            if (finding.device_id, finding.resource_id) not in open_keys:
+                finding.status = "RESOLVED"
+                finding.resolved_at = now
+                await self.audit.record(
+                    AuditEventType.FINDING_RESOLVED,
+                    device_id=finding.device_id,
+                    metadata={"policy": policy.name, "resource": finding.resource_id},
+                )
+
+    async def _maybe_create_remediation(
+        self,
+        policy: Policy,
+        devices: list[Device],
+        open_keys: set[tuple[uuid.UUID, str]],
+        actor: CurrentUser | None,
+    ) -> Task | None:
+        """One remediation task per affected device; skipped while a previous
+        remediation task for this policy is still non-terminal."""
+        existing_run = (
+            await self.session.execute(
+                select(PolicyRun)
+                .where(PolicyRun.policy_id == policy.id, PolicyRun.task_id.is_not(None))
+                .order_by(PolicyRun.started_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if existing_run is not None:
+            prior = await self.session.get(Task, existing_run.task_id)
+            if prior is not None and TaskStatus(prior.status) not in (
+                TaskStatus.SUCCESS,
+                TaskStatus.PARTIAL,
+                TaskStatus.FAILED,
+                TaskStatus.REJECTED,
+                TaskStatus.CANCELLED,
+                TaskStatus.EXPIRED,
+            ):
+                log.info("policy_remediation_pending", policy=policy.name)
+                return None  # prior remediation still in flight
+
+        from app.tasks.service import TaskService
+
+        by_device: dict[uuid.UUID, list[str]] = {}
+        for device_id, resource in open_keys:
+            by_device.setdefault(device_id, []).append(resource)
+
+        task: Task | None = None
+        for device_id, resources in by_device.items():
+            actions = [
+                {
+                    "capability": policy.remediation_json["capability"],
+                    "parameters": {"interface": r},
+                }
+                for r in resources
+            ]
+            task = await TaskService(self.session, _get_runner()).create_explicit(
+                task_type="CHANGE",
+                targets={"devices": [str(device_id)]},
+                actions=actions,
+                requester_id=actor.id if actor else None,
+                current_user=actor,
+                source="policy",
+                source_metadata={"policy_id": str(policy.id), "policy_name": policy.name},
+            )
+            await self.audit.record(
+                AuditEventType.POLICY_REMEDIATION_TASK,
+                task_id=task.id,
+                metadata={
+                    "policy": policy.name,
+                    "device_id": str(device_id),
+                    "findings": len(resources),
+                },
+            )
+        return task
+
+    async def runs(self, policy_id: uuid.UUID) -> list[PolicyRun]:
+        await self.get(policy_id)
+        result = await self.session.execute(
+            select(PolicyRun)
+            .where(PolicyRun.policy_id == policy_id)
+            .order_by(PolicyRun.started_at.desc())
+            .limit(20)
+        )
+        return list(result.scalars().all())
+
+
+def _get_runner():
+    from app.execution.runner import get_runner
+
+    return get_runner()

@@ -1082,15 +1082,18 @@ Launching a runbook instantiates a Task with `source="runbook"`; the audit
 record links `runbook_id` (ADR-0006: runbooks create tasks, never a second
 execution engine).
 
-When Policies arrive:
+Policies (implemented in v0.4):
 
 ```text
-policies
-policy_versions
-policy_schedules
-policy_runs
-findings
+policies      # target_selector, condition_json (read cap), remediation_json (write cap)
+policy_runs   # evaluation history; links remediation task_id
+findings      # OPEN/RESOLVED per resource with first/last seen + evidence detail
 ```
+
+Policy evaluation runs after collection sweeps (or manually). Remediation
+creates normal approval-gated tasks (one per affected device) with
+`source="policy"`; no remediation task is created while a previous one for
+the policy is non-terminal.
 
 When topology arrives:
 
