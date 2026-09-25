@@ -170,6 +170,39 @@ export interface Finding {
   resolved_at: string | null;
 }
 
+export interface UserRecord {
+  id: string;
+  username: string;
+  display_name: string;
+  enabled: boolean;
+  roles: string[];
+  created_at: string | null;
+}
+
+export interface ApprovalRecord {
+  id: string;
+  task_id: string;
+  task_prompt: string;
+  plan_version: number;
+  decision: string;
+  comment: string | null;
+  approver: string | null;
+  created_at: string;
+}
+
+export interface CollectionStatus {
+  status: string;
+  last_run?: {
+    id: string;
+    started_at: string;
+    finished_at: string | null;
+    trigger: string;
+    devices_total: number;
+    devices_succeeded: number;
+    devices_failed: number;
+  };
+}
+
 export interface Runbook {
   id: string;
   name: string;
@@ -298,6 +331,8 @@ export const api = {
     request<TaskResultsResponse>(`/api/v1/tasks/${id}/results`),
   createChatSession: () =>
     request<ChatSession>(`/api/v1/chat/sessions`, { method: "POST" }),
+  listChatSessions: () =>
+    request<{ items: ChatSession[] }>(`/api/v1/chat/sessions`).then((r) => r.items),
   sendChatMessage: (sessionId: string, content: string) =>
     request<ChatMessageResponse>(`/api/v1/chat/sessions/${sessionId}/messages`, {
       method: "POST",
@@ -361,6 +396,19 @@ export const api = {
     ),
   listFindings: (policyId: string) =>
     request<{ items: Finding[] }>(`/api/v1/policies/${policyId}/findings`),
+  listUsers: () => request<UserRecord[]>(`/api/v1/users`),
+  createUser: (payload: {
+    username: string;
+    password: string;
+    display_name: string;
+    roles: string[];
+  }) => request<UserRecord>(`/api/v1/users`, { method: "POST", body: JSON.stringify(payload) }),
+  disableUser: (id: string) =>
+    request<UserRecord>(`/api/v1/users/${id}/disable`, { method: "POST" }),
+  listApprovals: () => request<{ items: ApprovalRecord[] }>(`/api/v1/approvals`),
+  collectionStatus: () => request<CollectionStatus>(`/api/v1/collection/status`),
+  listCapabilities: () =>
+    request<{ items: { name: string; access: string; risk: string }[] }>(`/api/v1/capabilities`),
   listAuditEvents: (params?: Record<string, string>) => {
     const qs = params ? "?" + new URLSearchParams(params).toString() : "";
     return request<{ items: AuditEvent[]; page: Page }>(`/api/v1/audit-events${qs}`);

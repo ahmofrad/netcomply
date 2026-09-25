@@ -14,6 +14,7 @@ const NAV = [
   { href: "/runbooks", label: "Runbooks", icon: "\u25B7" },
   { href: "/policies", label: "Policies", icon: "\u2714" },
   { href: "/history", label: "History", icon: "\u25F7" },
+  { href: "/settings", label: "Settings", icon: "\u2699" },
 ];
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

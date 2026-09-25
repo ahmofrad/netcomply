@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 
 from app.api.v1 import (
     approvals,
+    approvals_history,
     audit,
     auth,
     capabilities,
@@ -99,6 +100,7 @@ def create_app() -> FastAPI:
     app.include_router(credentials.router, prefix="/api/v1")
     app.include_router(tasks.router, prefix="/api/v1")
     app.include_router(approvals.router, prefix="/api/v1")
+    app.include_router(approvals_history.router, prefix="/api/v1")
     app.include_router(executions.router, prefix="/api/v1")
     app.include_router(audit.router, prefix="/api/v1")
     app.include_router(chat.router, prefix="/api/v1")

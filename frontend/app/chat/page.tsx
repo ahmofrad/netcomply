@@ -6,6 +6,7 @@ import TaskResultView from "@/components/TaskResultView";
 import {
   api,
   type ChatMessage,
+  type ChatSession,
   type TaskResultsResponse,
   type Task,
 } from "@/lib/api";
@@ -29,6 +30,7 @@ function statusBadge(status: string): string {
 
 export default function ChatPage() {
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
@@ -45,7 +47,43 @@ export default function ChatPage() {
       .createChatSession()
       .then((s) => setSessionId(s.id))
       .catch((e) => setError(e.message));
+    refreshSessions();
   }, []);
+
+  function refreshSessions() {
+    api
+      .listChatSessions()
+      .then((s) => setSessions(s))
+      .catch(() => setSessions([]));
+  }
+
+  async function newSession() {
+    try {
+      const s = await api.createChatSession();
+      setSessionId(s.id);
+      setMessages([]);
+      refreshSessions();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to create session");
+    }
+  }
+
+  async function openSession(id: string) {
+    setSessionId(id);
+    setMessages([]);
+    try {
+      const msgs = await api.listChatMessages(id);
+      setMessages(
+        msgs.map((m) => ({
+          ...m,
+          taskStatus: undefined,
+          taskResults: undefined,
+        }))
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to load session");
+    }
+  }
 
   const pollTask = useCallback(async (taskId: string, messageId: string) => {
     // Poll until terminal; backend is authoritative for state.
@@ -124,7 +162,33 @@ export default function ChatPage() {
   }, [messages]);
 
   return (
-    <div className="chat-wrap">
+    <div style={{ display: "grid", gridTemplateColumns: "220px 1fr", gap: 18 }}>
+      <aside>
+        <button className="btn btn-secondary" style={{ width: "100%", marginBottom: 12 }} onClick={newSession}>
+          + New chat
+        </button>
+        {sessions.length > 0 && (
+          <div className="card" style={{ padding: 8 }}>
+            {sessions.map((s) => (
+              <div
+                key={s.id}
+                onClick={() => openSession(s.id)}
+                style={{
+                  padding: "8px 10px",
+                  borderRadius: 8,
+                  cursor: "pointer",
+                  fontSize: 13,
+                  background: s.id === sessionId ? "var(--blue-soft)" : "transparent",
+                }}
+              >
+                <span className="mono small">{s.id.slice(0, 8)}</span>
+                <div className="small muted">{s.created_at?.slice(0, 16).replace("T", " ")}</div>
+              </div>
+            ))}
+          </div>
+        )}
+      </aside>
+      <div className="chat-wrap">
       <section className="hero" style={{ margin: "30px 0 20px" }}>
         <h1>Netcomply Chat</h1>
         <p>Ask questions about your network. Writes always produce a reviewable plan.</p>
@@ -211,8 +275,8 @@ export default function ChatPage() {
         </button>
       </div>
       <div className="hint">
-        Mock AI provider is active (deterministic pattern matching). Try: &ldquo;Show me down
-        interfaces on SW-HQ-01&rdquo;
+        Results render as typed tables/cards; the assistant summarizes outcomes once the task completes.
+      </div>
       </div>
     </div>
   );
