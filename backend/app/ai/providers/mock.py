@@ -99,6 +99,15 @@ class MockAIProvider:
                 "reason": reason,
             }
 
+        if "admin users" in lower or "local users" in lower or "user accounts" in lower:
+            return {
+                "intent_version": "1.0",
+                "operation": "observe",
+                "targets": targets,
+                "actions": [{"capability": "device.get_users", "parameters": {}}],
+                "reason": reason,
+            }
+
         days_match = re.search(r"(\d+)\s*days?", lower)
         if "unused" in lower or ("down" in lower and "days" in lower):
             min_days = int(days_match.group(1)) if days_match else 30
@@ -166,6 +175,8 @@ class MockAIProvider:
             http_status=422,
         )
 
+    _SCOPE_WORDS = {"all", "every", "each", "any", "the", "switches", "devices"}
+
     @staticmethod
     def _targets(
         text: str, lower: str, inventory_digest: list[dict[str, Any]]
@@ -174,6 +185,15 @@ class MockAIProvider:
         for d in inventory_digest:
             if d["hostname"].lower() in lower:
                 devices.append(d["hostname"])
+        # If the message names a device that matches nothing in inventory,
+        # surface it as an explicit target so resolution fails loudly
+        # (TARGET_NOT_FOUND) instead of silently widening to all devices.
+        if not devices:
+            on_match = _ON_RE.search(text)
+            if on_match:
+                token = on_match.group(1).rstrip(".,;?!")
+                if token.lower() not in MockAIProvider._SCOPE_WORDS:
+                    devices.append(token)
         filters: dict[str, Any] = {}
         tag = _TAG_RE.search(text)
         if tag:
@@ -182,8 +202,6 @@ class MockAIProvider:
             filters["site"] = "HQ"
         if "branch" in lower:
             filters["site"] = "Branch"
-        # No fallback: an unrecognized request must resolve to nothing and
-        # fail loudly (TARGET_NOT_FOUND), never to a guessed device set.
         out: dict[str, Any] = {"devices": devices}
         if filters:
             out["device_filters"] = filters

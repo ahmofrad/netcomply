@@ -298,6 +298,7 @@ class TaskRunner:
         return {
             "device.get_facts": "facts",
             "device.get_config": "config",
+            "device.get_users": "users",
             "config.backup": "backup",
             "interface.list": "interfaces",
             "interface.get": "interface",

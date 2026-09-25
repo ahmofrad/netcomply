@@ -143,6 +143,14 @@ class FakeDriver:
         if iface is not None and self._interfaces is not None:
             self._interfaces[iface.name] = iface.model_copy(update={"description": description})
 
+    async def get_users(self):
+        from app.devices.cisco_ios.users import LocalUser
+
+        return [
+            LocalUser(username="netcomply", privilege=15, secret_type="9"),  # noqa: S106 - algorithm label, not a secret
+            LocalUser(username="readonly", privilege=1, secret_type=None),
+        ]
+
     async def get_config(self, config_type: str = "running") -> str:
         hostname = self._target.hostname if self._target else "SW-FAKE"
         return (

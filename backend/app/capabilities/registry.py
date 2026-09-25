@@ -46,6 +46,10 @@ class GetConfigParams(BaseModel):
     section: str | None = Field(default=None, max_length=128)
 
 
+class GetUsersParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
 class ConfigBackupParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -169,6 +173,24 @@ register(
         risk=RiskLevel.LOW,
         permission="interface.get",
         parameters_model=InterfaceGetParams,
+        approval_required=False,
+        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+    )
+)
+
+register(
+    Capability(
+        name="device.get_users",
+        version="1.0",
+        description=(
+            "List local administrative user accounts on the device "
+            "(username, privilege, credential algorithm — never hashes)."
+        ),
+        operation_type="observe",
+        access="read",
+        risk=RiskLevel.LOW,
+        permission="device.get_users",
+        parameters_model=GetUsersParams,
         approval_required=False,
         supported_platforms=frozenset({"iosxe", "ios", "fake"}),
     )

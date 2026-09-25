@@ -103,6 +103,24 @@ async def execute_read_capability(
             data={"config": redacted, "truncated": len(config) > 65536},
         )
 
+    if capability_name == "device.get_users":
+        users = await driver.get_users()
+        return CapabilityResult(
+            capability=capability_name,
+            device_id=str(device.id),
+            status=CapabilityResultStatus.SUCCESS,
+            data={
+                "users": [
+                    {
+                        "username": u.username,
+                        "privilege": u.privilege,
+                        "secret_type": u.secret_type,
+                    }
+                    for u in users
+                ]
+            },
+        )
+
     if capability_name == "interface.unused_ports":
         if session is None:
             raise NetcomplyError(

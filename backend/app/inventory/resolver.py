@@ -37,6 +37,17 @@ class TargetResolver:
                 unique.append(d)
 
         if not unique:
+            # "all switches" semantics: no explicit devices and no filters
+            # means the request scopes to every enabled device.
+            if not targets.devices and not (
+                targets.device_filters and targets.device_filters.model_dump(exclude_none=True)
+            ):
+                result = await self.session.execute(
+                    select(Device).where(Device.enabled.is_(True)).order_by(Device.hostname)
+                )
+                unique = list(result.scalars().all())
+
+        if not unique:
             raise NetcomplyError(
                 "The request did not resolve to any enabled device.",
                 code=ErrorCode.TARGET_NOT_FOUND,

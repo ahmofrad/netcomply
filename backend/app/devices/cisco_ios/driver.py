@@ -197,6 +197,13 @@ class CiscoIOSDriver:
     async def set_interface_description(self, name: str, description: str) -> None:
         await self._configure_interface(name, f"description {description}")
 
+    async def get_users(self):
+        """Normalized local user accounts (never credential material)."""
+        from app.devices.cisco_ios.users import parse_local_users
+
+        config = await self.get_config("running")
+        return parse_local_users(config)
+
     async def get_config(self, config_type: str = "running") -> str:
         assert self._conn is not None
         if config_type != "running":
