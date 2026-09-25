@@ -100,7 +100,7 @@ export default function ChatPage() {
               api.getTask(m.task_id),
               api.getTaskResults(m.task_id).catch(() => null),
             ]);
-            return { ...m, taskStatus: task.status, taskResults: results };
+            return { ...m, taskStatus: task.status, taskResults: results, expanded: true };
           } catch {
             return m;
           }
@@ -169,10 +169,15 @@ export default function ChatPage() {
           }
           setMessages((prev) =>
             prev.map((m) =>
-              m.id === messageId ? { ...m, taskStatus: task.status, taskResults: results } : m
+              m.id === messageId
+                ? { ...m, taskStatus: task.status, taskResults: results, expanded: true }
+                : m
             )
           );
           loadSessions(0, false); // title may have been generated
+          // The AI title lands via a background task; refresh once more after
+          // it has had time to write.
+          setTimeout(() => loadSessions(0, false), 4000);
           return;
         }
         setMessages((prev) =>
@@ -199,7 +204,7 @@ export default function ChatPage() {
       const resp = await api.sendChatMessage(sid, content.trim());
       const next: DisplayMessage[] = [resp.message];
       if (resp.assistant_message) {
-        next.push({ ...resp.assistant_message, taskStatus: resp.task?.status });
+        next.push({ ...resp.assistant_message, taskStatus: resp.task?.status, expanded: true });
       }
       setMessages((prev) => [...prev, ...next]);
       setLastSent(content.trim());
@@ -384,15 +389,15 @@ export default function ChatPage() {
                       style={{ background: "none", border: 0, cursor: "pointer", padding: 0 }}
                       onClick={() =>
                         setMessages((prev) =>
-                          prev.map((x) => (x.id === m.id ? { ...x, expanded: !x.expanded } : x))
+                          prev.map((x) =>
+                            x.id === m.id ? { ...x, expanded: !(x.expanded ?? true) } : x
+                          )
                         )
                       }
                     >
-                      {m.expanded
-                        ? "Hide results ▾"
-                        : `${m.taskResults.items.length} result(s) ▸`}
+                      {(m.expanded ?? true) ? "Hide results ▾" : `${m.taskResults.items.length} result(s) ▸`}
                     </button>
-                    {m.expanded &&
+                    {(m.expanded ?? true) &&
                       m.taskResults.items.map((item) => <TaskResultView key={item.id} item={item} />)}
                   </div>
                 )}

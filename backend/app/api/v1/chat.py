@@ -19,6 +19,10 @@ from app.tasks.service import TaskService
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
+# Held references so background title tasks are never garbage-collected
+# mid-flight (asyncio drops unreferenced tasks).
+_TITLE_TASKS: set = set()
+
 
 class SessionOut(BaseModel):
     id: str
@@ -180,7 +184,9 @@ async def send_message(
     if chat.title is None:
         import asyncio
 
-        asyncio.create_task(_title_session(session_id, payload.content))
+        task = asyncio.create_task(_title_session(session_id, payload.content))
+        _TITLE_TASKS.add(task)
+        task.add_done_callback(_TITLE_TASKS.discard)
 
     service = TaskService(session, get_runner())
     task = await service.create_from_message(
@@ -224,6 +230,10 @@ async def _title_session(session_id: uuid.UUID, first_message: str) -> None:
     try:
         title = await AIService().title_for(first_message)
     except Exception:
+        title = ""
+    if not title or not title.strip():
+        # Empty answers (e.g. reasoning models spending the whole token
+        # budget) fall back to the deterministic title too.
         title = await MockAIProvider().title_for(first_message)
     async with get_sessionmaker()() as session:
         chat = await session.get(ChatSession, session_id)

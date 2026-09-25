@@ -190,10 +190,12 @@ class OpenAIProvider:
                     },
                     {"role": "user", "content": first_message[:1000]},
                 ],
-                "temperature": 0,
-                "max_tokens": 20,
-            }
-        )
+                        "temperature": 0,
+                        # Reasoning models spend tokens before answering;
+                        # give the title enough budget to actually appear.
+                        "max_tokens": 80,
+                    }
+                )
         try:
             title = str(body["choices"][0]["message"]["content"]).strip().strip('"')
         except (KeyError, IndexError, TypeError) as exc:
