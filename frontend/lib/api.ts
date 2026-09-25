@@ -359,6 +359,11 @@ export const api = {
     ),
   deleteChatSession: (id: string) =>
     request<void>(`/api/v1/chat/sessions/${id}`, { method: "DELETE" }),
+  renameChatSession: (id: string, title: string) =>
+    request<ChatSession>(`/api/v1/chat/sessions/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ title }),
+    }),
   sendChatMessage: (sessionId: string, content: string) =>
     request<ChatMessageResponse>(`/api/v1/chat/sessions/${sessionId}/messages`, {
       method: "POST",

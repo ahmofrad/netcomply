@@ -32,6 +32,12 @@ class MessageCreate(BaseModel):
     content: str = Field(min_length=1, max_length=4000)
 
 
+class SessionUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=120)
+
+
 class MessageOut(BaseModel):
     id: str
     role: str
@@ -102,6 +108,25 @@ async def delete_session(
     chat.archived_at = datetime.now(UTC)
     await session.commit()
     return None
+
+
+@router.patch("/sessions/{session_id}", response_model=SessionOut)
+async def rename_session(
+    session_id: uuid.UUID,
+    payload: SessionUpdate,
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("task.create")),
+):
+    chat = await session.get(ChatSession, session_id)
+    if chat is None:
+        raise NotFoundError("Chat session not found.")
+    chat.title = payload.title.strip()
+    await session.commit()
+    return SessionOut(
+        id=str(chat.id),
+        title=chat.title,
+        created_at=chat.created_at.isoformat() if chat.created_at else None,
+    )
 
 
 @router.post("/sessions", status_code=201, response_model=SessionOut)

@@ -66,6 +66,18 @@ async def test_session_title_generated_after_first_message(client):
     assert "Show me down interfaces" in entry["title"]
 
 
+async def test_rename_session(client):
+    session = (await client.post("/api/v1/chat/sessions")).json()
+    resp = await client.patch(
+        f"/api/v1/chat/sessions/{session['id']}", json={"title": "Port audit HQ"}
+    )
+    assert resp.status_code == 200
+    assert resp.json()["title"] == "Port audit HQ"
+    sessions = (await client.get("/api/v1/chat/sessions")).json()
+    entry = next(s for s in sessions["items"] if s["id"] == session["id"])
+    assert entry["title"] == "Port audit HQ"
+
+
 async def test_delete_session_archives_it(client):
     session = (await client.post("/api/v1/chat/sessions")).json()
     resp = await client.delete(f"/api/v1/chat/sessions/{session['id']}")
