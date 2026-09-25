@@ -26,7 +26,10 @@ async def test_mock_summary_counts_interfaces():
                         {
                             "result_type": "interfaces",
                             "status": "SUCCESS",
-                            "interfaces": [{"short_name": "Gi1/0/15"}, {"short_name": "Gi1/0/23"}],
+                            "interfaces": {
+                                "count": 2,
+                                "sample": [{"short_name": "Gi1/0/15"}, {"short_name": "Gi1/0/23"}],
+                            },
                         }
                     ],
                 }

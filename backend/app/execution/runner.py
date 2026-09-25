@@ -249,7 +249,22 @@ class TaskRunner:
             payload = row.result_json or {}
             item: dict = {"result_type": row.result_type, "status": row.status}
             if row.result_type == "interfaces":
-                item["interfaces"] = (payload.get("interfaces") or [])[:50]
+                interfaces = payload.get("interfaces") or []
+                # Compact digest: count + small sample with key fields only.
+                # Full records would blow the summarizer's input budget.
+                item["interfaces"] = {
+                    "count": len(interfaces),
+                    "sample": [
+                        {
+                            "short_name": i.get("short_name"),
+                            "admin_status": i.get("admin_status"),
+                            "oper_status": i.get("oper_status"),
+                            "access_vlan": i.get("access_vlan"),
+                            "description": i.get("description"),
+                        }
+                        for i in interfaces[:15]
+                    ],
+                }
             elif row.result_type == "users":
                 item["users"] = payload.get("users") or []
             elif row.result_type == "facts":

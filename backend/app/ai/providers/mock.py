@@ -186,7 +186,10 @@ class MockAIProvider:
             for item in device.get("results", []):
                 rtype = item.get("result_type")
                 if rtype == "interfaces":
-                    count = len(item.get("interfaces", []))
+                    data = item.get("interfaces", [])
+                    # Digest shape: {"count": n, "sample": [...]} after the
+                    # runner compacts; raw list for direct calls.
+                    count = data.get("count") if isinstance(data, dict) else len(data)
                     parts.append(f"{count} matching interface(s) on {hostname}")
                 elif rtype == "users":
                     users = item.get("users", [])

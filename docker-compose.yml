@@ -34,6 +34,10 @@ services:
       NETCOMPLY_AI_TIMEOUT_SECONDS: ${NETCOMPLY_AI_TIMEOUT_SECONDS:-30}
     ports:
       - "8000:8000"
+    extra_hosts:
+      # Let the container reach services running on the Docker host
+      # (e.g. a local LLM proxy) via host.docker.internal on any platform.
+      - "host.docker.internal:host-gateway"
     depends_on:
       db:
         condition: service_healthy
