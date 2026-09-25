@@ -323,6 +323,27 @@ export const api = {
     request<void>(`/api/v1/devices/${id}/host-keys/reset`, { method: "POST" }),
   listCredentialProfiles: () =>
     request<{ items: CredentialProfile[] }>(`/api/v1/credential-profiles`),
+  createCredentialProfile: (payload: {
+    name: string;
+    secret: { username: string; password: string; enable_secret: string | null };
+  }) =>
+    request<CredentialProfile>(`/api/v1/credential-profiles`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateCredentialProfile: (
+    id: string,
+    payload: {
+      name?: string;
+      secret?: { username: string; password: string | null; enable_secret: string | null };
+    }
+  ) =>
+    request<CredentialProfile>(`/api/v1/credential-profiles/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  disableCredentialProfile: (id: string) =>
+    request<CredentialProfile>(`/api/v1/credential-profiles/${id}/disable`, { method: "POST" }),
   listTasks: (params?: Record<string, string>) => {
     const qs = params ? "?" + new URLSearchParams(params).toString() : "";
     return request<TaskListResponse>(`/api/v1/tasks${qs}`);

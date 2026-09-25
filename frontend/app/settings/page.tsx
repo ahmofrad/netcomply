@@ -103,10 +103,15 @@ export default function SettingsPage() {
       {isAdmin && (
         <section className="card panel" style={{ marginTop: 18 }}>
           <h2 style={{ marginTop: 0, fontSize: 18 }}>Administration</h2>
-          <p className="small muted">Manage Netcomply accounts and roles.</p>
-          <Link className="btn btn-primary" href="/users">
-            Manage users
-          </Link>
+          <p className="small muted">Manage Netcomply accounts, roles, and device credentials.</p>
+          <div style={{ display: "flex", gap: 10 }}>
+            <Link className="btn btn-primary" href="/users">
+              Manage users
+            </Link>
+            <Link className="btn btn-secondary" href="/credentials">
+              Credential profiles
+            </Link>
+          </div>
         </section>
       )}
     </>

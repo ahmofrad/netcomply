@@ -36,10 +36,8 @@ export default function ChatPage() {
   }, [sessionId]);
 
   useEffect(() => {
-    api
-      .createChatSession()
-      .then((s) => setSessionId(s.id))
-      .catch((e) => setError(e.message));
+    // No session is created on page load — a session exists only after you
+    // send the first message. This prevents phantom empty chats on refresh.
     loadSessions(0);
   }, []);
 
@@ -146,11 +144,18 @@ export default function ChatPage() {
   }, []);
 
   async function send(content: string) {
-    if (!sessionId || !content.trim() || sending) return;
+    if (!content.trim() || sending) return;
     setSending(true);
     setError(null);
     try {
-      const resp = await api.sendChatMessage(sessionId, content.trim());
+      // Lazy session creation: only a real message creates a session.
+      let sid = sessionId;
+      if (!sid) {
+        const s = await api.createChatSession();
+        sid = s.id;
+        setSessionId(s.id);
+      }
+      const resp = await api.sendChatMessage(sid, content.trim());
       const next: DisplayMessage[] = [resp.message];
       if (resp.assistant_message) {
         next.push({
@@ -309,15 +314,15 @@ export default function ChatPage() {
             placeholder="Ask Netcomply..."
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && send(input)}
-            disabled={!sessionId || sending}
-          />
-          <button
-            className="btn btn-primary"
-            aria-label="Send"
-            onClick={() => send(input)}
-            disabled={!sessionId || sending || !input.trim()}
-          >
+          onKeyDown={(e) => e.key === "Enter" && send(input)}
+          disabled={sending}
+        />
+        <button
+          className="btn btn-primary"
+          aria-label="Send"
+          onClick={() => send(input)}
+          disabled={sending || !input.trim()}
+        >
             {sending ? "…" : "\u2192"}
           </button>
         </div>

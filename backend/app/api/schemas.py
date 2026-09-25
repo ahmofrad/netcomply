@@ -117,7 +117,7 @@ class SecretPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     username: str
-    password: str
+    password: str | None = None  # None = keep current password (PATCH)
     enable_secret: str | None = None
 
 
