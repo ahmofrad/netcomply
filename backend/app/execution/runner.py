@@ -248,7 +248,17 @@ class TaskRunner:
             )
             payload = row.result_json or {}
             item: dict = {"result_type": row.result_type, "status": row.status}
-            if row.result_type == "interfaces":
+            if row.result_type == "interface_errors":
+                interfaces = payload.get("interfaces") or []
+                item["interfaces"] = {
+                    "count": len(interfaces),
+                    "with_errors": sum(
+                        1 for i in interfaces if (i.get("total_errors") or 0) > 0
+                    ),
+                    # Sorted desc by total_errors already; top offenders fit the budget.
+                    "top": interfaces[:10],
+                }
+            elif row.result_type == "interfaces":
                 interfaces = payload.get("interfaces") or []
                 # Compact digest: aggregates from the FULL result (answers
                 # "how many" precisely) + small sample with key fields only.
@@ -395,6 +405,7 @@ class TaskRunner:
             "interface.list": "interfaces",
             "interface.get": "interface",
             "interface.unused_ports": "interfaces",
+            "interface.errors": "interface_errors",
             "cli.show": "cli_output",
         }.get(capability, "data")
 

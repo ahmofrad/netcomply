@@ -8,6 +8,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from ntc_templates.parse import parse_output
+
 # Scrapli's IOS-XE core driver covers classic IOS CLI semantics as well;
 # there is no separate AsyncIOSDriver in scrapli.core.
 from scrapli.driver.core import AsyncIOSXEDriver
@@ -174,6 +176,35 @@ class CiscoIOSDriver:
             if interfaces_equal(iface.name, name):
                 return iface
         return None
+
+    async def get_interface_errors(self) -> list:
+        """Per-interface error counters from 'show interfaces' (TextFSM)."""
+        from app.devices.base.models import InterfaceErrors
+        from app.devices.base.names import expand_interface_name, shorten_interface_name
+
+        assert self._conn is not None
+        response = await self._conn.send_command("show interfaces")
+        if response.failed:
+            raise ParsingFailedError("Command failed: show interfaces")
+        rows = parse_output(
+            platform="cisco_ios", command="show interfaces", data=response.result
+        )
+        out: list[InterfaceErrors] = []
+        for row in rows:
+            name = expand_interface_name(row["interface"])
+            out.append(
+                InterfaceErrors(
+                    name=name,
+                    short_name=shorten_interface_name(name),
+                    description=row.get("description") or None,
+                    admin_status="up" if row.get("link_status") == "up" else "down",
+                    oper_status="up" if "up" in (row.get("protocol_status") or "") else "down",
+                    input_errors=int(row.get("input_errors") or 0),
+                    output_errors=int(row.get("output_errors") or 0),
+                    crc_errors=int(row.get("crc") or 0),
+                )
+            )
+        return out
 
     async def run_show(self, command: str) -> str:
         assert self._conn is not None

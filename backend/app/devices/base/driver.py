@@ -64,6 +64,8 @@ class DeviceDriver(Protocol):
 
     async def get_users(self) -> list[Any]: ...
 
+    async def get_interface_errors(self) -> list[Any]: ...
+
 
 class DriverRegistry:
     """Maps (vendor, platform) to a driver factory. No guessing on miss."""

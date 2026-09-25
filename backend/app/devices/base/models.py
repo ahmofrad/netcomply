@@ -43,3 +43,25 @@ class InterfaceState(BaseModel):
     is_port_channel_member: bool = False
     port_channel: str | None = None
     is_uplink: bool = False
+    input_errors: int | None = None
+    output_errors: int | None = None
+    crc_errors: int | None = None
+
+
+class InterfaceErrors(BaseModel):
+    """Per-interface error counters (interface.errors capability)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    short_name: str
+    description: str | None = None
+    admin_status: str
+    oper_status: str
+    input_errors: int = 0
+    output_errors: int = 0
+    crc_errors: int = 0
+
+    @property
+    def total_errors(self) -> int:
+        return self.input_errors + self.output_errors + self.crc_errors

@@ -14,6 +14,8 @@ export default function TaskResultView({ item }: { item: TaskResultItem }) {
     );
   }
   switch (item.result_type) {
+    case "interface_errors":
+      return <InterfaceErrorsTable rows={(item.data.interfaces as AnyRow[]) ?? []} />;
     case "interfaces":
       return <InterfacesTable rows={(item.data.interfaces as AnyRow[]) ?? []} />;
     case "users":
@@ -34,6 +36,52 @@ export default function TaskResultView({ item }: { item: TaskResultItem }) {
     default:
       return null;
   }
+}
+
+function InterfaceErrorsTable({ rows }: { rows: AnyRow[] }) {
+  const withErrors = rows.filter((r) => Number(r.total_errors ?? 0) > 0);
+  const clean = rows.length - withErrors.length;
+  return (
+    <div style={{ marginTop: 8 }}>
+      <p className="small muted" style={{ margin: "0 0 6px" }}>
+        <b>{rows.length}</b> interfaces checked &middot;{" "}
+        <span className={withErrors.length ? "danger-text" : ""}>
+          {withErrors.length} with errors
+        </span>{" "}
+        &middot; {clean} clean
+      </p>
+      <div className="table-wrap">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Interface</th>
+              <th>Description</th>
+              <th>Input errors</th>
+              <th>CRC</th>
+              <th>Output errors</th>
+              <th>Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.slice(0, 15).map((iface) => (
+              <tr key={String(iface.short_name)}>
+                <td>{String(iface.short_name)}</td>
+                <td>{iface.description ? String(iface.description) : "—"}</td>
+                <td>{String(iface.input_errors)}</td>
+                <td>{String(iface.crc_errors)}</td>
+                <td>{String(iface.output_errors)}</td>
+                <td>
+                  <b className={Number(iface.total_errors) > 0 ? "danger-text" : ""}>
+                    {String(iface.total_errors)}
+                  </b>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
 }
 
 function InterfacesTable({ rows }: { rows: AnyRow[] }) {

@@ -151,6 +151,43 @@ class FakeDriver:
             LocalUser(username="readonly", privilege=1, secret_type=None),
         ]
 
+    async def get_interface_errors(self):
+        from app.devices.base.models import InterfaceErrors
+
+        base = {
+            "admin_status": "up",
+            "oper_status": "up",
+        }
+        return [
+            InterfaceErrors(
+                name="GigabitEthernet1/0/15",
+                short_name="Gi1/0/15",
+                description="User desk",
+                input_errors=1204,
+                crc_errors=1180,
+                output_errors=12,
+                **base,
+            ),
+            InterfaceErrors(
+                name="GigabitEthernet1/0/23",
+                short_name="Gi1/0/23",
+                description=None,
+                input_errors=40,
+                crc_errors=2,
+                output_errors=0,
+                **base,
+            ),
+            InterfaceErrors(
+                name="GigabitEthernet1/0/1",
+                short_name="Gi1/0/1",
+                description="AP-FLOOR2-01",
+                input_errors=0,
+                crc_errors=0,
+                output_errors=0,
+                **base,
+            ),
+        ]
+
     async def get_config(self, config_type: str = "running") -> str:
         hostname = self._target.hostname if self._target else "SW-FAKE"
         return (

@@ -1,0 +1,29 @@
+GigabitEthernet1/0/1 is up, line protocol is up (connected)
+  Hardware is Gigabit Ethernet, address is 84b8.02aa.bb01 (bia 84b8.02aa.bb01)
+  Description: AP-FLOOR2-01
+  MTU 1500 bytes, BW 1000000 Kbit/sec, DLY 10 usec,
+     reliability 255/255, txload 1/255, rxload 1/255
+     124567 packets input, 12345678 bytes, 0 no buffer
+     0 runts, 0 giants, 0 throttles
+     0 input errors, 0 CRC, 0 frame, 0 overrun, 0 ignored
+     234567 packets output, 34567890 bytes, 0 underruns
+     0 output errors, 0 collisions, 1 interface resets
+GigabitEthernet1/0/15 is down, line protocol is down (notconnect)
+  Hardware is Gigabit Ethernet, address is 84b8.02aa.bb15 (bia 84b8.02aa.bb15)
+  Description: User-Desk
+  MTU 1500 bytes, BW 1000000 Kbit/sec, DLY 10 usec,
+     reliability 255/255, txload 1/255, rxload 1/255
+     99812 packets input, 7654321 bytes, 0 no buffer
+     0 runts, 0 giants, 0 throttles
+     1204 input errors, 1180 CRC, 0 frame, 0 overrun, 0 ignored
+     234 packets output, 34567 bytes, 0 underruns
+     12 output errors, 0 collisions, 2 interface resets
+GigabitEthernet1/0/23 is up, line protocol is up (connected)
+  Hardware is Gigabit Ethernet, address is 84b8.02aa.bb23 (bia 84b8.02aa.bb23)
+  MTU 1500 bytes, BW 1000000 Kbit/sec, DLY 10 usec,
+     reliability 255/255, txload 1/255, rxload 1/255
+     5555 packets input, 444444 bytes, 0 no buffer
+     0 runts, 0 giants, 0 throttles
+     40 input errors, 2 CRC, 0 frame, 0 overrun, 0 ignored
+     666 packets output, 77777 bytes, 0 underruns
+     0 output errors, 0 collisions, 0 interface resets

@@ -56,6 +56,10 @@ class ConfigBackupParams(BaseModel):
     config_type: Literal["running"] = "running"
 
 
+class InterfaceErrorsParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
 class UnusedPortsParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -225,6 +229,25 @@ register(
         risk=RiskLevel.LOW,
         permission="config.backup",
         parameters_model=ConfigBackupParams,
+        approval_required=False,
+        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+    )
+)
+
+register(
+    Capability(
+        name="interface.errors",
+        version="1.0",
+        description=(
+            "Per-interface error counters (input errors, CRC errors, output errors), "
+            "sorted by total errors descending. Use for 'most errors', 'CRC errors', "
+            "'interface errors', 'errors on this switch' questions."
+        ),
+        operation_type="observe",
+        access="read",
+        risk=RiskLevel.LOW,
+        permission="interface.errors",
+        parameters_model=InterfaceErrorsParams,
         approval_required=False,
         supported_platforms=frozenset({"iosxe", "ios", "fake"}),
     )

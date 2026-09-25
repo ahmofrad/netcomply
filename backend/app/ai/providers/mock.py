@@ -99,6 +99,15 @@ class MockAIProvider:
                 "reason": reason,
             }
 
+        if "error" in lower or "crc" in lower:
+            return {
+                "intent_version": "1.0",
+                "operation": "observe",
+                "targets": targets,
+                "actions": [{"capability": "interface.errors", "parameters": {}}],
+                "reason": reason,
+            }
+
         if "admin users" in lower or "local users" in lower or "user accounts" in lower:
             return {
                 "intent_version": "1.0",
@@ -185,7 +194,17 @@ class MockAIProvider:
             hostname = device.get("hostname", "?")
             for item in device.get("results", []):
                 rtype = item.get("result_type")
-                if rtype == "interfaces":
+                if rtype == "interface_errors":
+                    data = item.get("interfaces", {})
+                    top = (data.get("top") or []) if isinstance(data, dict) else []
+                    if top and (top[0].get("total_errors") or 0) > 0:
+                        parts.append(
+                            f"{top[0].get('short_name')} has the most errors on {hostname} "
+                            f"({top[0]['total_errors']} total)"
+                        )
+                    else:
+                        parts.append(f"no interface errors on {hostname}")
+                elif rtype == "interfaces":
                     data = item.get("interfaces", [])
                     # Digest shape: {"count": n, "sample": [...]} after the
                     # runner compacts; raw list for direct calls.

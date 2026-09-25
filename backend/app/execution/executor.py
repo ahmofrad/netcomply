@@ -121,6 +121,31 @@ async def execute_read_capability(
             },
         )
 
+    if capability_name == "interface.errors":
+        rows = await driver.get_interface_errors()
+        ordered = sorted(rows, key=lambda r: r.total_errors, reverse=True)
+        return CapabilityResult(
+            capability=capability_name,
+            device_id=str(device.id),
+            status=CapabilityResultStatus.SUCCESS,
+            data={
+                "interfaces": [
+                    {
+                        "name": r.name,
+                        "short_name": r.short_name,
+                        "description": r.description,
+                        "admin_status": r.admin_status,
+                        "oper_status": r.oper_status,
+                        "input_errors": r.input_errors,
+                        "output_errors": r.output_errors,
+                        "crc_errors": r.crc_errors,
+                        "total_errors": r.total_errors,
+                    }
+                    for r in ordered
+                ]
+            },
+        )
+
     if capability_name == "interface.unused_ports":
         if session is None:
             raise NetcomplyError(
