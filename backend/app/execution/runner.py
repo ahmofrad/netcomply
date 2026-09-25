@@ -250,10 +250,19 @@ class TaskRunner:
             item: dict = {"result_type": row.result_type, "status": row.status}
             if row.result_type == "interfaces":
                 interfaces = payload.get("interfaces") or []
-                # Compact digest: count + small sample with key fields only.
-                # Full records would blow the summarizer's input budget.
+                # Compact digest: aggregates from the FULL result (answers
+                # "how many" precisely) + small sample with key fields only.
+                by_oper: dict[str, int] = {}
+                by_admin: dict[str, int] = {}
+                for i in interfaces:
+                    if i.get("oper_status"):
+                        by_oper[i["oper_status"]] = by_oper.get(i["oper_status"], 0) + 1
+                    if i.get("admin_status"):
+                        by_admin[i["admin_status"]] = by_admin.get(i["admin_status"], 0) + 1
                 item["interfaces"] = {
                     "count": len(interfaces),
+                    "by_oper_status": by_oper,
+                    "by_admin_status": by_admin,
                     "sample": [
                         {
                             "short_name": i.get("short_name"),

@@ -1,3 +1,6 @@
+"use client";
+
+import { useState } from "react";
 import type { TaskResultItem } from "@/lib/api";
 
 type AnyRow = Record<string, unknown>;
@@ -34,39 +37,59 @@ export default function TaskResultView({ item }: { item: TaskResultItem }) {
 }
 
 function InterfacesTable({ rows }: { rows: AnyRow[] }) {
+  const [showAll, setShowAll] = useState(false);
   const hasDownSince = rows.some((r) => r.state_since);
+  const PREVIEW = 10;
+  const visible = showAll ? rows : rows.slice(0, PREVIEW);
+  const downCount = rows.filter((r) => r.oper_status === "down").length;
+  const upCount = rows.filter((r) => r.oper_status === "up").length;
   return (
-    <div className="table-wrap" style={{ marginTop: 8 }}>
-      <table className="table">
-        <thead>
-          <tr>
-            <th>Interface</th>
-            <th>Description</th>
-            <th>Admin</th>
-            <th>Oper</th>
-            <th>VLAN</th>
-            {hasDownSince && <th>Down since</th>}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((iface) => (
-            <tr key={String(iface.short_name)}>
-              <td>{String(iface.short_name)}</td>
-              <td>{iface.description ? String(iface.description) : "—"}</td>
-              <td>{String(iface.admin_status)}</td>
-              <td>{String(iface.oper_status)}</td>
-              <td>{iface.access_vlan ? String(iface.access_vlan) : "—"}</td>
-              {hasDownSince && (
-                <td className="small muted">
-                  {iface.state_since
-                    ? `${Math.floor((Date.now() - Date.parse(String(iface.state_since))) / 86400000)}d`
-                    : "—"}
-                </td>
-              )}
+    <div style={{ marginTop: 8 }}>
+      <p className="small muted" style={{ margin: "0 0 6px" }}>
+        <b>{rows.length}</b> interface{rows.length === 1 ? "" : "s"} &middot;{" "}
+        <span className="danger-text">{downCount} down</span> &middot; {upCount} up
+      </p>
+      <div className="table-wrap">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Interface</th>
+              <th>Description</th>
+              <th>Admin</th>
+              <th>Oper</th>
+              <th>VLAN</th>
+              {hasDownSince && <th>Down since</th>}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {visible.map((iface) => (
+              <tr key={String(iface.short_name)}>
+                <td>{String(iface.short_name)}</td>
+                <td>{iface.description ? String(iface.description) : "—"}</td>
+                <td>{String(iface.admin_status)}</td>
+                <td>{String(iface.oper_status)}</td>
+                <td>{iface.access_vlan ? String(iface.access_vlan) : "—"}</td>
+                {hasDownSince && (
+                  <td className="small muted">
+                    {iface.state_since
+                      ? `${Math.floor((Date.now() - Date.parse(String(iface.state_since))) / 86400000)}d`
+                      : "—"}
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {rows.length > PREVIEW && (
+        <button
+          className="small link"
+          style={{ background: "none", border: 0, cursor: "pointer", padding: "6px 0 0" }}
+          onClick={() => setShowAll(!showAll)}
+        >
+          {showAll ? "Show fewer ▴" : `Show all ${rows.length} rows ▾`}
+        </button>
+      )}
     </div>
   );
 }
