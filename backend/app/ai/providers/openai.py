@@ -19,11 +19,104 @@ from app.core.logging import get_logger
 log = get_logger(__name__)
 
 
+def _strip_fences(content: str) -> str:
+    """Some models wrap JSON in markdown fences despite json_object mode."""
+    text = content.strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if len(lines) >= 2 and lines[-1].strip() == "```":
+            lines = lines[1:-1]
+            if lines and lines[0].strip().lower() in {"json", "javascript", "js"}:
+                lines = lines[1:]
+            text = "\n".join(lines).strip()
+    return text
+
+
 class OpenAIProvider:
     name = "openai"
 
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self._transport = transport  # test hook
+
+    @staticmethod
+    def _completions_url(base_url: str) -> str:
+        """Accept either a base URL (…/v1) or a full path (…/v1/chat/completions)."""
+        base = base_url.rstrip("/")
+        if base.endswith("/chat/completions"):
+            return base
+        return f"{base}/chat/completions"
+
+    async def _post(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """POST with retry on transient failures (free/shared pools rate-limit
+        constantly; a couple of short backoffs ride out most of it)."""
+        import asyncio
+
+        settings = get_settings()
+        if not settings.ai_api_key:
+            raise NetcomplyError(
+                "AI provider is not configured (NETCOMPLY_AI_API_KEY missing).",
+                code=ErrorCode.AI_PROVIDER_ERROR,
+                http_status=503,
+            )
+        url = self._completions_url(settings.ai_base_url)
+        last_error: NetcomplyError | None = None
+        for attempt in range(3):
+            try:
+                async with httpx.AsyncClient(
+                    timeout=settings.ai_timeout_seconds,
+                    transport=self._transport,
+                    headers={"Authorization": f"Bearer {settings.ai_api_key}"},
+                ) as client:
+                    response = await client.post(url, json=payload)
+            except httpx.TimeoutException:
+                last_error = NetcomplyError(
+                    "The AI provider timed out.",
+                    code=ErrorCode.AI_PROVIDER_ERROR,
+                    http_status=503,
+                )
+            except httpx.HTTPError:
+                last_error = NetcomplyError(
+                    "The AI provider is unreachable.",
+                    code=ErrorCode.AI_PROVIDER_ERROR,
+                    http_status=503,
+                )
+            else:
+                try:
+                    body = response.json()
+                except ValueError:
+                    body = {}
+                if response.status_code == 200 and isinstance(body, dict) and "error" not in body:
+                    return body
+                status = response.status_code
+                upstream_code = None
+                if isinstance(body, dict):
+                    err = body.get("error")
+                    upstream_code = err.get("code") if isinstance(err, dict) else None
+                transient = status in (429, 500, 502, 503, 504) or upstream_code in (429, 502, 503)
+                log.warning(
+                    "ai_provider_error",
+                    status=status,
+                    upstream_code=upstream_code,
+                    attempt=attempt + 1,
+                )
+                if not transient:
+                    raise NetcomplyError(
+                        "The AI provider returned an error.",
+                        code=ErrorCode.AI_PROVIDER_ERROR,
+                        http_status=503,
+                    )
+                last_error = NetcomplyError(
+                    "The AI provider is busy right now; retry shortly.",
+                    code=ErrorCode.AI_PROVIDER_ERROR,
+                    http_status=503,
+                )
+            if attempt < 2:
+                await asyncio.sleep(5 * (attempt + 1))
+        raise last_error or NetcomplyError(
+            "The AI provider is unavailable.",
+            code=ErrorCode.AI_PROVIDER_ERROR,
+            http_status=503,
+        )
 
     async def interpret(
         self,
@@ -56,40 +149,10 @@ class OpenAIProvider:
             "max_tokens": 1024,
         }
 
+        body = await self._post(payload)
         try:
-            async with httpx.AsyncClient(
-                base_url=settings.ai_base_url,
-                timeout=settings.ai_timeout_seconds,
-                transport=self._transport,
-                headers={"Authorization": f"Bearer {settings.ai_api_key}"},
-            ) as client:
-                response = await client.post("/chat/completions", json=payload)
-        except httpx.TimeoutException as exc:
-            raise NetcomplyError(
-                "The AI provider timed out.",
-                code=ErrorCode.AI_PROVIDER_ERROR,
-                http_status=503,
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise NetcomplyError(
-                "The AI provider is unreachable.",
-                code=ErrorCode.AI_PROVIDER_ERROR,
-                http_status=503,
-            ) from exc
-
-        if response.status_code != 200:
-            log.warning(
-                "ai_provider_http_error", status=response.status_code
-            )  # body may contain provider details; never log it
-            raise NetcomplyError(
-                "The AI provider returned an error.",
-                code=ErrorCode.AI_PROVIDER_ERROR,
-                http_status=503,
-            )
-
-        try:
-            content = response.json()["choices"][0]["message"]["content"]
-            parsed = json.loads(content)
+            content = body["choices"][0]["message"]["content"]
+            parsed = json.loads(_strip_fences(str(content)))
         except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
             raise NetcomplyError(
                 "The AI provider returned a malformed response.",
@@ -113,46 +176,26 @@ class OpenAIProvider:
                 code=ErrorCode.AI_PROVIDER_ERROR,
                 http_status=503,
             )
-        try:
-            async with httpx.AsyncClient(
-                base_url=settings.ai_base_url,
-                timeout=settings.ai_timeout_seconds,
-                transport=self._transport,
-                headers={"Authorization": f"Bearer {settings.ai_api_key}"},
-            ) as client:
-                response = await client.post(
-                    "/chat/completions",
-                    json={
-                        "model": settings.ai_model,
-                        "messages": [
-                            {
-                                "role": "system",
-                                "content": (
-                                    "Write a 3-6 word title for this network operations "
-                                    "request. Lowercase except acronyms. No quotes, no "
-                                    "trailing punctuation."
-                                ),
-                            },
-                            {"role": "user", "content": first_message[:1000]},
-                        ],
-                        "temperature": 0,
-                        "max_tokens": 20,
+        body = await self._post(
+            {
+                "model": settings.ai_model,
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": (
+                            "Write a 3-6 word title for this network operations "
+                            "request. Lowercase except acronyms. No quotes, no "
+                            "trailing punctuation."
+                        ),
                     },
-                )
-        except httpx.HTTPError as exc:
-            raise NetcomplyError(
-                "The AI provider is unavailable for titling.",
-                code=ErrorCode.AI_PROVIDER_ERROR,
-                http_status=503,
-            ) from exc
-        if response.status_code != 200:
-            raise NetcomplyError(
-                "The AI provider returned an error.",
-                code=ErrorCode.AI_PROVIDER_ERROR,
-                http_status=503,
-            )
+                    {"role": "user", "content": first_message[:1000]},
+                ],
+                "temperature": 0,
+                "max_tokens": 20,
+            }
+        )
         try:
-            title = str(response.json()["choices"][0]["message"]["content"]).strip().strip('"')
+            title = str(body["choices"][0]["message"]["content"]).strip().strip('"')
         except (KeyError, IndexError, TypeError) as exc:
             raise NetcomplyError(
                 "The AI provider returned a malformed title.",
@@ -190,39 +233,19 @@ class OpenAIProvider:
             f"{_json.dumps(results_summary, default=str)[:4000]}\n"
             f"{UNTRUSTED_CLOSE}"
         )
+        body = await self._post(
+            {
+                "model": settings.ai_model,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+                "temperature": 0,
+                "max_tokens": 300,
+            }
+        )
         try:
-            async with httpx.AsyncClient(
-                base_url=settings.ai_base_url,
-                timeout=settings.ai_timeout_seconds,
-                transport=self._transport,
-                headers={"Authorization": f"Bearer {settings.ai_api_key}"},
-            ) as client:
-                response = await client.post(
-                    "/chat/completions",
-                    json={
-                        "model": settings.ai_model,
-                        "messages": [
-                            {"role": "system", "content": system},
-                            {"role": "user", "content": user},
-                        ],
-                        "temperature": 0,
-                        "max_tokens": 300,
-                    },
-                )
-        except httpx.HTTPError as exc:
-            raise NetcomplyError(
-                "The AI provider is unavailable for summarization.",
-                code=ErrorCode.AI_PROVIDER_ERROR,
-                http_status=503,
-            ) from exc
-        if response.status_code != 200:
-            raise NetcomplyError(
-                "The AI provider returned an error.",
-                code=ErrorCode.AI_PROVIDER_ERROR,
-                http_status=503,
-            )
-        try:
-            return str(response.json()["choices"][0]["message"]["content"]).strip()
+            return str(body["choices"][0]["message"]["content"]).strip()
         except (KeyError, IndexError, TypeError) as exc:
             raise NetcomplyError(
                 "The AI provider returned a malformed summary.",

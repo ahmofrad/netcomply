@@ -152,7 +152,11 @@ register(
     Capability(
         name="interface.list",
         version="1.0",
-        description="List normalized interfaces with optional filters.",
+        description=(
+            "List interfaces with CURRENT live state (use for 'show down interfaces', "
+            "'currently down', 'right now'). Optional filters: admin_status, oper_status, "
+            "mode, vlan, name_pattern."
+        ),
         operation_type="observe",
         access="read",
         risk=RiskLevel.LOW,
@@ -232,7 +236,9 @@ register(
         version="1.0",
         description=(
             "Find access ports continuously down for at least min_days, "
-            "based on collected state history (never guesses beyond evidence)."
+            "based on collected state history. ONLY for 'down for N days', "
+            "'unused for weeks/months', 'sitting idle for a long time' — never "
+            "for current state (use interface.list for that)."
         ),
         operation_type="observe",
         access="read",
