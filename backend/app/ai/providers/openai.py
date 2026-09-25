@@ -19,6 +19,21 @@ from app.core.logging import get_logger
 log = get_logger(__name__)
 
 
+def _extract_json_object(content: str) -> dict[str, Any]:
+    """Parse the first JSON object in model output, tolerating markdown fences
+    and trailing chat-template artifacts (e.g. a literal '<|im_end|>' token
+    that some proxies leak into content).
+
+    Raises JSONDecodeError when no parseable object exists.
+    """
+    text = _strip_fences(content)
+    start = text.find("{")
+    end = text.rfind("}")
+    if start == -1 or end <= start:
+        raise json.JSONDecodeError("no JSON object found", text, 0)
+    return json.loads(text[start : end + 1])
+
+
 def _strip_fences(content: str) -> str:
     """Some models wrap JSON in markdown fences despite json_object mode."""
     text = content.strip()
@@ -152,8 +167,13 @@ class OpenAIProvider:
         body = await self._post(payload)
         try:
             content = body["choices"][0]["message"]["content"]
-            parsed = json.loads(_strip_fences(str(content)))
+            parsed = _extract_json_object(str(content))
         except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
+            # Log a truncated snippet so real-world model drift is diagnosable.
+            log.warning(
+                "ai_provider_unparseable_content",
+                content_snippet=str(content)[:200] if "content" in dir() else None,
+            )
             raise NetcomplyError(
                 "The AI provider returned a malformed response.",
                 code=ErrorCode.AI_PROVIDER_ERROR,

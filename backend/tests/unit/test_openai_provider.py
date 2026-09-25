@@ -103,6 +103,31 @@ async def test_timeout_mapped():
     assert exc.value.code == ErrorCode.AI_PROVIDER_ERROR
 
 
+def test_extract_json_object_tolerates_trailing_template_token():
+    from app.ai.providers.openai import _extract_json_object
+
+    raw = '{"a": 1}\n<|im_end|>'
+    assert _extract_json_object(raw) == {"a": 1}
+
+
+def test_extract_json_object_strips_fences_and_prose():
+    from app.ai.providers.openai import _extract_json_object
+
+    fenced = '```json\n{"a": 1}\n```'
+    assert _extract_json_object(fenced) == {"a": 1}
+    wrapped = 'Here is the result:\n{"a": 1}\nHope this helps!'
+    assert _extract_json_object(wrapped) == {"a": 1}
+
+
+def test_extract_json_object_rejects_garbage():
+    import json as _json
+
+    from app.ai.providers.openai import _extract_json_object
+
+    with pytest.raises(_json.JSONDecodeError):
+        _extract_json_object("no json here")
+
+
 @pytest.mark.asyncio
 async def test_missing_api_key_fails_closed(monkeypatch):
     monkeypatch.delenv("NETCOMPLY_AI_API_KEY", raising=False)
