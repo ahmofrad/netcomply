@@ -104,6 +104,63 @@ class OpenAIProvider:
             )
         return parsed
 
+    async def title_for(self, first_message: str) -> str:
+        """3-6 word session title from the first message."""
+        settings = get_settings()
+        if not settings.ai_api_key:
+            raise NetcomplyError(
+                "AI provider is not configured (NETCOMPLY_AI_API_KEY missing).",
+                code=ErrorCode.AI_PROVIDER_ERROR,
+                http_status=503,
+            )
+        try:
+            async with httpx.AsyncClient(
+                base_url=settings.ai_base_url,
+                timeout=settings.ai_timeout_seconds,
+                transport=self._transport,
+                headers={"Authorization": f"Bearer {settings.ai_api_key}"},
+            ) as client:
+                response = await client.post(
+                    "/chat/completions",
+                    json={
+                        "model": settings.ai_model,
+                        "messages": [
+                            {
+                                "role": "system",
+                                "content": (
+                                    "Write a 3-6 word title for this network operations "
+                                    "request. Lowercase except acronyms. No quotes, no "
+                                    "trailing punctuation."
+                                ),
+                            },
+                            {"role": "user", "content": first_message[:1000]},
+                        ],
+                        "temperature": 0,
+                        "max_tokens": 20,
+                    },
+                )
+        except httpx.HTTPError as exc:
+            raise NetcomplyError(
+                "The AI provider is unavailable for titling.",
+                code=ErrorCode.AI_PROVIDER_ERROR,
+                http_status=503,
+            ) from exc
+        if response.status_code != 200:
+            raise NetcomplyError(
+                "The AI provider returned an error.",
+                code=ErrorCode.AI_PROVIDER_ERROR,
+                http_status=503,
+            )
+        try:
+            title = str(response.json()["choices"][0]["message"]["content"]).strip().strip('"')
+        except (KeyError, IndexError, TypeError) as exc:
+            raise NetcomplyError(
+                "The AI provider returned a malformed title.",
+                code=ErrorCode.AI_PROVIDER_ERROR,
+                http_status=503,
+            ) from exc
+        return (title[:60] + "…") if len(title) > 60 else title
+
     async def summarize(self, question: str, results_summary: dict[str, Any]) -> str:
         """One short operator-facing summary of normalized results.
 

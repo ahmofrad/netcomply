@@ -76,6 +76,11 @@ class AIService:
                 action.capability, action.parameters
             )
 
+    async def title_for(self, first_message: str) -> str:
+        """Short session title from the first message (deterministic fallback
+        is the caller's job)."""
+        return await self.provider.title_for(first_message)
+
     async def summarize(self, question: str, results_summary: dict[str, Any]) -> str:
         """Summarize normalized results for chat display.
 

@@ -207,6 +207,12 @@ class MockAIProvider:
                     parts.append(f"{hostname}: {item.get('message', 'failed')}")
         return "; ".join(parts) + "." if parts else "The task completed with no results."
 
+    async def title_for(self, first_message: str) -> str:
+        """Deterministic title: first few words of the request."""
+        words = first_message.strip().split()
+        title = " ".join(words[:6])
+        return (title[:60] + "…") if len(title) > 60 else title or "Untitled chat"
+
     @staticmethod
     def _targets(
         text: str, lower: str, inventory_digest: list[dict[str, Any]]

@@ -78,6 +78,7 @@ export interface TaskResultsResponse {
 
 export interface ChatSession {
   id: string;
+  title: string | null;
   created_at: string | null;
 }
 
@@ -331,8 +332,12 @@ export const api = {
     request<TaskResultsResponse>(`/api/v1/tasks/${id}/results`),
   createChatSession: () =>
     request<ChatSession>(`/api/v1/chat/sessions`, { method: "POST" }),
-  listChatSessions: () =>
-    request<{ items: ChatSession[] }>(`/api/v1/chat/sessions`).then((r) => r.items),
+  listChatSessions: (params?: { limit: string; offset: string }) =>
+    request<{ items: ChatSession[]; page: Page }>(
+      `/api/v1/chat/sessions${params ? "?" + new URLSearchParams(params).toString() : ""}`
+    ),
+  deleteChatSession: (id: string) =>
+    request<void>(`/api/v1/chat/sessions/${id}`, { method: "DELETE" }),
   sendChatMessage: (sessionId: string, content: string) =>
     request<ChatMessageResponse>(`/api/v1/chat/sessions/${sessionId}/messages`, {
       method: "POST",

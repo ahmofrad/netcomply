@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,6 +22,7 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 
 class SessionOut(BaseModel):
     id: str
+    title: str | None = None
     created_at: str | None = None
 
 
@@ -57,24 +58,50 @@ def _serialize_message(m: ChatMessage) -> MessageOut:
 
 @router.get("/sessions", response_model=dict)
 async def list_sessions(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
     session: AsyncSession = Depends(get_db),
     current: CurrentUser = Depends(require("task.read")),
 ):
-    from sqlalchemy import select
+    from sqlalchemy import func, select
 
+    base = select(ChatSession).where(ChatSession.archived_at.is_(None))
+    total = (
+        await session.execute(
+            select(func.count(ChatSession.id)).where(ChatSession.archived_at.is_(None))
+        )
+    ).scalar_one()
     result = await session.execute(
-        select(ChatSession).order_by(ChatSession.updated_at.desc()).limit(100)
+        base.order_by(ChatSession.updated_at.desc()).limit(limit).offset(offset)
     )
     return {
         "items": [
-            {
-                "id": str(s.id),
-                "title": s.title,
-                "created_at": s.created_at.isoformat() if s.created_at else None,
-            }
+            SessionOut(
+                id=str(s.id),
+                title=s.title,
+                created_at=s.created_at.isoformat() if s.created_at else None,
+            ).model_dump()
             for s in result.scalars().all()
-        ]
+        ],
+        "page": {"limit": limit, "offset": offset, "total": total},
     }
+
+
+@router.delete("/sessions/{session_id}", status_code=204)
+async def delete_session(
+    session_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("task.create")),
+):
+    """Archive a chat session (soft delete; audit trail is preserved)."""
+    from datetime import UTC, datetime
+
+    chat = await session.get(ChatSession, session_id)
+    if chat is None:
+        raise NotFoundError("Chat session not found.")
+    chat.archived_at = datetime.now(UTC)
+    await session.commit()
+    return None
 
 
 @router.post("/sessions", status_code=201, response_model=SessionOut)
@@ -123,6 +150,13 @@ async def send_message(
     session.add(user_msg)
     await session.flush()
 
+    # First message in a session: generate an AI title in the background with
+    # a deterministic fallback (title display never depends on the LLM).
+    if chat.title is None:
+        import asyncio
+
+        asyncio.create_task(_title_session(session_id, payload.content))
+
     service = TaskService(session, get_runner())
     task = await service.create_from_message(
         payload.content, session_id=session_id, requester_id=current.id, current_user=current
@@ -150,3 +184,24 @@ def _assistant_text(task: Task) -> str:
     if task.status == TaskStatus.FAILED.value:
         return f"Task {task.id} failed: {task.error_message or task.error_code}"
     return f"Task {task.id} created ({task.task_type}). Track progress on the task page."
+
+
+async def _title_session(session_id: uuid.UUID, first_message: str) -> None:
+    """Generate + persist a session title in the background.
+
+    Uses its own DB session (request session is already committed). On any
+    provider failure the deterministic mock title is used instead.
+    """
+    from app.ai.providers.mock import MockAIProvider
+    from app.ai.service import AIService
+    from app.database.session import get_sessionmaker
+
+    try:
+        title = await AIService().title_for(first_message)
+    except Exception:
+        title = await MockAIProvider().title_for(first_message)
+    async with get_sessionmaker()() as session:
+        chat = await session.get(ChatSession, session_id)
+        if chat is not None and chat.title is None:
+            chat.title = title
+            await session.commit()

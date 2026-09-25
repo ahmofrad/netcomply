@@ -1,0 +1,77 @@
+"""Chat session management: pagination, titles, archive (delete)."""
+from __future__ import annotations
+
+import asyncio
+import uuid
+
+import pytest
+
+pytestmark = pytest.mark.integration
+
+
+async def _device(client, hostname: str, ip: str) -> None:
+    profile = await client.post(
+        "/api/v1/credential-profiles",
+        json={"name": f"CS {uuid.uuid4().hex[:8]}", "secret": {"username": "u", "password": "p"}},
+    )
+    resp = await client.post(
+        "/api/v1/devices",
+        json={
+            "hostname": hostname,
+            "management_ip": ip,
+            "vendor": "fake",
+            "platform": "fake",
+            "device_type": "switch",
+            "credential_profile_id": profile.json()["id"],
+        },
+    )
+    assert resp.status_code == 201, resp.text
+
+
+async def test_sessions_pagination(client):
+    ids = []
+    for _ in range(3):
+        resp = await client.post("/api/v1/chat/sessions")
+        ids.append(resp.json()["id"])
+
+    page1 = (await client.get("/api/v1/chat/sessions", params={"limit": 2, "offset": 0})).json()
+    assert len(page1["items"]) == 2
+    assert page1["page"]["total"] >= 3
+    assert page1["page"]["limit"] == 2
+
+    page2 = (await client.get("/api/v1/chat/sessions", params={"limit": 2, "offset": 2})).json()
+    assert page2["page"]["offset"] == 2
+    seen = {i["id"] for i in page1["items"]}
+    assert not seen & {i["id"] for i in page2["items"]}
+
+
+async def test_session_title_generated_after_first_message(client):
+    await _device(client, f"SW-TTL-{uuid.uuid4().hex[:4]}", f"10.96.{uuid.uuid4().int % 200 + 1}.1")
+    session = (await client.post("/api/v1/chat/sessions")).json()
+    hostname = (
+        await client.get("/api/v1/devices", params={"search": "SW-TTL"})
+    ).json()["items"][0]["hostname"]
+    await client.post(
+        f"/api/v1/chat/sessions/{session['id']}/messages",
+        json={"content": f"Show me down interfaces on {hostname}"},
+    )
+    # Title generation runs in the background; give it a moment.
+    for _ in range(50):
+        sessions = (await client.get("/api/v1/chat/sessions")).json()
+        entry = next(s for s in sessions["items"] if s["id"] == session["id"])
+        if entry["title"]:
+            break
+        await asyncio.sleep(0.1)
+    assert entry["title"]  # mock title: first words of the request
+    assert "Show me down interfaces" in entry["title"]
+
+
+async def test_delete_session_archives_it(client):
+    session = (await client.post("/api/v1/chat/sessions")).json()
+    resp = await client.delete(f"/api/v1/chat/sessions/{session['id']}")
+    assert resp.status_code == 204
+    sessions = (await client.get("/api/v1/chat/sessions")).json()
+    assert not any(s["id"] == session["id"] for s in sessions["items"])
+    # Messages remain retrievable (audit preserved).
+    msgs = (await client.get(f"/api/v1/chat/sessions/{session['id']}/messages")).json()
+    assert msgs == []

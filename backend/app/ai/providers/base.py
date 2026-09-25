@@ -31,3 +31,8 @@ class AIProvider(Protocol):
         credentials, raw configs, or secret-bearing payloads.
         """
         ...
+
+    async def title_for(self, first_message: str) -> str:
+        """A short (3-6 word) session title from the first message.
+        Callers must provide a deterministic fallback on failure."""
+        ...
