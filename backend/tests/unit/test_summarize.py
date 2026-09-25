@@ -1,0 +1,105 @@
+"""Result summarization tests (DEVICE_DRIVERS.md §9: AI summarizes parsed
+results only)."""
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+
+from app.ai.providers.mock import MockAIProvider
+from app.ai.providers.openai import OpenAIProvider
+from app.ai.service import AIService
+from app.core.config import get_settings
+from app.core.errors import NetcomplyError
+
+
+@pytest.mark.asyncio
+async def test_mock_summary_counts_interfaces():
+    summary = await MockAIProvider().summarize(
+        "show down ports",
+        {
+            "devices": [
+                {
+                    "hostname": "SW-HQ-01",
+                    "results": [
+                        {
+                            "result_type": "interfaces",
+                            "status": "SUCCESS",
+                            "interfaces": [{"short_name": "Gi1/0/15"}, {"short_name": "Gi1/0/23"}],
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    assert "2 matching interface(s) on SW-HQ-01" in summary
+
+
+@pytest.mark.asyncio
+async def test_mock_summary_users():
+    summary = await MockAIProvider().summarize(
+        "show admin users",
+        {
+            "devices": [
+                {
+                    "hostname": "SW-LAB-01",
+                    "results": [
+                        {"result_type": "users", "status": "SUCCESS", "users": [{"username": "a"}]}
+                    ],
+                }
+            ]
+        },
+    )
+    assert "1 local account(s) on SW-LAB-01" in summary
+
+
+@pytest.mark.asyncio
+async def test_mock_summary_empty():
+    summary = await MockAIProvider().summarize("q", {"devices": []})
+    assert summary == "The task completed with no results."
+
+
+@pytest.mark.asyncio
+async def test_openai_summary_via_mock_transport(monkeypatch):
+    monkeypatch.setenv("NETCOMPLY_AI_API_KEY", "test-key")
+    monkeypatch.setenv("NETCOMPLY_AI_BASE_URL", "https://ai.test/v1")
+    get_settings.cache_clear()
+
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": "Two interfaces are down."}}]}
+        )
+
+    provider = OpenAIProvider(transport=httpx.MockTransport(handler))
+    summary = await provider.summarize("show down ports", {"devices": []})
+    assert summary == "Two interfaces are down."
+    # Plain-text response (no JSON mode), bounded tokens
+    assert "response_format" not in captured["body"]
+    assert captured["body"]["max_tokens"] == 300
+    get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_openai_summary_http_error_raises(monkeypatch):
+    monkeypatch.setenv("NETCOMPLY_AI_API_KEY", "test-key")
+    monkeypatch.setenv("NETCOMPLY_AI_BASE_URL", "https://ai.test/v1")
+    get_settings.cache_clear()
+
+    provider = OpenAIProvider(
+        transport=httpx.MockTransport(lambda r: httpx.Response(500, text="boom"))
+    )
+    with pytest.raises(NetcomplyError) as exc:
+        await provider.summarize("q", {"devices": []})
+    assert exc.value.code.value == "AI_PROVIDER_ERROR"
+    get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_service_summarize_passes_through(monkeypatch):
+    service = AIService(provider=MockAIProvider())
+    out = await service.summarize("q", {"devices": []})
+    assert "no results" in out

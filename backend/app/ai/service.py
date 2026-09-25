@@ -76,6 +76,15 @@ class AIService:
                 action.capability, action.parameters
             )
 
+    async def summarize(self, question: str, results_summary: dict[str, Any]) -> str:
+        """Summarize normalized results for chat display.
+
+        The caller builds a bounded, redacted digest; the provider never sees
+        raw device output or credentials. Callers must have a deterministic
+        fallback — chat display never depends on the LLM.
+        """
+        return await self.provider.summarize(question, results_summary)
+
     @staticmethod
     def task_type_for(intent: Intent) -> TaskType:
         return {

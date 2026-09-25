@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import TaskResultView from "@/components/TaskResultView";
 import {
   api,
   type ChatMessage,
@@ -33,6 +34,11 @@ export default function ChatPage() {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const sessionIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    sessionIdRef.current = sessionId;
+  }, [sessionId]);
 
   useEffect(() => {
     api
@@ -56,6 +62,21 @@ export default function ChatPage() {
             results = await api.getTaskResults(taskId);
           } catch {
             results = null;
+          }
+          // The backend writes an operator-facing summary into the assistant
+          // message once the task completes; refresh messages to pick it up.
+          try {
+            if (sessionIdRef.current) {
+              const fresh = await api.listChatMessages(sessionIdRef.current);
+              setMessages((prev) =>
+                prev.map((m) => {
+                  const updated = fresh.find((f) => f.id === m.id);
+                  return updated ? { ...m, content: updated.content } : m;
+                })
+              );
+            }
+          } catch {
+            /* summary refresh is best-effort */
           }
           setMessages((prev) =>
             prev.map((m) =>
@@ -161,49 +182,9 @@ export default function ChatPage() {
                   {m.taskStatus && <span className={statusBadge(m.taskStatus)}>{m.taskStatus}</span>}
                 </p>
               )}
-              {m.taskResults?.items?.some((i) => i.result_type === "interfaces") && (
-                <div className="table-wrap" style={{ marginTop: 8 }}>
-                  <table className="table">
-                    <thead>
-                      <tr>
-                        <th>Interface</th>
-                        <th>Description</th>
-                        <th>Admin</th>
-                        <th>Oper</th>
-                        <th>VLAN</th>
-                        {(
-                          (m.taskResults.items.find((i) => i.result_type === "interfaces")?.data
-                            .interfaces as Array<Record<string, string | number | null>>) ?? []
-                        ).some((i) => i.state_since) && <th>Down since</th>}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(
-                        m.taskResults.items.find((i) => i.result_type === "interfaces")?.data
-                          .interfaces as Array<Record<string, string | number | null>>
-                      )?.map((iface) => (
-                        <tr key={iface.short_name}>
-                          <td>{iface.short_name}</td>
-                          <td>{iface.description ?? "—"}</td>
-                          <td>{iface.admin_status}</td>
-                          <td>{iface.oper_status}</td>
-                          <td>{iface.access_vlan ?? "—"}</td>
-                          {(
-                            (m.taskResults!.items.find((i) => i.result_type === "interfaces")?.data
-                              .interfaces as Array<Record<string, string | number | null>>) ?? []
-                          ).some((i) => i.state_since) && (
-                            <td className="small muted">
-                              {iface.state_since
-                                ? `${Math.floor((Date.now() - Date.parse(String(iface.state_since))) / 86400000)}d`
-                                : "—"}
-                            </td>
-                          )}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+              {m.taskResults?.items?.map((item) => (
+                <TaskResultView key={item.id} item={item} />
+              ))}
             </div>
           </div>
         ))}

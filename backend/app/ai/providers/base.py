@@ -5,7 +5,8 @@ from typing import Any, Protocol
 
 
 class AIProvider(Protocol):
-    """Translates natural-language requests into raw intent dicts.
+    """Translates natural-language requests into raw intent dicts, and
+    summarizes already-parsed task results for the operator.
 
     Providers must return plain data; schema/capability/permission validation
     happens in the service layer, never in the provider (CAPABILITIES.md §14).
@@ -18,3 +19,15 @@ class AIProvider(Protocol):
         context: list[dict[str, Any]],
         inventory_digest: list[dict[str, Any]],
     ) -> dict[str, Any]: ...
+
+    async def summarize(
+        self,
+        question: str,
+        results_summary: dict[str, Any],
+    ) -> str:
+        """One short operator-facing summary of NORMALIZED results.
+
+        Input is bounded and redacted by the caller. Must never receive
+        credentials, raw configs, or secret-bearing payloads.
+        """
+        ...

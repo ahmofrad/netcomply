@@ -205,6 +205,74 @@ class TaskRunner:
             succeeded=successes,
             failed=failures,
         )
+        await self._update_chat_summary(session, task)
+
+    async def _update_chat_summary(self, session: AsyncSession, task: Task) -> None:
+        """After a read task completes, write an operator-facing summary into
+        the assistant chat message (DEVICE_DRIVERS.md §9: the AI may summarize
+        already-parsed results). Deterministic fallback always applies."""
+        if not task.chat_session_id:
+            return
+        from sqlalchemy import select
+
+        from app.ai.providers.mock import MockAIProvider
+        from app.ai.service import AIService
+        from app.core.security import redact_deep
+        from app.models.chat import ChatMessage, TaskResult
+        from app.models.inventory import Device
+
+        message = (
+            await session.execute(
+                select(ChatMessage).where(
+                    ChatMessage.session_id == task.chat_session_id,
+                    ChatMessage.task_id == task.id,
+                    ChatMessage.role == "assistant",
+                )
+            )
+        ).scalar_one_or_none()
+        if message is None:
+            return
+
+        rows = (
+            await session.execute(
+                select(TaskResult).where(TaskResult.task_id == task.id)
+            )
+        ).scalars().all()
+        digest: dict = {"devices": []}
+        by_device: dict = {}
+        for row in rows:
+            device = await session.get(Device, row.device_id) if row.device_id else None
+            entry = by_device.setdefault(
+                row.device_id,
+                {"hostname": device.hostname if device else "unknown", "results": []},
+            )
+            payload = row.result_json or {}
+            item: dict = {"result_type": row.result_type, "status": row.status}
+            if row.result_type == "interfaces":
+                item["interfaces"] = (payload.get("interfaces") or [])[:50]
+            elif row.result_type == "users":
+                item["users"] = payload.get("users") or []
+            elif row.result_type == "facts":
+                item["facts"] = payload.get("facts") or {}
+            elif row.result_type in {"cli_output", "config"}:
+                key = "output" if row.result_type == "cli_output" else "config"
+                item[key] = str(payload.get(key, ""))[:800]
+            elif row.result_type == "backup":
+                item.update(payload)
+            else:
+                item.update({k: v for k, v in payload.items() if k in {"error_code", "message"}})
+            entry["results"].append(item)
+            digest["devices"] = list(by_device.values())
+
+        question = task.original_prompt or "network request"
+        try:
+            summary = await AIService().summarize(question, redact_deep(digest))
+        except Exception:  # chat display never depends on the LLM
+            summary = await MockAIProvider().summarize(question, redact_deep(digest))
+
+        message.content = summary
+        message.metadata_json = {**(message.metadata_json or {}), "task_status": task.status}
+        await session.commit()
 
     async def _run_device(
         self,

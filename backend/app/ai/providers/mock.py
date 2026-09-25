@@ -177,6 +177,36 @@ class MockAIProvider:
 
     _SCOPE_WORDS = {"all", "every", "each", "any", "the", "switches", "devices"}
 
+    async def summarize(self, question: str, results_summary: dict[str, Any]) -> str:
+        """Deterministic template summary (no LLM involved)."""
+        parts: list[str] = []
+        devices = results_summary.get("devices", [])
+        for device in devices:
+            hostname = device.get("hostname", "?")
+            for item in device.get("results", []):
+                rtype = item.get("result_type")
+                if rtype == "interfaces":
+                    count = len(item.get("interfaces", []))
+                    parts.append(f"{count} matching interface(s) on {hostname}")
+                elif rtype == "users":
+                    users = item.get("users", [])
+                    parts.append(f"{len(users)} local account(s) on {hostname}")
+                elif rtype == "facts":
+                    facts = item.get("facts", {})
+                    parts.append(
+                        f"{hostname}: {facts.get('model', '?')} "
+                        f"running {facts.get('os_version', '?')}"
+                    )
+                elif rtype == "backup":
+                    parts.append(f"Config backed up on {hostname}")
+                elif rtype == "config":
+                    parts.append(f"Running config retrieved from {hostname}")
+                elif rtype == "cli_output":
+                    parts.append(f"Command completed on {hostname}")
+                elif rtype == "error":
+                    parts.append(f"{hostname}: {item.get('message', 'failed')}")
+        return "; ".join(parts) + "." if parts else "The task completed with no results."
+
     @staticmethod
     def _targets(
         text: str, lower: str, inventory_digest: list[dict[str, Any]]
