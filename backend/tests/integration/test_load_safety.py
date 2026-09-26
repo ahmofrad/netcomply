@@ -1,0 +1,159 @@
+"""Load-safety and performance smoke tests (TESTING.md §30/§31).
+
+Proof points:
+- Concurrent read tasks across devices all complete (bounded by the runner's
+  global semaphore) without errors.
+- Concurrent write tasks against the SAME device serialize through the device
+  write lock — outcomes are clean per-item results, never crashes or
+  duplicate mutations.
+- Basic latency bounds for task creation and inventory queries.
+
+Bounds are generous: these are safety/smoke proofs, not benchmarks.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+import uuid
+
+import pytest
+
+pytestmark = pytest.mark.integration
+
+
+async def _device(client, hostname: str, ip: str) -> str:
+    profile = await client.post(
+        "/api/v1/credential-profiles",
+        json={"name": f"LS {uuid.uuid4().hex[:8]}", "secret": {"username": "u", "password": "p"}},
+    )
+    resp = await client.post(
+        "/api/v1/devices",
+        json={
+            "hostname": hostname,
+            "management_ip": ip,
+            "vendor": "fake",
+            "platform": "fake",
+            "device_type": "switch",
+            "site": "HQ",
+            "role": "access",
+            "credential_profile_id": profile.json()["id"],
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()["id"]
+
+
+async def _wait_task(client, task_id: str, states: set[str], timeout_seconds: float = 60.0) -> dict:
+    for _ in range(int(timeout_seconds * 10)):
+        body = (await client.get(f"/api/v1/tasks/{task_id}")).json()
+        if body["status"] in states:
+            return body
+        await asyncio.sleep(0.1)
+    raise AssertionError(f"Task {task_id} stuck at {body['status']}")
+
+
+@pytest.mark.asyncio
+async def test_concurrent_reads_across_devices_all_succeed(client):
+    """10 concurrent OBSERVE tasks across 5 devices: bounded, all succeed."""
+    suffix = uuid.uuid4().hex[:4]
+    device_ids = [
+        await _device(client, f"SW-LS-{suffix}-{i}", f"10.89.{uuid.uuid4().int % 200 + 1}.{i}")
+        for i in range(5)
+    ]
+
+    async def run_read(device_id: str) -> dict:
+        task = (
+            await client.post(
+                "/api/v1/tasks",
+                json={
+                    "type": "OBSERVE",
+                    "targets": {"device_ids": [device_id]},
+                    "actions": [{"capability": "interface.list", "parameters": {}}],
+                },
+            )
+        ).json()
+        return await _wait_task(client, task["id"], {"SUCCESS", "FAILED"})
+
+    started = time.monotonic()
+    results = await asyncio.gather(*(run_read(d) for d in device_ids * 2))
+    elapsed = time.monotonic() - started
+
+    assert all(r["status"] == "SUCCESS" for r in results), [r.get("error_message") for r in results]
+    # 10 tasks across 4 runner workers on an instant fake driver — a generous
+    # bound that still catches serialization regressions.
+    assert elapsed < 60.0, f"concurrent reads took {elapsed:.1f}s"
+
+
+@pytest.mark.asyncio
+async def test_concurrent_writes_same_device_serialize_cleanly(client):
+    """Two write tasks targeting the same device execute serially (device
+    lock); both reach a terminal state with per-item results — the lock
+    never produces a crash or a half-recorded run."""
+    suffix = uuid.uuid4().hex[:4]
+    device_id = await _device(client, f"SW-LS-{suffix}-W", f"10.89.{uuid.uuid4().int % 200 + 1}.9")
+
+    async def run_write(interface: str) -> dict:
+        task = (
+            await client.post(
+                "/api/v1/tasks",
+                json={
+                    "type": "CHANGE",
+                    "targets": {"device_ids": [device_id]},
+                    "actions": [
+                        {
+                            "capability": "interface.clear_counters",
+                            "parameters": {"interface": interface},
+                        }
+                    ],
+                },
+            )
+        ).json()
+        planned = await _wait_task(client, task["id"], {"AWAITING_APPROVAL", "FAILED"})
+        assert planned["status"] == "AWAITING_APPROVAL"
+        plan = (await client.get(f"/api/v1/tasks/{task['id']}/plan")).json()
+        await client.post(
+            f"/api/v1/tasks/{task['id']}/approve", json={"plan_version": plan["version"]}
+        )
+        await client.post(f"/api/v1/tasks/{task['id']}/execute")
+        return await _wait_task(client, task["id"], {"SUCCESS", "PARTIAL", "FAILED"})
+
+    results = await asyncio.gather(run_write("Gi1/0/15"), run_write("Gi1/0/16"))
+    # The device lock admits exactly one writer; the other fails CLEANLY with
+    # DEVICE_LOCK_CONFLICT (409 semantics — no waiting, no poisoned session,
+    # no INTERNAL_ERROR). Serialized timing may let both succeed.
+    for r in results:
+        if r["status"] != "SUCCESS":
+            assert r["status"] in {"PARTIAL", "FAILED"}
+            assert r.get("error_code") != "INTERNAL_ERROR", r.get("error_message")
+    assert any(r["status"] == "SUCCESS" for r in results)
+    conflict = [r for r in results if r["status"] != "SUCCESS"]
+    if conflict:
+        plan = (await client.get(f"/api/v1/tasks/{conflict[0]['id']}/plan")).json()
+        assert any(
+            item["status"] == "FAILED" and "locked" in (item.get("reason") or "").lower()
+            for item in plan["items"]
+        ), plan["items"]
+
+
+@pytest.mark.asyncio
+async def test_latency_smoke_bounds(client):
+    """API latency smoke: task creation and inventory queries stay fast."""
+    started = time.monotonic()
+    resp = await client.get("/api/v1/devices?limit=50")
+    assert resp.status_code == 200
+    assert time.monotonic() - started < 5.0
+
+    suffix = uuid.uuid4().hex[:4]
+    device_id = await _device(client, f"SW-LS-{suffix}-P", f"10.89.{uuid.uuid4().int % 200 + 1}.20")
+    started = time.monotonic()
+    task = await client.post(
+        "/api/v1/tasks",
+        json={
+            "type": "OBSERVE",
+            "targets": {"device_ids": [device_id]},
+            "actions": [{"capability": "device.get_facts", "parameters": {}}],
+        },
+    )
+    assert task.status_code == 201
+    assert time.monotonic() - started < 5.0

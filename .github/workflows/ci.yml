@@ -24,7 +24,9 @@ jobs:
           pip install -e ".[dev]"
 
       - name: Ruff
-        run: ruff check app tests
+        run: |
+          ruff check app tests
+          ruff format --check app tests
 
       - name: Migrations from empty DB (integration env)
         # Integration tests run Alembic against a real PostgreSQL container
@@ -53,3 +55,50 @@ jobs:
 
       - name: Production build (type-check)
         run: npm run build
+
+  e2e:
+    # Release gate (TESTING.md §29/§39): full UI flow against the isolated
+    # stack with the deterministic mock provider — never an LLM in the gate.
+    runs-on: ubuntu-latest
+    env:
+      NETCOMPLY_SECRET_ENCRYPTION_KEY: Zm9vYmFyZm9vYmFyZm9vYmFyZm9vYmFyZm9vYmFyZm8=
+      NETCOMPLY_JWT_SECRET: ci-e2e-jwt-secret-not-for-production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start the E2E stack
+        run: docker compose -f docker-compose.e2e.yml -p netcomply-e2e up -d --build
+        timeout-minutes: 10
+
+      - name: Wait for the backend
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fs http://localhost:18000/api/health > /dev/null 2>&1; then exit 0; fi
+            sleep 2
+          done
+          echo "backend did not become healthy" >&2
+          docker compose -f docker-compose.e2e.yml -p netcomply-e2e logs backend
+          exit 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Install Playwright browser
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+        timeout-minutes: 10
+
+      - name: Run the release gate
+        working-directory: frontend
+        run: npx playwright test
+        env:
+          E2E_BASE_URL: http://localhost:13000
+
+      - name: Tear down the E2E stack
+        if: always()
+        run: docker compose -f docker-compose.e2e.yml -p netcomply-e2e down -v

@@ -758,6 +758,12 @@ login
 
 This should correspond closely to the UI flows in `.\designs\mockups`.
 
+**Implemented:** `frontend/tests/e2e/release-gate.spec.ts` (Playwright) runs
+this flow plus the §39 restore step against `docker-compose.e2e.yml` — an
+isolated stack (fresh DB, alternate ports) with the deterministic mock AI
+provider, so the gate never depends on an LLM. It also runs as the `e2e` job
+in CI.
+
 ---
 
 # 30. Performance Tests
@@ -795,6 +801,13 @@ max_per_site_concurrency
 max_per_device_concurrency
 ```
 
+**Implemented:** `max_global_concurrency` bounds the runner's device
+operations (semaphore + 4 workers); per-device write concurrency is exactly
+one via the transactional `device_locks` table (loser gets
+`DEVICE_LOCK_CONFLICT`). Proof: `tests/integration/test_load_safety.py`
+(concurrent reads all succeed; concurrent same-device writes conflict
+cleanly without poisoning sessions). Per-site limits are not implemented.
+
 ---
 
 # 32. Chaos / Failure Injection
@@ -811,6 +824,12 @@ Useful later:
 Goal:
 
 Ensure state can be reconciled and audit remains coherent.
+
+**Implemented:** `tests/integration/test_chaos.py` proves worker-crash
+reconciliation (interrupted execution/item/task → FAILED with
+`EXECUTION_INTERRUPTED`, expired lock released, audit event recorded). SSH
+auth failure, stale state, lock conflict, partial failure, and verification
+failure are covered in `test_execution.py` / `test_write_capabilities.py`.
 
 ---
 

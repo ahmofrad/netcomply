@@ -1,0 +1,58 @@
+# Self-contained E2E stack (TESTING.md §29/§39) — no merge with the dev file.
+#
+# - Forces the deterministic mock AI provider (the gate must not depend on an LLM).
+# - Alternate host ports so it can run alongside the dev stack.
+# - Isolated DB volume via project name:
+#
+#   docker compose -f docker-compose.e2e.yml -p netcomply-e2e up -d --build
+#   E2E_BASE_URL=http://localhost:13000 npx playwright test
+#   docker compose -f docker-compose.e2e.yml -p netcomply-e2e down -v
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: netcomply
+      POSTGRES_PASSWORD: netcomply
+      POSTGRES_DB: netcomply
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U netcomply"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    environment:
+      NETCOMPLY_ENVIRONMENT: development
+      NETCOMPLY_DATABASE_URL: postgresql+asyncpg://netcomply:netcomply@db:5432/netcomply
+      NETCOMPLY_DATABASE_URL_SYNC: postgresql+psycopg2://netcomply:netcomply@db:5432/netcomply
+      NETCOMPLY_SECRET_ENCRYPTION_KEY: ${NETCOMPLY_SECRET_ENCRYPTION_KEY}
+      NETCOMPLY_JWT_SECRET: ${NETCOMPLY_JWT_SECRET}
+      NETCOMPLY_AUTH_REQUIRED: "true"
+      # Deterministic intent interpretation — never an LLM in the gate.
+      NETCOMPLY_AI_PROVIDER: mock
+      NETCOMPLY_COLLECTION_ENABLED: "false"
+    ports:
+      - "18000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    environment:
+      NETCOMPLY_API_URL: http://backend:8000
+    ports:
+      - "13000:3000"
+    depends_on:
+      - backend
+
+volumes:
+  db-data:
