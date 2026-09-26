@@ -245,16 +245,32 @@ class FakeDriver:
     async def get_neighbors(self):
         from app.devices.base.models import Neighbor
 
+        hostname = self._target.hostname if self._target else "SW-FAKE"
+        # Deterministic peer map so tests can form real links: every fake
+        # switch sees SW-CORE-01; SW-CORE-01 sees SW-ACCESS-01.
+        if hostname.upper() == "SW-CORE-01":
+            peer, peer_ip = "SW-ACCESS-01", "10.10.1.11"
+        else:
+            peer, peer_ip = "SW-CORE-01", "10.10.0.2"
         return [
             Neighbor(
                 local_interface="Te1/1/1",
-                neighbor_hostname="SW-CORE-01",
+                neighbor_hostname=peer,
                 neighbor_interface="TenGigabitEthernet1/0/1",
-                neighbor_ip="10.10.0.2",
-                platform="cisco C9300-48P",
-                capabilities="Router Switch",
+                neighbor_ip=peer_ip,
+                platform="cisco FAKE-9000",
+                capabilities="Switch",
                 protocol="cdp",
-            )
+            ),
+            Neighbor(
+                local_interface="Gi1/0/47",
+                neighbor_hostname="AP-FLOOR2-01",
+                neighbor_interface="GigabitEthernet0",
+                neighbor_ip="10.10.5.11",
+                platform="cisco AIR-AP3802I",
+                capabilities="Trans-Bridge",
+                protocol="lldp",
+            ),
         ]
 
     async def list_vlans(self):

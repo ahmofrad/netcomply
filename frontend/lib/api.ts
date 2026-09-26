@@ -204,6 +204,28 @@ export interface CollectionStatus {
   };
 }
 
+export interface TopologyGraph {
+  nodes: {
+    id: string;
+    hostname: string;
+    type: "device" | "host";
+    managed: boolean;
+    platform: string | null;
+    role: string | null;
+    device_id: string | null;
+  }[];
+  edges: {
+    source: string;
+    target: string;
+    source_port: string | null;
+    target_port: string | null;
+    protocol: string;
+  }[];
+  built_at: number;
+  devices_total: number;
+  devices_failed: number;
+}
+
 export interface Runbook {
   id: string;
   name: string;
@@ -406,6 +428,9 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ name, description }),
     }),
+  getTopology: () => request<TopologyGraph>(`/api/v1/topology`),
+  refreshTopology: () =>
+    request<TopologyGraph>(`/api/v1/topology/refresh`, { method: "POST" }),
   listPolicies: () => request<{ items: Policy[] }>(`/api/v1/policies`),
   createPolicy: (payload: {
     name: string;
