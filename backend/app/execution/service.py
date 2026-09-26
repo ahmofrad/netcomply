@@ -197,10 +197,10 @@ class ExecutionEngine:
 
         # Fresh pre-check (EXEC-001/002)
         try:
-            if capability == "port_security.set_max":
+            if capability in {"port_security.set_max", "port_security.set"}:
                 current = await driver.get_interface(item.resource_id)
                 if current is not None:
-                    # Idempotency via port-security readback: already at max?
+                    # Idempotency via port-security readback.
                     entries = await driver.get_port_security()
                     match = next(
                         (
@@ -210,7 +210,7 @@ class ExecutionEngine:
                         ),
                         None,
                     )
-                    if match is not None and match.maximum == int(params.get("maximum", 1)):
+                    if self._portsec_matches(capability, match, params):
                         item.status = ChangeItemStatus.NO_CHANGE.value
                         await self.session.flush()
                         return "verified"
@@ -295,7 +295,7 @@ class ExecutionEngine:
 
         # Verification (EXEC-007/VER-001/VER-002)
         try:
-            if capability == "port_security.set_max":
+            if capability in {"port_security.set_max", "port_security.set"}:
                 entries = await driver.get_port_security()
                 match = next(
                     (
@@ -305,8 +305,14 @@ class ExecutionEngine:
                     ),
                     None,
                 )
-                verified = match is not None and match.maximum == int(params.get("maximum", 1))
+                verified = self._portsec_matches(capability, match, params)
                 after = current  # verified via match; snapshot the interface state
+            elif capability == "interface.set_speed_duplex":
+                after = await driver.get_interface(item.resource_id)
+                verified = after is not None and self._speed_duplex_verified(after, params)
+            elif capability == "interface.clear_counters":
+                after = await driver.get_interface(item.resource_id)
+                verified = after is not None
             else:
                 after = await driver.get_interface(item.resource_id)
                 verified = after is not None and self._desired_state_met(capability, after, params)
@@ -486,6 +492,72 @@ class ExecutionEngine:
                         "Community not present after set.",
                     )
                     return "failed"
+            elif capability in {"span.add", "span.remove"}:
+                session_id = int(params.get("session", item.resource_id))
+                existing = await driver.get_span_sessions()
+                current_session = next((s for s in existing if s.session_id == session_id), None)
+                if capability == "span.remove" and current_session is None:
+                    item.status = ChangeItemStatus.NO_CHANGE.value
+                    await self.session.flush()
+                    return "verified"
+                if (
+                    capability == "span.add"
+                    and current_session is not None
+                    and current_session.destination_interface
+                    == str(params.get("destination_interface", ""))
+                ):
+                    item.status = ChangeItemStatus.NO_CHANGE.value
+                    await self.session.flush()
+                    return "verified"
+                await self._snapshot(
+                    task,
+                    execution,
+                    device,
+                    item,
+                    "PRE_CHANGE",
+                    {
+                        "sessions": [
+                            {
+                                "session_id": s.session_id,
+                                "destination": s.destination_interface,
+                            }
+                            for s in existing
+                        ]
+                    },
+                )
+                if capability == "span.add":
+                    await driver.add_span_session(
+                        session_id,
+                        [str(s) for s in params.get("source_interfaces", [])],
+                        str(params.get("destination_interface", "")),
+                    )
+                else:
+                    await driver.remove_span_session(session_id)
+                await self._step(
+                    execution,
+                    device.id,
+                    item.id,
+                    ExecutionStepStage.EXECUTION,
+                    ExecutionStepStatus.SUCCESS,
+                )
+                after_sessions = await driver.get_span_sessions()
+                after_session = next(
+                    (s for s in after_sessions if s.session_id == session_id), None
+                )
+                ok = (
+                    after_session is not None and after_session.destination_interface is not None
+                    if capability == "span.add"
+                    else after_session is None
+                )
+                if not ok:
+                    await self._fail_item(
+                        task,
+                        execution,
+                        item,
+                        "VERIFICATION_FAILED",
+                        "SPAN session state does not match the requested change.",
+                    )
+                    return "failed"
             else:
                 await self._fail_item(
                     task,
@@ -533,7 +605,51 @@ class ExecutionEngine:
             return interface.access_vlan == params.get("access_vlan")
         if capability == "interface.errdisable_recovery":
             return interface.admin_status == "up"
+        if capability == "interface.set_speed_duplex":
+            return ExecutionEngine._speed_duplex_met(interface, params, idempotency=True)
         return False
+
+    @staticmethod
+    def _speed_duplex_met(interface: InterfaceState, params: dict, *, idempotency: bool) -> bool:
+        """'auto' is not observable in normalized state: for idempotency it
+        always counts as not-met (apply again); for verification it passes."""
+        speed = params.get("speed")
+        duplex = params.get("duplex")
+        if speed:
+            if speed == "auto":
+                if idempotency:
+                    return False
+            elif interface.speed_mbps != int(speed):
+                return False
+        if duplex:
+            if duplex == "auto":
+                if idempotency:
+                    return False
+            elif interface.duplex != duplex:
+                return False
+        return True
+
+    @staticmethod
+    def _speed_duplex_verified(interface: InterfaceState, params: dict) -> bool:
+        return ExecutionEngine._speed_duplex_met(interface, params, idempotency=False)
+
+    @staticmethod
+    def _portsec_matches(capability: str, match: Any, params: dict) -> bool:
+        """Idempotency/verification for port-security writes via readback."""
+        if capability == "port_security.set_max":
+            return match is not None and match.maximum == int(params.get("maximum", 1))
+        # port_security.set
+        if params.get("enabled", True) is False:
+            return match is None
+        if match is None:
+            return False
+        maximum = params.get("maximum")
+        if maximum is not None and match.maximum != int(maximum):
+            return False
+        violation = params.get("violation")
+        return not (
+            violation is not None and match.violation_mode.lower() != str(violation).lower()
+        )
 
     @staticmethod
     async def _apply(driver, capability: str, name: str, params: dict) -> None:
@@ -549,6 +665,18 @@ class ExecutionEngine:
             await driver.errdisable_recovery(name)
         elif capability == "port_security.set_max":
             await driver.set_port_security_max(name, int(params.get("maximum", 1)))
+        elif capability == "port_security.set":
+            maximum = params.get("maximum")
+            await driver.set_port_security(
+                name,
+                enabled=bool(params.get("enabled", True)),
+                maximum=int(maximum) if maximum is not None else None,
+                violation=params.get("violation"),
+            )
+        elif capability == "interface.set_speed_duplex":
+            await driver.set_speed_duplex(name, params.get("speed"), params.get("duplex"))
+        elif capability == "interface.clear_counters":
+            await driver.clear_interface_counters(name)
         else:
             raise NetcomplyError(
                 f"No executor for capability {capability}.",

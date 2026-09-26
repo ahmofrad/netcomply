@@ -169,6 +169,43 @@ class PortSecuritySetMaxParams(BaseModel):
     maximum: int = Field(ge=1, le=64)
 
 
+class PortSecuritySetParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    interface: str = Field(min_length=1, max_length=64)
+    enabled: bool = True
+    maximum: int | None = Field(default=None, ge=1, le=64)
+    violation: Literal["shutdown", "restrict", "protect"] | None = None
+
+
+class SetSpeedDuplexParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    interface: str = Field(min_length=1, max_length=64)
+    speed: Literal["auto", "10", "100", "1000"] | None = None
+    duplex: Literal["auto", "full", "half"] | None = None
+
+
+class ClearCountersParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    interface: str = Field(min_length=1, max_length=64)
+
+
+class SpanAddParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    session: int = Field(ge=1, le=66)
+    source_interfaces: list[str] = Field(min_length=1, max_length=8)
+    destination_interface: str = Field(min_length=1, max_length=64)
+
+
+class SpanRemoveParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    session: int = Field(ge=1, le=66)
+
+
 @dataclass(frozen=True)
 class Capability:
     name: str
@@ -641,6 +678,89 @@ for _name, _desc, _access, _risk, _perm, _params in [
         RiskLevel.MEDIUM,
         "port_security.set_max",
         PortSecuritySetMaxParams,
+    ),
+]:
+    register(
+        Capability(
+            name=_name,
+            version="1.0",
+            description=_desc,
+            operation_type="observe" if _access == "read" else "change",
+            access=_access,
+            risk=_risk,
+            permission=_perm,
+            parameters_model=_params,
+            approval_required=_access == "write",
+            supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+        )
+    )
+
+# Wave 4: AAA compliance, SPAN, 802.1X, transceivers, and port-speed writes.
+for _name, _desc, _access, _risk, _perm, _params in [
+    (
+        "security.get_aaa",
+        "AAA/TACACS+/RADIUS server configuration (shared keys masked).",
+        "read",
+        RiskLevel.LOW,
+        "security.get_aaa",
+        NoParams,
+    ),
+    ("span.list", "SPAN/monitor sessions.", "read", RiskLevel.LOW, "span.list", NoParams),
+    (
+        "dot1x.list",
+        "802.1X/MAB authentication sessions.",
+        "read",
+        RiskLevel.LOW,
+        "dot1x.list",
+        NoParams,
+    ),
+    (
+        "interface.get_transceiver",
+        "Transceiver DOM data (temperature, optical power) per port.",
+        "read",
+        RiskLevel.LOW,
+        "interface.get_transceiver",
+        NoParams,
+    ),
+    (
+        "port_security.set",
+        "Configure port security on a port (enable, maximum, violation mode).",
+        "write",
+        RiskLevel.MEDIUM,
+        "port_security.set",
+        PortSecuritySetParams,
+    ),
+    (
+        "interface.set_speed_duplex",
+        "Set interface speed and/or duplex.",
+        "write",
+        RiskLevel.MEDIUM,
+        "interface.set_speed_duplex",
+        SetSpeedDuplexParams,
+    ),
+    (
+        "interface.clear_counters",
+        "Clear interface counters (resets observability data; no config change).",
+        "write",
+        RiskLevel.LOW,
+        "interface.clear_counters",
+        ClearCountersParams,
+    ),
+    (
+        "span.add",
+        "Create a SPAN/monitor session (source ports to a destination port).",
+        "write",
+        RiskLevel.MEDIUM,
+        "span.add",
+        SpanAddParams,
+    ),
+    (
+        "span.remove",
+        "Remove a SPAN/monitor session.",
+        "write",
+        RiskLevel.MEDIUM,
+        "span.remove",
+        SpanRemoveParams,
     ),
 ]:
     register(

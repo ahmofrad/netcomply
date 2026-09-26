@@ -68,9 +68,71 @@ export default function TaskResultView({ item }: { item: TaskResultItem }) {
       return <GenericTable rows={item.data.groups} columns={REDUN_COLUMNS} />;
     case "config_diff":
       return <ConfigDiffView data={item.data} />;
+    case "services":
+      return <ServicesCard services={(item.data.services as AnyRow) ?? {}} />;
+    case "port_security":
+      return <GenericTable rows={item.data.port_security} columns={PORTSEC_COLUMNS} />;
+    case "policies":
+      return <GenericTable rows={item.data.policies} columns={POLICY_COLUMNS} />;
+    case "aaa":
+      return <AaaCard aaa={(item.data.aaa as AnyRow) ?? {}} />;
+    case "span_sessions":
+      return <GenericTable rows={item.data.sessions} columns={SPAN_COLUMNS} />;
+    case "dot1x_sessions":
+      return <GenericTable rows={item.data.sessions} columns={DOT1X_COLUMNS} mono />;
+    case "transceivers":
+      return <GenericTable rows={item.data.transceivers} columns={TRANSCEIVER_COLUMNS} />;
     default:
       return null;
   }
+}
+
+function ServicesCard({ services }: { services: AnyRow }) {
+  const groups: [string, string][] = [
+    ["NTP servers", "ntp_servers"],
+    ["DNS servers", "dns_servers"],
+    ["Syslog hosts", "syslog_servers"],
+  ];
+  const communities = (services.snmp_communities as AnyRow[]) ?? [];
+  return (
+    <div style={{ marginTop: 8 }}>
+      {groups.map(([label, key]) => {
+        const values = (services[key] as string[]) ?? [];
+        return (
+          <p className="small" key={key} style={{ margin: "0 0 4px" }}>
+            <b>{label}:</b>{" "}
+            {values.length ? <span className="mono">{values.join(", ")}</span> : <span className="muted">none</span>}
+          </p>
+        );
+      })}
+      {communities.length > 0 && (
+        <p className="small" style={{ margin: "0 0 4px" }}>
+          <b>SNMP communities:</b>{" "}
+          {communities.map((c) => `[REDACTED] (${String(c.access)})`).join(", ")}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function AaaCard({ aaa }: { aaa: AnyRow }) {
+  const renderServers = (rows: AnyRow[]) =>
+    rows.length ? (
+      <GenericTable rows={rows} columns={AAA_COLUMNS} />
+    ) : (
+      <p className="small muted" style={{ margin: "4px 0" }}>None configured.</p>
+    );
+  return (
+    <div style={{ marginTop: 8 }}>
+      <p className="small" style={{ margin: "0 0 6px" }}>
+        <b>aaa new-model:</b> {aaa.aaa_new_model ? "enabled" : "disabled"}
+      </p>
+      <p className="small" style={{ margin: "0 0 2px" }}><b>TACACS+ servers</b></p>
+      {renderServers((aaa.tacacs_servers as AnyRow[]) ?? [])}
+      <p className="small" style={{ margin: "8px 0 2px" }}><b>RADIUS servers</b></p>
+      {renderServers((aaa.radius_servers as AnyRow[]) ?? [])}
+    </div>
+  );
 }
 
 function InterfaceErrorsTable({ rows }: { rows: AnyRow[] }) {
@@ -345,6 +407,45 @@ const ERRDIS_COLUMNS: Column[] = [
   { key: "interface", label: "Interface" },
   { key: "name", label: "Name" },
   { key: "reason", label: "Reason" },
+];
+const PORTSEC_COLUMNS: Column[] = [
+  { key: "interface", label: "Interface" },
+  { key: "port_status", label: "Status" },
+  { key: "violation_mode", label: "Violation" },
+  { key: "maximum", label: "Max MACs" },
+  { key: "current_count", label: "Current" },
+  { key: "violation_count", label: "Violations" },
+];
+const POLICY_COLUMNS: Column[] = [
+  { key: "policy_map", label: "Policy Map" },
+  { key: "class_map", label: "Class Map" },
+  { key: "match", label: "Match" },
+];
+const AAA_COLUMNS: Column[] = [
+  { key: "name", label: "Name" },
+  { key: "address", label: "Address", mono: true },
+  { key: "key_configured", label: "Key Configured" },
+];
+const SPAN_COLUMNS: Column[] = [
+  { key: "session_id", label: "Session" },
+  { key: "session_type", label: "Type" },
+  { key: "source_interfaces", label: "Sources" },
+  { key: "destination_interface", label: "Destination" },
+];
+const DOT1X_COLUMNS: Column[] = [
+  { key: "interface", label: "Interface" },
+  { key: "mac_address", label: "MAC" },
+  { key: "method", label: "Method" },
+  { key: "domain", label: "Domain" },
+  { key: "status", label: "Status" },
+];
+const TRANSCEIVER_COLUMNS: Column[] = [
+  { key: "interface", label: "Interface" },
+  { key: "temperature_c", label: "Temp (°C)" },
+  { key: "voltage_v", label: "Voltage (V)" },
+  { key: "current_ma", label: "Current (mA)" },
+  { key: "tx_power_dbm", label: "Tx (dBm)" },
+  { key: "rx_power_dbm", label: "Rx (dBm)" },
 ];
 const POWER_COLUMNS: Column[] = [
   { key: "interface", label: "Port" },

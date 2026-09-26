@@ -226,6 +226,10 @@ _WAVE1_DISPATCH: dict[str, str] = {
     "snmp.get_community": "get_network_services",
     "port_security.list": "get_port_security",
     "qos.list": "get_qos_policies",
+    "security.get_aaa": "get_aaa_config",
+    "span.list": "get_span_sessions",
+    "dot1x.list": "get_dot1x_sessions",
+    "interface.get_transceiver": "get_transceivers",
 }
 
 _RESULT_KEYS: dict[str, str] = {
@@ -251,6 +255,10 @@ _RESULT_KEYS: dict[str, str] = {
     "snmp.get_community": "services",
     "port_security.list": "port_security",
     "qos.list": "policies",
+    "security.get_aaa": "aaa",
+    "span.list": "sessions",
+    "dot1x.list": "sessions",
+    "interface.get_transceiver": "transceivers",
 }
 
 

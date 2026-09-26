@@ -117,6 +117,14 @@ class MockAIProvider:
             return _observe("port_security.list", {}, targets, reason)
         if "qos" in lower or "policy map" in lower or "policy-map" in lower:
             return _observe("qos.list", {}, targets, reason)
+        if "tacacs" in lower or "radius" in lower or re.search(r"\baaa\b", lower):
+            return _observe("security.get_aaa", {}, targets, reason)
+        if "dot1x" in lower or "802.1x" in lower or "authentication session" in lower:
+            return _observe("dot1x.list", {}, targets, reason)
+        if "monitor session" in lower or re.search(r"\bspan\b", lower):
+            return _observe("span.list", {}, targets, reason)
+        if "transceiver" in lower or "optic" in lower or re.search(r"\bsfp\b", lower):
+            return _observe("interface.get_transceiver", {}, targets, reason)
 
         # Wave-1 read patterns (checked in rough order of specificity)
         if "neighbor" in lower or "connected to" in lower or "cdp" in lower or "lldp" in lower:

@@ -29,6 +29,19 @@ from app.devices.base.models import DeviceFacts, HostKeyInfo
 
 _UPTIME_RE = re.compile(r"uptime is (.+)$", re.IGNORECASE)
 
+# scrapli's default failed_when_contains misses several SPAN rejections (e.g.
+# "%Secure port can not be dst span port"). These substrings never appear in
+# the generated monitor-session commands themselves, so echo false-positives
+# are impossible.
+_SPAN_REJECT_PATTERNS = [
+    "can not",
+    "cannot",
+    "% Invalid",
+    "% Ambiguous",
+    "% Incomplete",
+    "% Error",
+]
+
 
 def _parse_uptime_seconds(text: str) -> int | None:
     """Parse 'X weeks, Y days, H hours, M minutes' into seconds."""
@@ -90,6 +103,15 @@ class CiscoIOSDriver:
         "snmp.set_community",
         "interface.errdisable_recovery",
         "port_security.set_max",
+        "security.get_aaa",
+        "span.list",
+        "dot1x.list",
+        "interface.get_transceiver",
+        "port_security.set",
+        "interface.set_speed_duplex",
+        "interface.clear_counters",
+        "span.add",
+        "span.remove",
     }
 
     def __init__(self) -> None:
@@ -425,6 +447,98 @@ class CiscoIOSDriver:
     async def set_port_security_max(self, name: str, maximum: int) -> None:
         await self._configure_interface(name, f"switchport port-security maximum {maximum}")
 
+    # Wave 4: AAA/SPAN/dot1x/transceiver reads and port-security/speed writes.
+    async def get_aaa_config(self):
+        from app.devices.cisco_ios.services import get_aaa_config
+
+        return await get_aaa_config(self._conn)
+
+    async def get_span_sessions(self):
+        from app.devices.cisco_ios.services import get_span_sessions
+
+        return await get_span_sessions(self._conn)
+
+    async def get_dot1x_sessions(self):
+        from app.devices.cisco_ios.services import get_dot1x_sessions
+
+        return await get_dot1x_sessions(self._conn)
+
+    async def get_transceivers(self):
+        from app.devices.cisco_ios.services import get_transceivers
+
+        return await get_transceivers(self._conn)
+
+    async def set_port_security(
+        self,
+        name: str,
+        enabled: bool,
+        maximum: int | None = None,
+        violation: str | None = None,
+    ) -> None:
+        if enabled:
+            commands = ["switchport port-security"]
+            if maximum is not None:
+                commands.append(f"switchport port-security maximum {maximum}")
+            if violation is not None:
+                commands.append(f"switchport port-security violation {violation}")
+        else:
+            commands = ["no switchport port-security"]
+        await self._configure_interface_many(name, commands)
+
+    async def set_speed_duplex(
+        self, name: str, speed: str | None = None, duplex: str | None = None
+    ) -> None:
+        commands = []
+        if speed:
+            commands.append(f"speed {speed}")
+        if duplex:
+            commands.append(f"duplex {duplex}")
+        if not commands:
+            return
+        await self._configure_interface_many(name, commands)
+
+    async def clear_interface_counters(self, name: str) -> None:
+        """Exec-level counter clear. IOS prompts '[confirm]' for this command,
+        so an interactive exchange answers the confirmation deterministically."""
+        from app.devices.base.names import expand_interface_name
+
+        assert self._conn is not None
+        full_name = expand_interface_name(name)
+        # scrapli escapes expected patterns unless anchored (^...$) — plain
+        # literals are matched verbatim, which is what we want here.
+        response = await self._conn.send_interactive(
+            [
+                (f"clear counters {full_name}", "[confirm]"),
+                ("", "#"),
+            ]
+        )
+        if response.failed:
+            raise NetcomplyError(
+                f"The device rejected 'clear counters {full_name}'.",
+                code=ErrorCode.COMMAND_REJECTED,
+                http_status=502,
+            )
+
+    async def add_span_session(
+        self, session: int, source_interfaces: list[str], destination_interface: str
+    ) -> None:
+        from app.devices.base.names import expand_interface_name
+
+        commands = [
+            f"monitor session {session} source interface {expand_interface_name(src)}"
+            for src in source_interfaces
+        ]
+        commands.append(
+            f"monitor session {session} destination interface "
+            f"{expand_interface_name(destination_interface)}"
+        )
+        await self._configure_global(commands, failed_when_contains=_SPAN_REJECT_PATTERNS)
+
+    async def remove_span_session(self, session: int) -> None:
+        await self._configure_global(
+            [f"no monitor session {session}"], failed_when_contains=_SPAN_REJECT_PATTERNS
+        )
+
     async def get_users(self):
         """Normalized local user accounts (never credential material)."""
         from app.devices.cisco_ios.users import parse_local_users
@@ -474,13 +588,32 @@ class CiscoIOSDriver:
                 http_status=502,
             )
 
-    async def _configure_global(self, commands: list[str]) -> None:
+    async def _configure_global(
+        self, commands: list[str], failed_when_contains: list[str] | None = None
+    ) -> None:
         """Global config-mode sequence (vlan config, etc.)."""
         assert self._conn is not None
-        response = await self._conn.send_configs(commands)
+        kwargs: dict[str, Any] = {}
+        if failed_when_contains:
+            kwargs["failed_when_contains"] = failed_when_contains
+        response = await self._conn.send_configs(commands, **kwargs)
         if response.failed:
             raise NetcomplyError(
                 "The device rejected the configuration commands.",
+                code=ErrorCode.COMMAND_REJECTED,
+                http_status=502,
+            )
+
+    async def _configure_interface_many(self, name: str, commands: list[str]) -> None:
+        """Multiple config commands under one interface context."""
+        from app.devices.base.names import expand_interface_name
+
+        assert self._conn is not None
+        full_name = expand_interface_name(name)
+        response = await self._conn.send_configs([f"interface {full_name}", *commands])
+        if response.failed:
+            raise NetcomplyError(
+                f"The device rejected the configuration commands for {full_name}.",
                 code=ErrorCode.COMMAND_REJECTED,
                 http_status=502,
             )

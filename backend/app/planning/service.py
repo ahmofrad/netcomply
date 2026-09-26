@@ -130,6 +130,14 @@ class PlanningService:
             return await self._plan_errdisable_recovery(plan, task, device, action)
         if action.capability_name == "port_security.set_max":
             return await self._plan_port_security(plan, task, device, action)
+        if action.capability_name in {
+            "port_security.set",
+            "interface.set_speed_duplex",
+            "interface.clear_counters",
+        }:
+            return await self._plan_interface_change(plan, task, device, action)
+        if action.capability_name in {"span.add", "span.remove"}:
+            return await self._plan_span(plan, task, device, action)
         raise NetcomplyError(
             f"No planner for capability {action.capability_name}.",
             details={"capability": action.capability_name},
@@ -408,6 +416,40 @@ class PlanningService:
     ) -> list[ChangeItem]:
         return await self._plan_interface_change(plan, task, device, action)
 
+    async def _plan_span(
+        self, plan: ChangePlan, task: Task, device: Device, action: TaskAction
+    ) -> list[ChangeItem]:
+        """SPAN sessions are device-scope config (like service setters)."""
+        blocked: list[str] = []
+        if device.protected:
+            blocked.append(
+                f"Device '{device.hostname}' is protected"
+                + (f" ({device.protected_reason})." if device.protected_reason else ".")
+            )
+        session = action.parameters_json.get("session")
+        status = ChangeItemStatus.BLOCKED.value if blocked else ChangeItemStatus.PLANNED.value
+        return [
+            self._item(
+                plan,
+                task,
+                device,
+                action,
+                "span",
+                str(session),
+                None,
+                action.parameters_json,
+                status,
+                " ".join(blocked) or (task.original_prompt or "Requested change"),
+                [
+                    {
+                        "name": "device_not_protected",
+                        "status": "FAIL" if device.protected else "PASS",
+                    }
+                ],
+                risk="MEDIUM",
+            )
+        ]
+
     async def _plan_interface_change(
         self, plan: ChangePlan, task: Task, device: Device, action: TaskAction
     ) -> list[ChangeItem]:
@@ -514,6 +556,19 @@ class PlanningService:
             return {"access_vlan": parameters.get("vlan_id")}
         if capability == "port_security.set_max":
             return {"maximum": parameters.get("maximum")}
+        if capability == "port_security.set":
+            return {
+                "enabled": parameters.get("enabled", True),
+                "maximum": parameters.get("maximum"),
+                "violation": parameters.get("violation"),
+            }
+        if capability == "interface.set_speed_duplex":
+            return {
+                "speed": parameters.get("speed"),
+                "duplex": parameters.get("duplex"),
+            }
+        if capability == "interface.clear_counters":
+            return {"counters_cleared": True}
         return {}
 
     @staticmethod
@@ -528,6 +583,16 @@ class PlanningService:
             return interface.description == action.parameters_json.get("description")
         if capability == "interface.set_vlan":
             return interface.access_vlan == action.parameters_json.get("vlan_id")
+        if capability == "interface.set_speed_duplex":
+            # 'auto' is not observable in normalized state — always apply it.
+            speed = action.parameters_json.get("speed")
+            duplex = action.parameters_json.get("duplex")
+            if speed and speed != "auto" and interface.speed_mbps != int(speed):
+                return False
+            if duplex and duplex != "auto" and interface.duplex != duplex:
+                return False
+            concrete = (speed and speed != "auto") or (duplex and duplex != "auto")
+            return bool(concrete)
         return False
 
     @staticmethod

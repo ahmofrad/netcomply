@@ -30,6 +30,7 @@ _ALLOW_LIST: list[re.Pattern[str]] = [
     re.compile(r"^show etherchannel summary$", re.IGNORECASE),
     re.compile(r"^show mac address-table( [a-z0-9 \-/\.]+)?$", re.IGNORECASE),
     re.compile(r"^show arp( [a-z0-9 \-/\.]+)?$", re.IGNORECASE),
+    re.compile(r"^show monitor session( \d+| all)?$", re.IGNORECASE),
 ]
 
 _EXPENSIVE_RE = re.compile(r"^show tech-support", re.IGNORECASE)

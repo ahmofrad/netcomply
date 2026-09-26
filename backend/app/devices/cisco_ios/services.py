@@ -135,3 +135,210 @@ async def get_qos_policies(conn: Any) -> list[dict[str, Any]]:
         platform="cisco_ios", command="show policy-map", data=await _send(conn, "show policy-map")
     )
     return rows or []
+
+
+# --------------------------------------------------------------------------
+# Wave 4: AAA/TACACS+/RADIUS, SPAN/monitor sessions, 802.1X sessions,
+# transceiver DOM information.
+
+
+@dataclass(frozen=True)
+class AaaConfig:
+    """AAA server configuration. Shared secrets are never returned — only a
+    boolean recording that a key is configured (SECURITY.md §17)."""
+
+    aaa_new_model: bool = False
+    tacacs_servers: tuple[dict[str, Any], ...] = ()
+    radius_servers: tuple[dict[str, Any], ...] = ()
+
+
+_TACACS_SERVER_RE = re.compile(r"^tacacs server (\S+)", re.IGNORECASE)
+_TACACS_HOST_RE = re.compile(r"^tacacs-server host (\S+)(?:\s+key\s+\S+)?", re.IGNORECASE)
+_RADIUS_SERVER_RE = re.compile(r"^radius server (\S+)", re.IGNORECASE)
+_RADIUS_HOST_RE = re.compile(r"^radius-server host (\S+)(?:\s+key\s+\S+)?", re.IGNORECASE)
+_ADDRESS_RE = re.compile(r"^address ipv4 (\S+)", re.IGNORECASE)
+
+
+async def get_aaa_config(conn: Any) -> AaaConfig:
+    """Parse AAA server config from running-config (modern 'tacacs server X'
+    named blocks and legacy 'tacacs-server host X' lines). Keys are masked."""
+    running_config = await _send(conn, "show running-config")
+    new_model = False
+    tacacs: list[dict[str, Any]] = []
+    radius: list[dict[str, Any]] = []
+    current: dict[str, Any] | None = None
+    for line in running_config.splitlines():
+        stripped = line.strip()
+        if stripped == "aaa new-model":
+            new_model = True
+            continue
+        if m := _TACACS_SERVER_RE.match(stripped):
+            current = {"name": m.group(1), "address": None, "key_configured": False}
+            tacacs.append(current)
+            continue
+        if m := _RADIUS_SERVER_RE.match(stripped):
+            current = {"name": m.group(1), "address": None, "key_configured": False}
+            radius.append(current)
+            continue
+        if m := _TACACS_HOST_RE.match(stripped):
+            tacacs.append(
+                {
+                    "name": None,
+                    "address": m.group(1),
+                    "key_configured": " key " in stripped.lower(),
+                }
+            )
+            current = None
+            continue
+        if m := _RADIUS_HOST_RE.match(stripped):
+            radius.append(
+                {
+                    "name": None,
+                    "address": m.group(1),
+                    "key_configured": " key " in stripped.lower(),
+                }
+            )
+            current = None
+            continue
+        # Indented lines belong to the current named-server block; a flush
+        # left margin (non-empty, unindented) ends it.
+        if not line.startswith((" ", "\t", "!")):
+            current = None
+            continue
+        if current is None:
+            continue
+        if m := _ADDRESS_RE.match(stripped):
+            current["address"] = m.group(1)
+        elif stripped.startswith("key "):
+            current["key_configured"] = True
+    return AaaConfig(
+        aaa_new_model=new_model,
+        tacacs_servers=tuple(tacacs),
+        radius_servers=tuple(radius),
+    )
+
+
+@dataclass(frozen=True)
+class SpanSession:
+    session_id: int
+    session_type: str
+    source_interfaces: tuple[str, ...]
+    destination_interface: str | None
+
+
+_SPAN_SESSION_RE = re.compile(r"^Session\s+(\d+)\s*$", re.IGNORECASE)
+_SPAN_TYPE_RE = re.compile(r"^Type\s*:\s*(\S+(?:\s+\S+)*)\s*$", re.IGNORECASE)
+_SPAN_DEST_RE = re.compile(r"^Destination Ports\s*:\s*(\S+)", re.IGNORECASE)
+_SPAN_SOURCE_RE = re.compile(r"^(?:Both|RX|TX)\s*:\s*(.+)$", re.IGNORECASE)
+
+
+async def get_span_sessions(conn: Any) -> list[SpanSession]:
+    """Hand parser — no ntc template exists for 'show monitor session all'."""
+    output = await _send(conn, "show monitor session all")
+    sessions: list[SpanSession] = []
+    current: dict[str, Any] | None = None
+
+    def _flush() -> None:
+        if current is not None:
+            sessions.append(
+                SpanSession(
+                    session_id=current["session_id"],
+                    session_type=current["session_type"],
+                    source_interfaces=tuple(current["sources"]),
+                    destination_interface=current["destination"],
+                )
+            )
+
+    for line in output.splitlines():
+        stripped = line.strip()
+        if m := _SPAN_SESSION_RE.match(stripped):
+            _flush()
+            current = {
+                "session_id": int(m.group(1)),
+                "session_type": "",
+                "sources": [],
+                "destination": None,
+            }
+            continue
+        if current is None:
+            continue
+        if m := _SPAN_TYPE_RE.match(stripped):
+            current["session_type"] = m.group(1)
+        elif m := _SPAN_DEST_RE.match(stripped):
+            current["destination"] = m.group(1)
+        elif m := _SPAN_SOURCE_RE.match(stripped):
+            current["sources"].extend(s.strip() for s in m.group(1).split(",") if s.strip())
+    _flush()
+    return sessions
+
+
+@dataclass(frozen=True)
+class Dot1xSession:
+    interface: str
+    mac_address: str
+    method: str
+    domain: str
+    status: str
+    session_id: str
+
+
+async def get_dot1x_sessions(conn: Any) -> list[Dot1xSession]:
+    """802.1X/MAB sessions via the ntc template (tabular 'show authentication
+    sessions'). Empty table parses to no sessions."""
+    output = await _send(conn, "show authentication sessions")
+    rows = parse_output(platform="cisco_ios", command="show authentication sessions", data=output)
+    return [
+        Dot1xSession(
+            interface=row.get("interface", ""),
+            mac_address=row.get("mac_address", ""),
+            method=row.get("method", ""),
+            domain=row.get("domain", ""),
+            status=row.get("status", ""),
+            session_id=row.get("session", ""),
+        )
+        for row in rows or []
+    ]
+
+
+@dataclass(frozen=True)
+class TransceiverInfo:
+    interface: str
+    temperature_c: float | None
+    voltage_v: float | None
+    current_ma: float | None
+    tx_power_dbm: float | None
+    rx_power_dbm: float | None
+
+
+_IF_PREFIX_RE = re.compile(r"^(Te|Gi|Fa|Tw|Hu|Fo|Et)\S*\s")
+
+
+async def get_transceivers(conn: Any) -> list[TransceiverInfo]:
+    """DOM data from 'show interface transceiver'. The ntc template rejects
+    the column-header lines, so data rows are pre-filtered to interface lines
+    before TextFSM parsing (TextFSM-first with a thin preprocessor)."""
+    output = await _send(conn, "show interface transceiver")
+    data_lines = [line for line in output.splitlines() if _IF_PREFIX_RE.match(line)]
+    if not data_lines:
+        return []
+    rows = parse_output(
+        platform="cisco_ios", command="show interface transceiver", data="\n".join(data_lines)
+    )
+
+    def _num(value: Any) -> float | None:
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    return [
+        TransceiverInfo(
+            interface=row.get("interface", ""),
+            temperature_c=_num(row.get("temperature")),
+            voltage_v=_num(row.get("voltage")),
+            current_ma=_num(row.get("current")),
+            tx_power_dbm=_num(row.get("tx_pwr")),
+            rx_power_dbm=_num(row.get("rx_pwr")),
+        )
+        for row in rows or []
+    ]

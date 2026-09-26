@@ -45,6 +45,7 @@ _VLANS: dict[str, dict[int, str]] = {}
 _RELOADS: dict[str, int] = {}
 _SERVICES: dict[str, dict[str, object]] = {}
 _PORTSEC: dict[str, dict[str, object]] = {}
+_SPAN: dict[str, dict[int, dict[str, object]]] = {}
 
 
 def _vlans_for(hostname: str) -> dict[int, str]:
@@ -97,6 +98,15 @@ class FakeDriver:
         "snmp.set_community",
         "interface.errdisable_recovery",
         "port_security.set_max",
+        "security.get_aaa",
+        "span.list",
+        "dot1x.list",
+        "interface.get_transceiver",
+        "port_security.set",
+        "interface.set_speed_duplex",
+        "interface.clear_counters",
+        "span.add",
+        "span.remove",
     }
 
     def __init__(self) -> None:
@@ -507,17 +517,140 @@ class FakeDriver:
 
         hostname = self._target.hostname if self._target else "SW-FAKE"
         override = _PORTSEC.get(hostname) or {}
+        if override.get("enabled") is False:
+            return []
         return [
             PortSecurityEntry(
                 interface=str(override.get("interface", "Gi1/0/15")),
                 port_status="Secure-up",
-                violation_mode="Shutdown",
+                violation_mode=str(override.get("violation", "Shutdown")),
                 maximum=int(override.get("maximum", 1)),
                 current_count=1,
                 last_source="84b8.02aa.bb15:100",
                 violation_count=0,
             )
         ]
+
+    # Wave 4 reads.
+
+    async def get_aaa_config(self):
+        from app.devices.cisco_ios.services import AaaConfig
+
+        return AaaConfig(
+            aaa_new_model=True,
+            tacacs_servers=(
+                {"name": "tacacs-primary", "address": "10.10.0.30", "key_configured": True},
+            ),
+            radius_servers=(
+                {"name": "radius-primary", "address": "10.10.0.31", "key_configured": True},
+            ),
+        )
+
+    async def get_span_sessions(self):
+        from app.devices.cisco_ios.services import SpanSession
+
+        hostname = self._target.hostname if self._target else "SW-FAKE"
+        sessions = _SPAN.get(hostname, {})
+        return [
+            SpanSession(
+                session_id=session_id,
+                session_type="Local Session",
+                source_interfaces=tuple(data.get("sources", ())),
+                destination_interface=data.get("destination"),
+            )
+            for session_id, data in sorted(sessions.items())
+        ]
+
+    async def get_dot1x_sessions(self):
+        from app.devices.cisco_ios.services import Dot1xSession
+
+        return [
+            Dot1xSession(
+                interface="Gi1/0/15",
+                mac_address="84b8.02aa.bb15",
+                method="dot1x",
+                domain="DATA",
+                status="Authz Success",
+                session_id="3D0A0001",
+            ),
+        ]
+
+    async def get_transceivers(self):
+        from app.devices.cisco_ios.services import TransceiverInfo
+
+        return [
+            TransceiverInfo(
+                interface="Te1/1/1",
+                temperature_c=36.4,
+                voltage_v=3.29,
+                current_ma=6.1,
+                tx_power_dbm=-2.1,
+                rx_power_dbm=-3.0,
+            ),
+            TransceiverInfo(
+                interface="Te1/1/2",
+                temperature_c=37.1,
+                voltage_v=3.30,
+                current_ma=6.2,
+                tx_power_dbm=-1.9,
+                rx_power_dbm=-2.8,
+            ),
+        ]
+
+    # Wave 4 writes.
+
+    async def set_port_security(
+        self,
+        name: str,
+        enabled: bool,
+        maximum: int | None = None,
+        violation: str | None = None,
+    ) -> None:
+        if self._target is not None:
+            from app.devices.base.names import shorten_interface_name
+
+            if not enabled:
+                _PORTSEC[self._target.hostname] = {"enabled": False}
+                return
+            _PORTSEC[self._target.hostname] = {
+                "enabled": True,
+                "interface": shorten_interface_name(name),
+                "maximum": maximum if maximum is not None else 1,
+                "violation": (violation or "shutdown").capitalize(),
+            }
+
+    async def set_speed_duplex(
+        self, name: str, speed: str | None = None, duplex: str | None = None
+    ) -> None:
+        iface = await self.get_interface(name)
+        if iface is not None and self._interfaces is not None:
+            update: dict[str, Any] = {}
+            # 'auto' is not observable in normalized state; only concrete
+            # values are reflected (matches verification semantics).
+            if speed and speed != "auto":
+                update["speed_mbps"] = int(speed)
+            if duplex and duplex != "auto":
+                update["duplex"] = duplex
+            if update:
+                self._interfaces[iface.name] = iface.model_copy(update=update)
+
+    async def clear_interface_counters(self, name: str) -> None:
+        return None  # counters are not modeled in fake state
+
+    async def add_span_session(
+        self, session: int, source_interfaces: list[str], destination_interface: str
+    ) -> None:
+        if self._target is not None:
+            from app.devices.base.names import shorten_interface_name
+
+            _SPAN.setdefault(self._target.hostname, {})[session] = {
+                "sources": tuple(shorten_interface_name(s) for s in source_interfaces),
+                "destination": shorten_interface_name(destination_interface),
+            }
+
+    async def remove_span_session(self, session: int) -> None:
+        if self._target is not None:
+            _SPAN.get(self._target.hostname, {}).pop(session, None)
 
     async def get_qos_policies(self):
         return [{"class_map": "class-default", "match": "any"}]

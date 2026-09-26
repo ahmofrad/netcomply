@@ -52,6 +52,11 @@ _DIGEST_LIST_TYPES = {
     "routing_neighbors",
     "dhcp_bindings",
     "redundancy",
+    "port_security",
+    "policies",
+    "span_sessions",
+    "dot1x_sessions",
+    "transceivers",
 }
 
 
@@ -478,6 +483,16 @@ class TaskRunner:
             "dhcp.get_bindings": "dhcp_bindings",
             "redundancy.list": "redundancy",
             "config.diff": "config_diff",
+            "ntp.get": "services",
+            "dns.get": "services",
+            "syslog.get_servers": "services",
+            "snmp.get_community": "services",
+            "port_security.list": "port_security",
+            "qos.list": "policies",
+            "security.get_aaa": "aaa",
+            "span.list": "span_sessions",
+            "dot1x.list": "dot1x_sessions",
+            "interface.get_transceiver": "transceivers",
         }.get(capability, "data")
 
     @staticmethod

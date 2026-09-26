@@ -588,45 +588,60 @@ port-channel members are excluded by definition.
 
 Rollback/verification: not applicable (read-only).
 
-## 7. Future Capabilities
+## 7. Implemented Extended Catalog (v0.5–v0.7)
+
+The registry (`backend/app/capabilities/registry.py`) is the executable source
+of truth. These capabilities are implemented beyond the initial §6 set; all
+writes follow the §8 contract (plan → approval → fresh pre-check → execute →
+verify).
+
+**Wave 1 reads (v0.5):** `neighbor.list`, `vlan.list`, `mac.list`, `arp.list`,
+`spanningtree.list`, `system.get_resources`, `system.get_environment`,
+`system.get_logs`, `system.get_inventory`, `stack.list`,
+`interface.err_disabled`, `interface.get_power`, `routing.get_routes`,
+`routing.get_neighbors`, `dhcp.get_bindings`, `redundancy.list`, `config.diff`
+— all read / LOW / no approval.
+
+**Wave 2 writes (v0.5):** `interface.set_vlan` (MEDIUM), `vlan.create`
+(MEDIUM), `vlan.delete` (HIGH — blocked while member ports exist),
+`config.save` (MEDIUM), `device.reload` (CRITICAL — scheduled-only,
+cancellable; protected devices block).
+
+**Wave 3 (v0.6):** reads `ntp.get`, `dns.get`, `syslog.get_servers`,
+`snmp.get_community` (communities masked), `port_security.list`, `qos.list`;
+writes `ntp.set_servers`, `dns.set_servers`, `syslog.set_servers` (MEDIUM),
+`snmp.set_community` (HIGH), `interface.errdisable_recovery` (MEDIUM),
+`port_security.set_max` (MEDIUM).
+
+**Wave 4 (v0.7):**
+
+| Capability | Access | Risk | Notes |
+|---|---|---|---|
+| `security.get_aaa` | read | LOW | TACACS+/RADIUS servers from running-config; shared keys never returned (only `key_configured`). |
+| `span.list` | read | LOW | Hand parser — no ntc template for `show monitor session all`. |
+| `dot1x.list` | read | LOW | Tabular `show authentication sessions` via ntc template. |
+| `interface.get_transceiver` | read | LOW | DOM data; header lines pre-filtered before TextFSM. |
+| `port_security.set` | write | MEDIUM | Enable/disable + maximum + violation mode; idempotency and verification via port-security readback. |
+| `interface.set_speed_duplex` | write | MEDIUM | `auto` is not observable in normalized state: always re-applied, verification checks concrete values only. |
+| `interface.clear_counters` | write | LOW | Exec-level clear (answers the `[confirm]` prompt); no config change. |
+| `span.add` / `span.remove` | write | MEDIUM | Device-scope items; verified by re-reading monitor sessions. |
+
+## 8. Future Capabilities
 
 Potential later capabilities:
 
 ```text
-vlan.list
 vlan.get
-vlan.create
-vlan.delete
 vlan.assign_interface
-
-neighbor.list
-mac.list
-arp.list
-
-ntp.get_servers
-ntp.set_servers
-
-dns.get_servers
-dns.set_servers
-
-syslog.get_servers
-syslog.set_servers
-
 snmp.get_configuration
-
-routing.get_neighbors
-
-config.diff
 config.restore
-
-device.reload
 ```
 
 High-risk capabilities such as `device.reload` should have stronger approval policies.
 
 ---
 
-## 8. Capability Execution Contract
+## 9. Capability Execution Contract
 
 Every write capability should follow:
 
@@ -654,7 +669,7 @@ No write capability should bypass planning and verification.
 
 ---
 
-## 9. Driver Support Matrix
+## 10. Driver Support Matrix
 
 A capability is only usable when the target driver declares support.
 
@@ -672,7 +687,7 @@ If unsupported, the canonical capability result status `UNSUPPORTED` (STATES.md 
 
 ---
 
-## 10. Capability Result Model
+## 11. Capability Result Model
 
 Recommended common result envelope:
 
@@ -699,7 +714,7 @@ The canonical status set is the Capability Result Status enum in STATES.md §9.
 
 ---
 
-## 11. Capability Versioning
+## 12. Capability Versioning
 
 Capabilities should have versions because semantics may change.
 
@@ -715,7 +730,7 @@ Avoid breaking existing runbooks or future policies when capability logic change
 
 ---
 
-## 12. Capability Testing Standard
+## 13. Capability Testing Standard
 
 Every capability requires tests for:
 
@@ -735,7 +750,7 @@ Every capability requires tests for:
 
 ---
 
-## 13. Capability Development Checklist
+## 14. Capability Development Checklist
 
 Before merging a new capability:
 
@@ -761,7 +776,7 @@ Before merging a new capability:
 
 ---
 
-## 14. AI Integration Rule
+## 15. AI Integration Rule
 
 The LLM may request:
 
