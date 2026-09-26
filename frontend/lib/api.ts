@@ -409,6 +409,8 @@ export const api = {
   retryTask: (id: string) =>
     request<Execution>(`/api/v1/tasks/${id}/retry`, { method: "POST" }),
   getExecution: (id: string) => request<Execution>(`/api/v1/executions/${id}`),
+  listTaskExecutions: (taskId: string) =>
+    request<Execution[]>(`/api/v1/tasks/${taskId}/executions`),
   getExecutionSteps: (id: string) =>
     request<ExecutionStep[]>(`/api/v1/executions/${id}/steps`),
   listRunbooks: () => request<{ items: Runbook[] }>(`/api/v1/runbooks`),

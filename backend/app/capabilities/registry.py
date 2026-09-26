@@ -206,6 +206,42 @@ class SpanRemoveParams(BaseModel):
     session: int = Field(ge=1, le=66)
 
 
+class VoiceVlanParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    interface: str = Field(min_length=1, max_length=64)
+    vlan_id: int | None = Field(default=None, ge=1, le=4094)  # None removes the voice VLAN
+
+
+class SetModeParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    interface: str = Field(min_length=1, max_length=64)
+    mode: Literal["access", "trunk"]
+
+
+class PortfastParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    interface: str = Field(min_length=1, max_length=64)
+    enabled: bool = True
+
+
+class StormControlParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    interface: str = Field(min_length=1, max_length=64)
+    # Percent of link bandwidth, e.g. "5.00". None removes storm control.
+    broadcast: str | None = Field(default=None, pattern=r"^\d{1,2}(\.\d{1,2})?$|^100(\.0{1,2})?$")
+
+
+class BannerSetParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # '#' is the CLI delimiter used when applying the banner.
+    text: str = Field(min_length=1, max_length=500, pattern=r"^[^#]+$")
+
+
 @dataclass(frozen=True)
 class Capability:
     name: str
@@ -761,6 +797,73 @@ for _name, _desc, _access, _risk, _perm, _params in [
         RiskLevel.MEDIUM,
         "span.remove",
         SpanRemoveParams,
+    ),
+]:
+    register(
+        Capability(
+            name=_name,
+            version="1.0",
+            description=_desc,
+            operation_type="observe" if _access == "read" else "change",
+            access=_access,
+            risk=_risk,
+            permission=_perm,
+            parameters_model=_params,
+            approval_required=_access == "write",
+            supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+        )
+    )
+
+# Wave 5 (v0.8): VTP/EtherChannel reads, interface hardening writes, banner.
+for _name, _desc, _access, _risk, _perm, _params in [
+    ("vtp.get", "VTP domain status.", "read", RiskLevel.LOW, "vtp.get", NoParams),
+    (
+        "etherchannel.list",
+        "Port-channel bundles with member ports.",
+        "read",
+        RiskLevel.LOW,
+        "etherchannel.list",
+        NoParams,
+    ),
+    (
+        "interface.set_voice_vlan",
+        "Set (or remove) the voice VLAN on an access port.",
+        "write",
+        RiskLevel.MEDIUM,
+        "interface.set_voice_vlan",
+        VoiceVlanParams,
+    ),
+    (
+        "interface.set_mode",
+        "Set switchport mode (access/trunk). Blocked on uplinks and protected ports.",
+        "write",
+        RiskLevel.HIGH,
+        "interface.set_mode",
+        SetModeParams,
+    ),
+    (
+        "spanningtree.portfast",
+        "Enable/disable spanning-tree portfast (blocked on trunks and uplinks).",
+        "write",
+        RiskLevel.MEDIUM,
+        "spanningtree.portfast",
+        PortfastParams,
+    ),
+    (
+        "storm_control.set",
+        "Set (or remove) broadcast storm control on a port.",
+        "write",
+        RiskLevel.MEDIUM,
+        "storm_control.set",
+        StormControlParams,
+    ),
+    (
+        "banner.set",
+        "Set the MOTD banner.",
+        "write",
+        RiskLevel.LOW,
+        "banner.set",
+        BannerSetParams,
     ),
 ]:
     register(

@@ -230,6 +230,8 @@ _WAVE1_DISPATCH: dict[str, str] = {
     "span.list": "get_span_sessions",
     "dot1x.list": "get_dot1x_sessions",
     "interface.get_transceiver": "get_transceivers",
+    "vtp.get": "get_vtp_status",
+    "etherchannel.list": "list_etherchannels",
 }
 
 _RESULT_KEYS: dict[str, str] = {
@@ -259,6 +261,8 @@ _RESULT_KEYS: dict[str, str] = {
     "span.list": "sessions",
     "dot1x.list": "sessions",
     "interface.get_transceiver": "transceivers",
+    "vtp.get": "vtp",
+    "etherchannel.list": "bundles",
 }
 
 

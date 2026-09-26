@@ -156,6 +156,35 @@ export default function DeviceDetailPage({ params }: { params: Promise<{ id: str
                   <dd>{k.first_seen_at?.slice(0, 19).replace("T", " ")}</dd>
                 </dl>
               ))}
+              <div className="infobox" style={{ marginTop: 8 }}>
+                Connections verify against this fingerprint. If the device presents a different
+                key, Netcomply stops and raises <span className="mono">HOST_KEY_MISMATCH</span>.
+              </div>
+              {hostKeys.length > 0 && (
+                <button
+                  className="btn btn-danger"
+                  style={{ marginTop: 12 }}
+                  onClick={async () => {
+                    if (!id) return;
+                    if (
+                      !window.confirm(
+                        "Reset the enrolled host key? The next connection re-enrolls whatever key the device presents (TOFU)."
+                      )
+                    ) {
+                      return;
+                    }
+                    setError(null);
+                    try {
+                      await api.resetHostKeys(id);
+                      setHostKeys(await api.listHostKeys(id));
+                    } catch (e) {
+                      setError(e instanceof Error ? e.message : "Host key reset failed");
+                    }
+                  }}
+                >
+                  Reset host key (re-enroll)
+                </button>
+              )}
             </section>
           </div>
 

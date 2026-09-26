@@ -980,6 +980,35 @@ Response:
 
 ---
 
+## 15.4 List Task Executions
+
+```http
+GET /api/v1/tasks/{task_id}/executions
+```
+
+All execution attempts for a task, latest attempt first (retry attempts have
+increasing `attempt_number`).
+
+Response:
+
+```json
+{
+  "items": [
+    {
+      "id": "exec_01H...",
+      "task_id": "task_01H...",
+      "change_plan_id": "plan_01H...",
+      "attempt_number": 2,
+      "status": "SUCCESS",
+      "started_at": "...",
+      "finished_at": "..."
+    }
+  ]
+}
+```
+
+---
+
 # 16. History / Audit API
 
 ## 16.1 List Audit Events

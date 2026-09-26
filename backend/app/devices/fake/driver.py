@@ -46,6 +46,10 @@ _RELOADS: dict[str, int] = {}
 _SERVICES: dict[str, dict[str, object]] = {}
 _PORTSEC: dict[str, dict[str, object]] = {}
 _SPAN: dict[str, dict[int, dict[str, object]]] = {}
+# Extra per-interface config lines not carried by InterfaceState (voice vlan,
+# portfast, storm control) — mirrors get_interface_config on the real driver.
+_IFACE_CONFIG: dict[str, dict[str, list[str]]] = {}
+_BANNER: dict[str, str] = {}
 
 
 def _vlans_for(hostname: str) -> dict[int, str]:
@@ -107,6 +111,13 @@ class FakeDriver:
         "interface.clear_counters",
         "span.add",
         "span.remove",
+        "vtp.get",
+        "etherchannel.list",
+        "interface.set_voice_vlan",
+        "interface.set_mode",
+        "spanningtree.portfast",
+        "storm_control.set",
+        "banner.set",
     }
 
     def __init__(self) -> None:
@@ -533,6 +544,13 @@ class FakeDriver:
 
     # Wave 4 reads.
 
+    async def get_port_security_interface(self, name: str):
+        from app.devices.base.names import shorten_interface_name
+
+        entries = await self.get_port_security()
+        short = shorten_interface_name(name).lower()
+        return next((e for e in entries if e.interface.lower() == short), None)
+
     async def get_aaa_config(self):
         from app.devices.cisco_ios.services import AaaConfig
 
@@ -651,6 +669,89 @@ class FakeDriver:
     async def remove_span_session(self, session: int) -> None:
         if self._target is not None:
             _SPAN.get(self._target.hostname, {}).pop(session, None)
+
+    # Wave 5.
+
+    async def get_vtp_status(self):
+        return {
+            "version": "1",
+            "domain": "FAKE",
+            "mode": "Transparent",
+            "revision_number": "3",
+            "existing_vlan_count": "3",
+        }
+
+    async def list_etherchannels(self):
+        return [
+            {
+                "group": "1",
+                "bundle": "Po1",
+                "status": "SU",
+                "protocol": "LACP",
+                "members": [
+                    {"interface": "Gi1/0/47", "status": "P"},
+                    {"interface": "Gi1/0/48", "status": "P"},
+                ],
+            }
+        ]
+
+    def _iface_config_store(self) -> dict[str, list[str]]:
+        assert self._target is not None
+        return _IFACE_CONFIG.setdefault(self._target.hostname, {})
+
+    async def get_interface_config(self, name: str) -> list[str]:
+        if self._target is None:
+            return []
+        from app.devices.base.names import shorten_interface_name
+
+        return list(self._iface_config_store().get(shorten_interface_name(name), []))
+
+    def _set_iface_config_line(self, name: str, prefix: str, line: str | None) -> None:
+        """Replace any line starting with prefix; line=None removes it."""
+        from app.devices.base.names import shorten_interface_name
+
+        store = self._iface_config_store()
+        short = shorten_interface_name(name)
+        lines = [existing for existing in store.get(short, []) if not existing.startswith(prefix)]
+        if line is not None:
+            lines.append(line)
+        store[short] = lines
+
+    async def set_voice_vlan(self, name: str, vlan_id: int | None) -> None:
+        if self._target is not None:
+            self._set_iface_config_line(
+                name,
+                "switchport voice vlan",
+                f"switchport voice vlan {vlan_id}" if vlan_id is not None else None,
+            )
+
+    async def set_interface_mode(self, name: str, mode: str) -> None:
+        iface = await self.get_interface(name)
+        if iface is not None and self._interfaces is not None:
+            self._interfaces[iface.name] = iface.model_copy(update={"mode": mode})
+
+    async def set_portfast(self, name: str, enabled: bool) -> None:
+        if self._target is not None:
+            self._set_iface_config_line(
+                name, "spanning-tree portfast", "spanning-tree portfast" if enabled else None
+            )
+
+    async def set_storm_control(self, name: str, broadcast: str | None) -> None:
+        if self._target is not None:
+            self._set_iface_config_line(
+                name,
+                "storm-control broadcast",
+                f"storm-control broadcast level {broadcast}" if broadcast is not None else None,
+            )
+
+    async def set_banner_motd(self, text: str) -> None:
+        if self._target is not None:
+            _BANNER[self._target.hostname] = text
+
+    async def get_banner_motd(self) -> str | None:
+        if self._target is None:
+            return None
+        return _BANNER.get(self._target.hostname)
 
     async def get_qos_policies(self):
         return [{"class_map": "class-default", "match": "any"}]

@@ -125,6 +125,52 @@ async def test_transceiver_parser_empty_when_monitoring_disabled():
     assert await get_transceivers(_Conn(output)) == []
 
 
+@pytest.mark.asyncio
+async def test_port_security_summary_table_parser():
+    """Real IOS-XE 'show port-security' emits a summary table."""
+    from app.devices.cisco_ios.services import get_port_security
+
+    output = (
+        "Secure Port  MaxSecureAddr  CurrentAddr  SecurityViolation  Security Action\n"
+        "                (Count)       (Count)          (Count)\n"
+        "---------------------------------------------------------------------------\n"
+        "    Gi1/0/1              2            0                  0           Report\n"
+        "   Gi1/0/10              2            1                  3         Shutdown\n"
+    )
+    entries = await get_port_security(_Conn(output))
+    assert len(entries) == 2
+    assert entries[0].interface == "Gi1/0/1"
+    assert entries[0].maximum == 2
+    assert entries[0].violation_mode == "Report"
+    assert entries[1].current_count == 1
+    assert entries[1].violation_count == 3
+
+
+@pytest.mark.asyncio
+async def test_port_security_interface_verbose_parser():
+    from app.devices.cisco_ios.services import get_port_security_interface
+
+    output = (
+        "Port Security              : Enabled\n"
+        "Port Status                : Secure-down\n"
+        "Violation Mode             : Report\n"
+        "Maximum MAC Addresses      : 2\n"
+        "Total MAC Addresses        : 0\n"
+        "Last Source Address:Vlan   : 0000.0000.0000:0\n"
+        "Security Violation Count   : 0\n"
+    )
+    entry = await get_port_security_interface(_Conn(output), "Gi1/0/5")
+    assert entry is not None
+    assert entry.port_status == "Secure-down"
+    assert entry.violation_mode == "Report"
+    assert entry.maximum == 2
+
+    disabled = await get_port_security_interface(
+        _Conn("Port Security              : Disabled\n"), "Gi1/0/5"
+    )
+    assert disabled is None
+
+
 async def _device(client, hostname: str, ip: str, **over) -> str:
     profile = await client.post(
         "/api/v1/credential-profiles",

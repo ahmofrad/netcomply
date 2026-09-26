@@ -82,9 +82,69 @@ export default function TaskResultView({ item }: { item: TaskResultItem }) {
       return <GenericTable rows={item.data.sessions} columns={DOT1X_COLUMNS} mono />;
     case "transceivers":
       return <GenericTable rows={item.data.transceivers} columns={TRANSCEIVER_COLUMNS} />;
+    case "vtp":
+      return <VtpCard vtp={(item.data.vtp as AnyRow) ?? {}} />;
+    case "bundles":
+      return <BundlesTable rows={(item.data.bundles as AnyRow[]) ?? []} />;
     default:
       return null;
   }
+}
+
+function VtpCard({ vtp }: { vtp: AnyRow }) {
+  const fields: [string, string][] = [
+    ["Domain", "domain"],
+    ["Mode", "mode"],
+    ["Version", "version"],
+    ["Revision", "revision_number"],
+    ["Existing VLANs", "existing_vlan_count"],
+    ["Pruning", "pruning"],
+  ];
+  return (
+    <div style={{ marginTop: 8 }}>
+      {fields.map(([label, key]) =>
+        vtp[key] !== undefined ? (
+          <p className="small" key={key} style={{ margin: "0 0 4px" }}>
+            <b>{label}:</b> {String(vtp[key])}
+          </p>
+        ) : null
+      )}
+    </div>
+  );
+}
+
+function BundlesTable({ rows }: { rows: AnyRow[] }) {
+  if (rows.length === 0) {
+    return <p className="small muted" style={{ marginTop: 8 }}>No port-channel bundles.</p>;
+  }
+  return (
+    <div className="table-wrap" style={{ marginTop: 8 }}>
+      <table className="table">
+        <thead>
+          <tr>
+            <th>Bundle</th>
+            <th>Status</th>
+            <th>Protocol</th>
+            <th>Members</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((b) => (
+            <tr key={String(b.bundle)}>
+              <td>{String(b.bundle)}</td>
+              <td>{String(b.status)}</td>
+              <td>{String(b.protocol)}</td>
+              <td className="mono">
+                {((b.members as AnyRow[]) ?? [])
+                  .map((m) => `${String(m.interface)}(${String(m.status)})`)
+                  .join(" ")}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 function ServicesCard({ services }: { services: AnyRow }) {

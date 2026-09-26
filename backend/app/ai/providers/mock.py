@@ -125,6 +125,10 @@ class MockAIProvider:
             return _observe("span.list", {}, targets, reason)
         if "transceiver" in lower or "optic" in lower or re.search(r"\bsfp\b", lower):
             return _observe("interface.get_transceiver", {}, targets, reason)
+        if re.search(r"\bvtp\b", lower):
+            return _observe("vtp.get", {}, targets, reason)
+        if "etherchannel" in lower or "port-channel" in lower or "port channel" in lower:
+            return _observe("etherchannel.list", {}, targets, reason)
 
         # Wave-1 read patterns (checked in rough order of specificity)
         if "neighbor" in lower or "connected to" in lower or "cdp" in lower or "lldp" in lower:

@@ -57,6 +57,7 @@ _DIGEST_LIST_TYPES = {
     "span_sessions",
     "dot1x_sessions",
     "transceivers",
+    "bundles",
 }
 
 
@@ -493,6 +494,8 @@ class TaskRunner:
             "span.list": "span_sessions",
             "dot1x.list": "dot1x_sessions",
             "interface.get_transceiver": "transceivers",
+            "vtp.get": "vtp",
+            "etherchannel.list": "bundles",
         }.get(capability, "data")
 
     @staticmethod

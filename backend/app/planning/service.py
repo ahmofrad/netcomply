@@ -134,10 +134,16 @@ class PlanningService:
             "port_security.set",
             "interface.set_speed_duplex",
             "interface.clear_counters",
+            "interface.set_voice_vlan",
+            "interface.set_mode",
+            "spanningtree.portfast",
+            "storm_control.set",
         }:
             return await self._plan_interface_change(plan, task, device, action)
         if action.capability_name in {"span.add", "span.remove"}:
             return await self._plan_span(plan, task, device, action)
+        if action.capability_name == "banner.set":
+            return await self._plan_service_set(plan, task, device, action)
         raise NetcomplyError(
             f"No planner for capability {action.capability_name}.",
             details={"capability": action.capability_name},
@@ -467,10 +473,17 @@ class PlanningService:
         except NetcomplyError as exc:
             collect_error = exc
 
-        # Safety: shutdown and set_vlan use the full blocking matrix (both
-        # change forwarding behavior); no_shutdown and set_description block
-        # on protected devices and missing interfaces only.
-        if capability in {"interface.shutdown", "interface.set_vlan"}:
+        # Safety: shutdown, set_vlan and set_mode use the full blocking matrix
+        # (all change forwarding behavior); no_shutdown, set_description and
+        # config-only writes block on protected devices and missing interfaces
+        # only. Portfast also uses the full matrix — enabling it on a trunk or
+        # uplink is a loop risk, exactly what the matrix blocks.
+        if capability in {
+            "interface.shutdown",
+            "interface.set_vlan",
+            "interface.set_mode",
+            "spanningtree.portfast",
+        }:
             evaluation = evaluate_interface_shutdown(device, interface)
         else:
             evaluation = self._evaluate_non_shutdown(device, interface)
@@ -569,6 +582,14 @@ class PlanningService:
             }
         if capability == "interface.clear_counters":
             return {"counters_cleared": True}
+        if capability == "interface.set_voice_vlan":
+            return {"voice_vlan": parameters.get("vlan_id")}
+        if capability == "interface.set_mode":
+            return {"mode": parameters.get("mode")}
+        if capability == "spanningtree.portfast":
+            return {"portfast": parameters.get("enabled", True)}
+        if capability == "storm_control.set":
+            return {"broadcast": parameters.get("broadcast")}
         return {}
 
     @staticmethod
@@ -593,6 +614,8 @@ class PlanningService:
                 return False
             concrete = (speed and speed != "auto") or (duplex and duplex != "auto")
             return bool(concrete)
+        if capability == "interface.set_mode":
+            return interface.mode == action.parameters_json.get("mode")
         return False
 
     @staticmethod

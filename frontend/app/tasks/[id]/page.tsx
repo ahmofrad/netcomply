@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import TaskResultView from "@/components/TaskResultView";
 import {
   api,
   type Execution,
@@ -36,7 +37,7 @@ function statusBadge(status: string): string {
   return map[status] ?? "status grey";
 }
 
-const STAGE_LABELS = ["PRECHECK", "EXECUTION", "VERIFY"];
+const STAGE_LABELS = ["CONNECT", "PRECHECK", "EXECUTION", "VERIFY", "DISCONNECT"];
 
 export default function TaskDetailPage({
   params,
@@ -81,6 +82,20 @@ export default function TaskDetailPage({
         if (executionId) {
           setExecution(await api.getExecution(executionId));
           setSteps(await api.getExecutionSteps(executionId));
+        } else {
+          // Auto-load the latest execution attempt so the timeline is always
+          // visible after approval/execute, not only via retry links.
+          try {
+            const attempts = await api.listTaskExecutions(taskId);
+            const latest = attempts[0];
+            if (latest) {
+              setExecutionId(latest.id);
+              setExecution(latest);
+              setSteps(await api.getExecutionSteps(latest.id));
+            }
+          } catch {
+            /* no executions yet */
+          }
         }
         if (["SUCCESS", "PARTIAL", "FAILED"].includes(t.status)) {
           try {
@@ -260,32 +275,15 @@ export default function TaskDetailPage({
               {results.summary.succeeded} succeeded &middot; {results.summary.failed} failed
             </b>
           </div>
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Type</th>
-                  <th>Status</th>
-                  <th>Data</th>
-                </tr>
-              </thead>
-              <tbody>
-                {results.items.map((item) => (
-                  <tr key={item.id}>
-                    <td>{item.result_type}</td>
-                    <td>
-                      <span className={statusBadge(item.status)}>{item.status}</span>
-                    </td>
-                    <td className="mono" style={{ maxWidth: 480, overflow: "auto" }}>
-                      {item.result_type === "interfaces"
-                        ? `${(item.data.interfaces as unknown[])?.length ?? 0} interfaces`
-                        : JSON.stringify(item.data).slice(0, 240)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          {results.items.map((item) => (
+            <div key={item.id} style={{ marginBottom: 12 }}>
+              <p className="small muted" style={{ margin: "0 0 2px" }}>
+                {item.result_type} &middot;{" "}
+                <span className={statusBadge(item.status)}>{item.status}</span>
+              </p>
+              <TaskResultView item={item} />
+            </div>
+          ))}
         </section>
       )}
     </>

@@ -200,17 +200,24 @@ class ExecutionEngine:
             if capability in {"port_security.set_max", "port_security.set"}:
                 current = await driver.get_interface(item.resource_id)
                 if current is not None:
-                    # Idempotency via port-security readback.
-                    entries = await driver.get_port_security()
-                    match = next(
-                        (
-                            e
-                            for e in entries
-                            if e.interface.lower().startswith(current.short_name.lower())
-                        ),
-                        None,
-                    )
+                    # Idempotency via per-port readback (verbose command — the
+                    # summary table omits quiet ports and cannot verify them).
+                    match = await driver.get_port_security_interface(current.name)
                     if self._portsec_matches(capability, match, params):
+                        item.status = ChangeItemStatus.NO_CHANGE.value
+                        await self.session.flush()
+                        return "verified"
+            elif capability in {
+                "interface.set_voice_vlan",
+                "spanningtree.portfast",
+                "storm_control.set",
+            }:
+                current = await driver.get_interface(item.resource_id)
+                if current is not None:
+                    # Idempotency via interface config readback — these states
+                    # are not carried by the normalized interface model.
+                    lines = await driver.get_interface_config(current.name)
+                    if self._ifconfig_matches(capability, lines, params):
                         item.status = ChangeItemStatus.NO_CHANGE.value
                         await self.session.flush()
                         return "verified"
@@ -242,7 +249,13 @@ class ExecutionEngine:
 
         evaluation = (
             evaluate_interface_shutdown(device, current)
-            if capability == "interface.shutdown"
+            if capability
+            in {
+                "interface.shutdown",
+                "interface.set_vlan",
+                "interface.set_mode",
+                "spanningtree.portfast",
+            }
             else self._evaluate_non_shutdown(device, current)
         )
         if evaluation.blocked:
@@ -296,15 +309,7 @@ class ExecutionEngine:
         # Verification (EXEC-007/VER-001/VER-002)
         try:
             if capability in {"port_security.set_max", "port_security.set"}:
-                entries = await driver.get_port_security()
-                match = next(
-                    (
-                        e
-                        for e in entries
-                        if e.interface.lower().startswith(current.short_name.lower())
-                    ),
-                    None,
-                )
+                match = await driver.get_port_security_interface(current.name)
                 verified = self._portsec_matches(capability, match, params)
                 after = current  # verified via match; snapshot the interface state
             elif capability == "interface.set_speed_duplex":
@@ -313,6 +318,14 @@ class ExecutionEngine:
             elif capability == "interface.clear_counters":
                 after = await driver.get_interface(item.resource_id)
                 verified = after is not None
+            elif capability in {
+                "interface.set_voice_vlan",
+                "spanningtree.portfast",
+                "storm_control.set",
+            }:
+                after = await driver.get_interface(item.resource_id)
+                lines = await driver.get_interface_config(item.resource_id)
+                verified = after is not None and self._ifconfig_matches(capability, lines, params)
             else:
                 after = await driver.get_interface(item.resource_id)
                 verified = after is not None and self._desired_state_met(capability, after, params)
@@ -492,6 +505,37 @@ class ExecutionEngine:
                         "Community not present after set.",
                     )
                     return "failed"
+            elif capability == "banner.set":
+                text = str(params.get("text", ""))
+                if await driver.get_banner_motd() == text:
+                    item.status = ChangeItemStatus.NO_CHANGE.value
+                    await self.session.flush()
+                    return "verified"
+                await self._snapshot(
+                    task,
+                    execution,
+                    device,
+                    item,
+                    "PRE_CHANGE",
+                    {"banner": await driver.get_banner_motd()},
+                )
+                await driver.set_banner_motd(text)
+                await self._step(
+                    execution,
+                    device.id,
+                    item.id,
+                    ExecutionStepStage.EXECUTION,
+                    ExecutionStepStatus.SUCCESS,
+                )
+                if await driver.get_banner_motd() != text:
+                    await self._fail_item(
+                        task,
+                        execution,
+                        item,
+                        "VERIFICATION_FAILED",
+                        "Banner does not match the requested text after set.",
+                    )
+                    return "failed"
             elif capability in {"span.add", "span.remove"}:
                 session_id = int(params.get("session", item.resource_id))
                 existing = await driver.get_span_sessions()
@@ -607,6 +651,8 @@ class ExecutionEngine:
             return interface.admin_status == "up"
         if capability == "interface.set_speed_duplex":
             return ExecutionEngine._speed_duplex_met(interface, params, idempotency=True)
+        if capability == "interface.set_mode":
+            return interface.mode == params.get("mode")
         return False
 
     @staticmethod
@@ -632,6 +678,24 @@ class ExecutionEngine:
     @staticmethod
     def _speed_duplex_verified(interface: InterfaceState, params: dict) -> bool:
         return ExecutionEngine._speed_duplex_met(interface, params, idempotency=False)
+
+    @staticmethod
+    def _ifconfig_matches(capability: str, lines: list[str], params: dict) -> bool:
+        """Idempotency/verification for config-line-backed interface writes."""
+        if capability == "interface.set_voice_vlan":
+            vlan_id = params.get("voice_vlan")
+            if vlan_id is None:
+                return not any(line.startswith("switchport voice vlan") for line in lines)
+            return f"switchport voice vlan {vlan_id}" in lines
+        if capability == "spanningtree.portfast":
+            present = any(line.startswith("spanning-tree portfast") for line in lines)
+            return present is bool(params.get("portfast", True))
+        if capability == "storm_control.set":
+            broadcast = params.get("broadcast")
+            if broadcast is None:
+                return not any(line.startswith("storm-control broadcast") for line in lines)
+            return f"storm-control broadcast level {broadcast}" in lines
+        return False
 
     @staticmethod
     def _portsec_matches(capability: str, match: Any, params: dict) -> bool:
@@ -677,6 +741,15 @@ class ExecutionEngine:
             await driver.set_speed_duplex(name, params.get("speed"), params.get("duplex"))
         elif capability == "interface.clear_counters":
             await driver.clear_interface_counters(name)
+        elif capability == "interface.set_voice_vlan":
+            vlan_id = params.get("voice_vlan")
+            await driver.set_voice_vlan(name, int(vlan_id) if vlan_id is not None else None)
+        elif capability == "interface.set_mode":
+            await driver.set_interface_mode(name, str(params.get("mode", "access")))
+        elif capability == "spanningtree.portfast":
+            await driver.set_portfast(name, bool(params.get("portfast", True)))
+        elif capability == "storm_control.set":
+            await driver.set_storm_control(name, params.get("broadcast"))
         else:
             raise NetcomplyError(
                 f"No executor for capability {capability}.",

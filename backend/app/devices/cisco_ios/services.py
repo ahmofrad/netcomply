@@ -73,35 +73,68 @@ class PortSecurityEntry:
     violation_count: int
 
 
-_PS_HEADER_RE = re.compile(r"^(Gi\w+|Te\w+|Fa\w+|Et\w+)\s*$", re.IGNORECASE)
+# Summary-table row from plain 'show port-security':
+#   Gi1/0/1        2        0          0           Report
+_PS_SUMMARY_RE = re.compile(
+    r"^\s*((?:Gi|Te|Fa|Et|Tw|Hu|Fo)\S+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s*$",
+    re.IGNORECASE,
+)
 
 
 async def get_port_security(conn: Any) -> list[PortSecurityEntry]:
-    """Hand parser — the ntc port-security template rejects real output."""
+    """Summary table from 'show port-security' (the verbose per-port block
+    format mypy earlier versions produced is only emitted by
+    'show port-security interface <name>' on current IOS-XE)."""
     output = await _send(conn, "show port-security")
     entries: list[PortSecurityEntry] = []
-    current: dict[str, Any] | None = None
+    for line in output.splitlines():
+        m = _PS_SUMMARY_RE.match(line)
+        if not m:
+            continue
+        entries.append(
+            PortSecurityEntry(
+                interface=m.group(1),
+                port_status="",  # not shown in the summary table
+                violation_mode=m.group(5),
+                maximum=int(m.group(2)),
+                current_count=int(m.group(3)),
+                last_source=None,
+                violation_count=int(m.group(4)),
+            )
+        )
+    return entries
+
+
+async def get_port_security_interface(conn: Any, name: str) -> PortSecurityEntry | None:
+    """Verbose per-port read ('show port-security interface <name>'). Used for
+    write verification — the summary table omits disabled ports entirely, so
+    it cannot confirm state on a quiet device."""
+    from app.devices.base.names import expand_interface_name
+
+    output = await _send(conn, f"show port-security interface {expand_interface_name(name)}")
+    current: dict[str, Any] = {
+        "interface": name,
+        "maximum": 1,
+        "current_count": 0,
+        "violation_count": 0,
+        "port_status": "",
+        "violation_mode": "",
+        "last_source": None,
+    }
+    found = False
     for line in output.splitlines():
         stripped = line.strip()
-        header = _PS_HEADER_RE.match(stripped)
-        if header and ":" not in stripped:
-            if current:
-                entries.append(_entry(current))
-            current = {
-                "interface": stripped,
-                "maximum": 1,
-                "current_count": 0,
-                "violation_count": 0,
-                "port_status": "",
-                "violation_mode": "",
-                "last_source": None,
-            }
-            continue
-        if current is None or ":" not in stripped:
+        if ":" not in stripped:
             continue
         key, _, value = stripped.partition(":")
         key, value = key.strip().lower(), value.strip()
-        if key == "port status":
+        if key == "port security":
+            # 'show port-security interface' on an unsecured port reports
+            # 'Disabled' here; treat as absent for verification purposes.
+            if value.lower() == "disabled":
+                return None
+            found = True
+        elif key == "port status":
             current["port_status"] = value
         elif key == "violation mode":
             current["violation_mode"] = value
@@ -113,9 +146,9 @@ async def get_port_security(conn: Any) -> list[PortSecurityEntry]:
             current["last_source"] = value
         elif key == "security violation count":
             current["violation_count"] = int(value) if value.isdigit() else 0
-    if current:
-        entries.append(_entry(current))
-    return entries
+    if not found:
+        return None
+    return _entry(current)
 
 
 def _entry(data: dict[str, Any]) -> PortSecurityEntry:
@@ -342,3 +375,41 @@ async def get_transceivers(conn: Any) -> list[TransceiverInfo]:
         )
         for row in rows or []
     ]
+
+
+# --------------------------------------------------------------------------
+# Wave 5: VTP status and EtherChannel bundles.
+
+
+async def get_vtp_status(conn: Any) -> dict[str, Any]:
+    """VTP status via the ntc template (single-row table)."""
+    rows = parse_output(
+        platform="cisco_ios", command="show vtp status", data=await _send(conn, "show vtp status")
+    )
+    return rows[0] if rows else {}
+
+
+async def list_etherchannels(conn: Any) -> list[dict[str, Any]]:
+    """Port-channel bundles with member ports and per-member status flags."""
+    rows = parse_output(
+        platform="cisco_ios",
+        command="show etherchannel summary",
+        data=await _send(conn, "show etherchannel summary"),
+    )
+    bundles: list[dict[str, Any]] = []
+    for row in rows or []:
+        members = row.get("member_interface") or []
+        statuses = row.get("member_interface_status") or []
+        bundles.append(
+            {
+                "group": row.get("group", ""),
+                "bundle": row.get("bundle_name", ""),
+                "status": row.get("bundle_status", ""),
+                "protocol": row.get("bundle_protocol", ""),
+                "members": [
+                    {"interface": iface, "status": statuses[i] if i < len(statuses) else ""}
+                    for i, iface in enumerate(members)
+                ],
+            }
+        )
+    return bundles

@@ -626,6 +626,24 @@ writes `ntp.set_servers`, `dns.set_servers`, `syslog.set_servers` (MEDIUM),
 | `interface.clear_counters` | write | LOW | Exec-level clear (answers the `[confirm]` prompt); no config change. |
 | `span.add` / `span.remove` | write | MEDIUM | Device-scope items; verified by re-reading monitor sessions. |
 
+**Wave 5 (v0.8):**
+
+| Capability | Access | Risk | Notes |
+|---|---|---|---|
+| `vtp.get` | read | LOW | VTP domain status via ntc template. |
+| `etherchannel.list` | read | LOW | Bundles with per-member status flags. |
+| `interface.set_voice_vlan` | write | MEDIUM | Set/remove voice VLAN; verified via interface config readback. |
+| `interface.set_mode` | write | HIGH | Full blocking matrix: trunks, uplinks, port-channel members, protected devices block — including trunk→access (dropping tagged VLANs is disruptive). |
+| `spanningtree.portfast` | write | MEDIUM | Full blocking matrix — portfast on a trunk/uplink is a loop risk. |
+| `storm_control.set` | write | MEDIUM | Percent-level broadcast storm control; removal uses `no storm-control broadcast level` (bare form is rejected as incomplete). |
+| `banner.set` | write | LOW | MOTD banner via interactive exchange; `#` rejected in text (CLI delimiter). |
+
+Config-line-backed writes (voice VLAN, portfast, storm control) verify via
+`show running-config interface` readback because the normalized interface
+model does not carry those fields. Port-security writes verify via the verbose
+`show port-security interface <name>` read — the summary table omits quiet
+ports and cannot confirm their state.
+
 ## 8. Future Capabilities
 
 Potential later capabilities:

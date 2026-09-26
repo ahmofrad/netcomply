@@ -112,6 +112,13 @@ class CiscoIOSDriver:
         "interface.clear_counters",
         "span.add",
         "span.remove",
+        "vtp.get",
+        "etherchannel.list",
+        "interface.set_voice_vlan",
+        "interface.set_mode",
+        "spanningtree.portfast",
+        "storm_control.set",
+        "banner.set",
     }
 
     def __init__(self) -> None:
@@ -422,6 +429,11 @@ class CiscoIOSDriver:
 
         return await get_port_security(self._conn)
 
+    async def get_port_security_interface(self, name: str):
+        from app.devices.cisco_ios.services import get_port_security_interface
+
+        return await get_port_security_interface(self._conn, name)
+
     async def get_qos_policies(self):
         from app.devices.cisco_ios.services import get_qos_policies
 
@@ -538,6 +550,88 @@ class CiscoIOSDriver:
         await self._configure_global(
             [f"no monitor session {session}"], failed_when_contains=_SPAN_REJECT_PATTERNS
         )
+
+    # Wave 5: VTP/EtherChannel reads and interface hardening writes.
+    async def get_vtp_status(self):
+        from app.devices.cisco_ios.services import get_vtp_status
+
+        return await get_vtp_status(self._conn)
+
+    async def list_etherchannels(self):
+        from app.devices.cisco_ios.services import list_etherchannels
+
+        return await list_etherchannels(self._conn)
+
+    async def get_interface_config(self, name: str) -> list[str]:
+        """Config lines under one interface stanza (trimmed). Used to verify
+        voice-vlan / portfast / storm-control state that the normalized
+        interface model does not carry."""
+        from app.devices.base.names import expand_interface_name
+
+        output = await self.run_show(f"show running-config interface {expand_interface_name(name)}")
+        lines: list[str] = []
+        in_stanza = False
+        for line in output.splitlines():
+            if line.startswith("interface "):
+                in_stanza = True
+                continue
+            if in_stanza and (line.startswith("!") or line.strip() == "end"):
+                break
+            if in_stanza and line.startswith(" "):
+                lines.append(line.strip())
+        return lines
+
+    async def set_voice_vlan(self, name: str, vlan_id: int | None) -> None:
+        command = (
+            f"switchport voice vlan {vlan_id}"
+            if vlan_id is not None
+            else "no switchport voice vlan"
+        )
+        await self._configure_interface(name, command)
+
+    async def set_interface_mode(self, name: str, mode: str) -> None:
+        await self._configure_interface(name, f"switchport mode {mode}")
+
+    async def set_portfast(self, name: str, enabled: bool) -> None:
+        await self._configure_interface(
+            name, "spanning-tree portfast" if enabled else "no spanning-tree portfast"
+        )
+
+    async def set_storm_control(self, name: str, broadcast: str | None) -> None:
+        command = (
+            f"storm-control broadcast level {broadcast}"
+            if broadcast is not None
+            # IOS-XE rejects bare 'no storm-control broadcast' as incomplete.
+            else "no storm-control broadcast level"
+        )
+        await self._configure_interface(name, command)
+
+    async def set_banner_motd(self, text: str) -> None:
+        """MOTD banner via interactive exchange — banner entry leaves the
+        normal config prompt until the delimiter closes, so send_configs
+        would time out waiting for it."""
+        assert self._conn is not None
+        response = await self._conn.send_interactive(
+            [
+                ("banner motd #", "End with the character"),
+                (f"{text}\n#", "(config)#"),
+            ],
+            privilege_level="configuration",
+        )
+        if response.failed:
+            raise NetcomplyError(
+                "The device rejected the banner configuration.",
+                code=ErrorCode.COMMAND_REJECTED,
+                http_status=502,
+            )
+
+    async def get_banner_motd(self) -> str | None:
+        """Banner text from running-config (stored with ^C delimiters)."""
+        config = await self.get_config("running")
+        match = re.search(r"banner motd \^C\n?(.*?)\^C", config, re.DOTALL)
+        if not match:
+            return None
+        return match.group(1).strip("\n")
 
     async def get_users(self):
         """Normalized local user accounts (never credential material)."""

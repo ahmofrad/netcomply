@@ -218,6 +218,37 @@ async def retry_failed(
     )
 
 
+@router.get("/tasks/{task_id}/executions", response_model=list[ExecutionOut])
+async def list_task_executions(
+    task_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("task.read")),
+):
+    """All execution attempts for a task, latest first."""
+    task = await session.get(Task, task_id)
+    if task is None:
+        raise NotFoundError("Task not found.")
+    result = await session.execute(
+        select(Execution)
+        .where(Execution.task_id == task_id)
+        .order_by(Execution.attempt_number.desc())
+    )
+    return [
+        ExecutionOut(
+            id=str(e.id),
+            task_id=str(e.task_id),
+            change_plan_id=str(e.change_plan_id) if e.change_plan_id else None,
+            attempt_number=e.attempt_number,
+            status=e.status,
+            started_at=e.started_at.isoformat() if e.started_at else None,
+            finished_at=e.finished_at.isoformat() if e.finished_at else None,
+            error_code=e.error_code,
+            error_message=e.error_message,
+        )
+        for e in result.scalars().all()
+    ]
+
+
 @router.get("/executions/{execution_id}", response_model=ExecutionOut)
 async def get_execution(
     execution_id: uuid.UUID,
