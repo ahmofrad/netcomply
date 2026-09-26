@@ -4,11 +4,11 @@ Collects neighbor.list from every enabled device, merges both sides of each
 link into one edge, and separates managed nodes (in inventory) from unmanaged
 hosts. Results are cached with a TTL — a refresh sweeps the network on demand.
 """
+
 from __future__ import annotations
 
 import asyncio
 import time
-import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -41,11 +41,7 @@ class TopologyService:
     async def build(self, force: bool = False) -> TopologyGraph:
         cached = _cache.get("graph")
         now = time.time()
-        if (
-            not force
-            and cached is not None
-            and now - cached.built_at < CACHE_TTL_SECONDS
-        ):
+        if not force and cached is not None and now - cached.built_at < CACHE_TTL_SECONDS:
             return cached
 
         devices = list(
@@ -121,8 +117,12 @@ class TopologyService:
                 # `a` as the reporter (ports are per-side).
                 a, b = sorted([node_id(device.hostname), pid])
                 reporter_is_a = node_id(device.hostname) == a
-                source_port = neighbor.local_interface if reporter_is_a else neighbor.neighbor_interface
-                target_port = neighbor.neighbor_interface if reporter_is_a else neighbor.local_interface
+                source_port = (
+                    neighbor.local_interface if reporter_is_a else neighbor.neighbor_interface
+                )
+                target_port = (
+                    neighbor.neighbor_interface if reporter_is_a else neighbor.local_interface
+                )
                 edge_key = (a, b)
                 existing = edges.get(edge_key)
                 if existing is None or (not existing.get("source_port") and source_port):

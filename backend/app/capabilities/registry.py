@@ -147,6 +147,28 @@ class DeviceReloadParams(BaseModel):
     in_minutes: int = Field(ge=1, le=1440)  # immediate reload is unsupported
 
 
+class ServersParams(BaseModel):
+    """Shared params for ntp/dns/syslog set_servers."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    servers: list[str] = Field(min_length=1, max_length=8)
+
+
+class SnmpCommunityParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    community: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_\-\.]+$")
+    access: Literal["RO", "RW"] = "RO"
+
+
+class PortSecuritySetMaxParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    interface: str = Field(min_length=1, max_length=64)
+    maximum: int = Field(ge=1, le=64)
+
+
 @dataclass(frozen=True)
 class Capability:
     name: str
@@ -531,8 +553,7 @@ register(
         name="device.reload",
         version="1.0",
         description=(
-            "Schedule a device reload in N minutes (cancellable). "
-            "Immediate reload is unsupported."
+            "Schedule a device reload in N minutes (cancellable). Immediate reload is unsupported."
         ),
         operation_type="change",
         access="write",
@@ -543,3 +564,96 @@ register(
         supported_platforms=frozenset({"iosxe", "ios", "fake"}),
     )
 )
+
+# Wave 3 (v0.6): network services and port security.
+for _name, _desc, _access, _risk, _perm, _params in [
+    ("ntp.get", "Configured NTP servers.", "read", RiskLevel.LOW, "ntp.get", NoParams),
+    ("dns.get", "Configured DNS servers.", "read", RiskLevel.LOW, "dns.get", NoParams),
+    (
+        "syslog.get_servers",
+        "Configured syslog hosts.",
+        "read",
+        RiskLevel.LOW,
+        "syslog.get_servers",
+        NoParams,
+    ),
+    (
+        "snmp.get_community",
+        "SNMP community access (community strings masked).",
+        "read",
+        RiskLevel.LOW,
+        "snmp.get_community",
+        NoParams,
+    ),
+    (
+        "port_security.list",
+        "Port-security status per interface.",
+        "read",
+        RiskLevel.LOW,
+        "port_security.list",
+        NoParams,
+    ),
+    ("qos.list", "QoS policy maps.", "read", RiskLevel.LOW, "qos.list", NoParams),
+    (
+        "ntp.set_servers",
+        "Set NTP servers.",
+        "write",
+        RiskLevel.MEDIUM,
+        "ntp.set_servers",
+        ServersParams,
+    ),
+    (
+        "dns.set_servers",
+        "Set DNS servers.",
+        "write",
+        RiskLevel.MEDIUM,
+        "dns.set_servers",
+        ServersParams,
+    ),
+    (
+        "syslog.set_servers",
+        "Set syslog hosts.",
+        "write",
+        RiskLevel.MEDIUM,
+        "syslog.set_servers",
+        ServersParams,
+    ),
+    (
+        "snmp.set_community",
+        "Set an SNMP community (RO/RW).",
+        "write",
+        RiskLevel.HIGH,
+        "snmp.set_community",
+        SnmpCommunityParams,
+    ),
+    (
+        "interface.errdisable_recovery",
+        "Recover an err-disabled interface (shut then no shut).",
+        "write",
+        RiskLevel.MEDIUM,
+        "interface.errdisable_recovery",
+        InterfaceNoShutdownParams,
+    ),
+    (
+        "port_security.set_max",
+        "Set port-security maximum MAC addresses on a port.",
+        "write",
+        RiskLevel.MEDIUM,
+        "port_security.set_max",
+        PortSecuritySetMaxParams,
+    ),
+]:
+    register(
+        Capability(
+            name=_name,
+            version="1.0",
+            description=_desc,
+            operation_type="observe" if _access == "read" else "change",
+            access=_access,
+            risk=_risk,
+            permission=_perm,
+            parameters_model=_params,
+            approval_required=_access == "write",
+            supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+        )
+    )

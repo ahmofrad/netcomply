@@ -212,9 +212,7 @@ async def get_resources(conn: Any) -> SystemResources:
     mem_raw = await _send(conn, "show processes memory")
     memory_total = memory_used = memory_free = None
     for line in mem_raw.splitlines():
-        m = re.search(
-            r"Processor Pool Total:\s*(\d+)\s+Used:\s*(\d+)\s+Free:\s*(\d+)", line
-        )
+        m = re.search(r"Processor Pool Total:\s*(\d+)\s+Used:\s*(\d+)\s+Free:\s*(\d+)", line)
         if m:
             memory_total, memory_used, memory_free = (int(m.group(i)) for i in (1, 2, 3))
             break

@@ -1,4 +1,5 @@
 """Topology API: network graph from CDP/LLDP neighbors."""
+
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends

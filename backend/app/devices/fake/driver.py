@@ -19,7 +19,7 @@ def _build_interfaces() -> list[InterfaceState]:
     for i in range(1, 49):
         short = f"Gi1/0/{i}"
         down = i in {15, 23, 31} or i == 3
-        admin_down = i == 3
+        admin_down = i in {3, 22}  # Gi1/0/22 starts err-disabled (admin down)
         interfaces.append(
             InterfaceState(
                 name=expand_interface_name(short),
@@ -43,6 +43,8 @@ def _build_interfaces() -> list[InterfaceState]:
 _STATE_STORE: dict[str, dict[str, InterfaceState]] = {}
 _VLANS: dict[str, dict[int, str]] = {}
 _RELOADS: dict[str, int] = {}
+_SERVICES: dict[str, dict[str, object]] = {}
+_PORTSEC: dict[str, dict[str, object]] = {}
 
 
 def _vlans_for(hostname: str) -> dict[int, str]:
@@ -83,6 +85,18 @@ class FakeDriver:
         "routing.get_neighbors",
         "dhcp.get_bindings",
         "redundancy.list",
+        "ntp.get",
+        "dns.get",
+        "syslog.get_servers",
+        "snmp.get_community",
+        "port_security.list",
+        "qos.list",
+        "ntp.set_servers",
+        "dns.set_servers",
+        "syslog.set_servers",
+        "snmp.set_community",
+        "interface.errdisable_recovery",
+        "port_security.set_max",
     }
 
     def __init__(self) -> None:
@@ -279,8 +293,7 @@ class FakeDriver:
         hostname = self._target.hostname if self._target else "SW-FAKE"
         vlans = _vlans_for(hostname)
         return [
-            Vlan(vlan_id=v, name=vlans[v], status="active", interfaces=[])
-            for v in sorted(vlans)
+            Vlan(vlan_id=v, name=vlans[v], status="active", interfaces=[]) for v in sorted(vlans)
         ]
 
     async def list_mac_table(self, mac_address=None, vlan=None, interface=None):
@@ -476,6 +489,79 @@ class FakeDriver:
 
     async def get_config_diff(self):
         return {"changed_lines": 0, "has_unsaved_changes": False, "sample": []}
+
+    # Wave 3: services + port security.
+
+    async def get_network_services(self):
+        from app.devices.cisco_ios.services import NetworkServices
+
+        return NetworkServices(
+            ntp_servers=("10.10.0.5",),
+            dns_servers=("10.10.0.10", "10.10.0.11"),
+            syslog_servers=("10.10.0.20",),
+            snmp_communities=({"community": "[REDACTED]", "access": "RO", "length": "8"},),
+        )
+
+    async def get_port_security(self):
+        from app.devices.cisco_ios.services import PortSecurityEntry
+
+        hostname = self._target.hostname if self._target else "SW-FAKE"
+        override = _PORTSEC.get(hostname) or {}
+        return [
+            PortSecurityEntry(
+                interface=str(override.get("interface", "Gi1/0/15")),
+                port_status="Secure-up",
+                violation_mode="Shutdown",
+                maximum=int(override.get("maximum", 1)),
+                current_count=1,
+                last_source="84b8.02aa.bb15:100",
+                violation_count=0,
+            )
+        ]
+
+    async def get_qos_policies(self):
+        return [{"class_map": "class-default", "match": "any"}]
+
+    async def set_ntp_servers(self, servers: list[str]) -> None:
+        if self._target is not None:
+            _SERVICES[self._target.hostname] = {
+                **_SERVICES.get(self._target.hostname, {}),
+                "ntp": servers,
+            }
+
+    async def set_dns_servers(self, servers: list[str]) -> None:
+        if self._target is not None:
+            _SERVICES[self._target.hostname] = {
+                **_SERVICES.get(self._target.hostname, {}),
+                "dns": servers,
+            }
+
+    async def set_syslog_servers(self, servers: list[str]) -> None:
+        if self._target is not None:
+            _SERVICES[self._target.hostname] = {
+                **_SERVICES.get(self._target.hostname, {}),
+                "syslog": servers,
+            }
+
+    async def set_snmp_community(self, community: str, access: str) -> None:
+        if self._target is not None:
+            _SERVICES[self._target.hostname] = {
+                **_SERVICES.get(self._target.hostname, {}),
+                "snmp": f"{community}:{access}",
+            }
+
+    async def errdisable_recovery(self, name: str) -> None:
+        await self.shutdown_interface(name)
+        await self.no_shutdown_interface(name)
+
+    async def set_port_security_max(self, name: str, maximum: int) -> None:
+        if self._target is not None:
+            from app.devices.base.names import shorten_interface_name
+
+            _PORTSEC[self._target.hostname] = {
+                "interface": shorten_interface_name(name),
+                "maximum": maximum,
+            }
 
     async def get_config(self, config_type: str = "running") -> str:
         hostname = self._target.hostname if self._target else "SW-FAKE"

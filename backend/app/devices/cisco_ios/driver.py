@@ -78,6 +78,18 @@ class CiscoIOSDriver:
         "routing.get_neighbors",
         "dhcp.get_bindings",
         "redundancy.list",
+        "ntp.get",
+        "dns.get",
+        "syslog.get_servers",
+        "snmp.get_community",
+        "port_security.list",
+        "qos.list",
+        "ntp.set_servers",
+        "dns.set_servers",
+        "syslog.set_servers",
+        "snmp.set_community",
+        "interface.errdisable_recovery",
+        "port_security.set_max",
     }
 
     def __init__(self) -> None:
@@ -376,6 +388,42 @@ class CiscoIOSDriver:
         from app.devices.cisco_ios import reads
 
         return await reads.get_config_diff(self._conn)
+
+    # Wave 3: network services and port security (services.py).
+    async def get_network_services(self):
+        from app.devices.cisco_ios.services import get_network_services
+
+        return await get_network_services(self._conn)
+
+    async def get_port_security(self):
+        from app.devices.cisco_ios.services import get_port_security
+
+        return await get_port_security(self._conn)
+
+    async def get_qos_policies(self):
+        from app.devices.cisco_ios.services import get_qos_policies
+
+        return await get_qos_policies(self._conn)
+
+    async def set_ntp_servers(self, servers: list[str]) -> None:
+        await self._configure_global([f"ntp server {s}" for s in servers])
+
+    async def set_dns_servers(self, servers: list[str]) -> None:
+        await self._configure_global([f"ip name-server {s}" for s in servers])
+
+    async def set_syslog_servers(self, servers: list[str]) -> None:
+        await self._configure_global([f"logging host {s}" for s in servers])
+
+    async def set_snmp_community(self, community: str, access: str) -> None:
+        await self._configure_global([f"snmp-server community {community} {access}"])
+
+    async def errdisable_recovery(self, name: str) -> None:
+        """Standard err-disable recovery: shut then no shut."""
+        await self._configure_interface(name, "shutdown")
+        await self._configure_interface(name, "no shutdown")
+
+    async def set_port_security_max(self, name: str, maximum: int) -> None:
+        await self._configure_interface(name, f"switchport port-security maximum {maximum}")
 
     async def get_users(self):
         """Normalized local user accounts (never credential material)."""

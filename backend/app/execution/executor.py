@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from dataclasses import asdict, is_dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -219,6 +220,12 @@ _WAVE1_DISPATCH: dict[str, str] = {
     "dhcp.get_bindings": "get_dhcp_bindings",
     "redundancy.list": "get_redundancy",
     "config.diff": "get_config_diff",
+    "ntp.get": "get_network_services",
+    "dns.get": "get_network_services",
+    "syslog.get_servers": "get_network_services",
+    "snmp.get_community": "get_network_services",
+    "port_security.list": "get_port_security",
+    "qos.list": "get_qos_policies",
 }
 
 _RESULT_KEYS: dict[str, str] = {
@@ -238,6 +245,12 @@ _RESULT_KEYS: dict[str, str] = {
     "routing.get_neighbors": "neighbors",
     "dhcp.get_bindings": "bindings",
     "redundancy.list": "groups",
+    "ntp.get": "services",
+    "dns.get": "services",
+    "syslog.get_servers": "services",
+    "snmp.get_community": "services",
+    "port_security.list": "port_security",
+    "qos.list": "policies",
 }
 
 
@@ -298,6 +311,8 @@ def _call_kwargs(capability_name: str, params: BaseModel) -> dict:
 def _dump(model: Any) -> dict[str, Any]:
     if isinstance(model, BaseModel):
         return model.model_dump()
+    if is_dataclass(model) and not isinstance(model, type):
+        return asdict(model)
     return dict(model)
 
 

@@ -1,4 +1,5 @@
 """Topology endpoint test: managed/unmanaged nodes and merged edges."""
+
 from __future__ import annotations
 
 import uuid
@@ -42,9 +43,7 @@ async def test_topology_builds_graph(client):
 
     # SW-ACCESS-01 sees SW-CORE-01 and vice versa — one merged edge between them.
     core_edges = [
-        e
-        for e in graph["edges"]
-        if {e["source"], e["target"]} == {"sw-access-01", "sw-core-01"}
+        e for e in graph["edges"] if {e["source"], e["target"]} == {"sw-access-01", "sw-core-01"}
     ]
     assert len(core_edges) == 1
 

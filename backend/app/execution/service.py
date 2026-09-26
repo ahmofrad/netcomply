@@ -192,10 +192,30 @@ class ExecutionEngine:
 
         item.status = ChangeItemStatus.EXECUTING.value
         await self.session.flush()
+        capability = item.capability_name
+        params = self._item_params(item)
 
         # Fresh pre-check (EXEC-001/002)
         try:
-            current = await driver.get_interface(item.resource_id)
+            if capability == "port_security.set_max":
+                current = await driver.get_interface(item.resource_id)
+                if current is not None:
+                    # Idempotency via port-security readback: already at max?
+                    entries = await driver.get_port_security()
+                    match = next(
+                        (
+                            e
+                            for e in entries
+                            if e.interface.lower().startswith(current.short_name.lower())
+                        ),
+                        None,
+                    )
+                    if match is not None and match.maximum == int(params.get("maximum", 1)):
+                        item.status = ChangeItemStatus.NO_CHANGE.value
+                        await self.session.flush()
+                        return "verified"
+            else:
+                current = await driver.get_interface(item.resource_id)
         except Exception as exc:  # driver errors must fail the item, never the run
             code = exc.code.value if isinstance(exc, NetcomplyError) else "INTERNAL_ERROR"
             await self._fail_item(task, execution, item, code, str(exc)[:300])
@@ -214,9 +234,6 @@ class ExecutionEngine:
                 task, execution, item, "TARGET_NOT_FOUND", "Interface no longer exists."
             )
             return "failed"
-
-        capability = item.capability_name
-        params = self._item_params(item)
 
         if self._desired_state_met(capability, current, params):
             item.status = ChangeItemStatus.NO_CHANGE.value  # idempotency (EXEC-009/PLAN-008)
@@ -278,13 +295,27 @@ class ExecutionEngine:
 
         # Verification (EXEC-007/VER-001/VER-002)
         try:
-            after = await driver.get_interface(item.resource_id)
+            if capability == "port_security.set_max":
+                entries = await driver.get_port_security()
+                match = next(
+                    (
+                        e
+                        for e in entries
+                        if e.interface.lower().startswith(current.short_name.lower())
+                    ),
+                    None,
+                )
+                verified = match is not None and match.maximum == int(params.get("maximum", 1))
+                after = current  # verified via match; snapshot the interface state
+            else:
+                after = await driver.get_interface(item.resource_id)
+                verified = after is not None and self._desired_state_met(capability, after, params)
         except Exception as exc:
             code = exc.code.value if isinstance(exc, NetcomplyError) else "INTERNAL_ERROR"
             await self._fail_item(task, execution, item, code, str(exc)[:300])
             return "failed"
 
-        if after is None or not self._desired_state_met(capability, after, params):
+        if not verified:
             await self._fail_item(
                 task,
                 execution,
@@ -414,6 +445,47 @@ class ExecutionEngine:
                     ExecutionStepStage.EXECUTION,
                     ExecutionStepStatus.SUCCESS,
                 )
+            elif capability in {"ntp.set_servers", "dns.set_servers", "syslog.set_servers"}:
+                await self._apply_service_set(driver, capability, params)
+                await self._step(
+                    execution,
+                    device.id,
+                    item.id,
+                    ExecutionStepStage.EXECUTION,
+                    ExecutionStepStatus.SUCCESS,
+                )
+                if not await self._verify_service_set(driver, capability, params):
+                    await self._fail_item(
+                        task,
+                        execution,
+                        item,
+                        "VERIFICATION_FAILED",
+                        "Servers not present after set.",
+                    )
+                    return "failed"
+            elif capability == "snmp.set_community":
+                await driver.set_snmp_community(
+                    params.get("community", ""), params.get("access", "RO")
+                )
+                await self._step(
+                    execution,
+                    device.id,
+                    item.id,
+                    ExecutionStepStage.EXECUTION,
+                    ExecutionStepStatus.SUCCESS,
+                )
+                services = await driver.get_network_services()
+                if not any(
+                    c.get("access") == params.get("access", "RO") for c in services.snmp_communities
+                ):
+                    await self._fail_item(
+                        task,
+                        execution,
+                        item,
+                        "VERIFICATION_FAILED",
+                        "Community not present after set.",
+                    )
+                    return "failed"
             else:
                 await self._fail_item(
                     task,
@@ -459,6 +531,8 @@ class ExecutionEngine:
             return interface.description == params.get("description")
         if capability == "interface.set_vlan":
             return interface.access_vlan == params.get("access_vlan")
+        if capability == "interface.errdisable_recovery":
+            return interface.admin_status == "up"
         return False
 
     @staticmethod
@@ -471,12 +545,37 @@ class ExecutionEngine:
             await driver.set_interface_description(name, params.get("description", ""))
         elif capability == "interface.set_vlan":
             await driver.set_interface_vlan(name, int(params.get("access_vlan", 0)))
+        elif capability == "interface.errdisable_recovery":
+            await driver.errdisable_recovery(name)
+        elif capability == "port_security.set_max":
+            await driver.set_port_security_max(name, int(params.get("maximum", 1)))
         else:
             raise NetcomplyError(
                 f"No executor for capability {capability}.",
                 code=ErrorCode.UNSUPPORTED_CAPABILITY,
                 http_status=422,
             )
+
+    @staticmethod
+    async def _apply_service_set(driver, capability: str, params: dict) -> None:
+        servers = [str(s) for s in params.get("servers", [])]
+        if capability == "ntp.set_servers":
+            await driver.set_ntp_servers(servers)
+        elif capability == "dns.set_servers":
+            await driver.set_dns_servers(servers)
+        elif capability == "syslog.set_servers":
+            await driver.set_syslog_servers(servers)
+
+    @staticmethod
+    async def _verify_service_set(driver, capability: str, params: dict) -> bool:
+        services = await driver.get_network_services()
+        servers = [str(s) for s in params.get("servers", [])]
+        current = {
+            "ntp.set_servers": services.ntp_servers,
+            "dns.set_servers": services.dns_servers,
+            "syslog.set_servers": services.syslog_servers,
+        }.get(capability, ())
+        return all(s in current for s in servers)
 
     @staticmethod
     def _evaluate_non_shutdown(device, interface):

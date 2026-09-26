@@ -105,6 +105,19 @@ class MockAIProvider:
                 "reason": reason,
             }
 
+        if "ntp" in lower:
+            return _observe("ntp.get", {}, targets, reason)
+        if "dns" in lower or "name server" in lower or "name-server" in lower:
+            return _observe("dns.get", {}, targets, reason)
+        if "syslog" in lower or "log server" in lower:
+            return _observe("syslog.get_servers", {}, targets, reason)
+        if "snmp" in lower or "communit" in lower:
+            return _observe("snmp.get_community", {}, targets, reason)
+        if "port-security" in lower or "port security" in lower or "portsecurity" in lower:
+            return _observe("port_security.list", {}, targets, reason)
+        if "qos" in lower or "policy map" in lower or "policy-map" in lower:
+            return _observe("qos.list", {}, targets, reason)
+
         # Wave-1 read patterns (checked in rough order of specificity)
         if "neighbor" in lower or "connected to" in lower or "cdp" in lower or "lldp" in lower:
             return _observe("neighbor.list", {}, targets, reason)
