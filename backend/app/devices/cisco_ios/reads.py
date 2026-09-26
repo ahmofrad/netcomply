@@ -128,12 +128,23 @@ async def list_mac_table(
     rows = _parse("show mac address-table", await _send(conn, "show mac address-table"))
     entries: list[MacEntry] = []
     for row in rows:
-        port = row.get("destination_port") or None
+        # TextFSM returns destination_port as a list on real output.
+        port_raw = row.get("destination_port")
+        if isinstance(port_raw, list):
+            port_raw = port_raw[0] if port_raw else None
+        port = str(port_raw) if port_raw else None
         if port:
             port = shorten_interface_name(expand_interface_name(port))
+        vlan_raw = row.get("vlan_id")
+        vlan_id = None
+        if vlan_raw not in (None, "", "-", "All"):
+            try:
+                vlan_id = int(str(vlan_raw))
+            except ValueError:
+                vlan_id = None
         entry = MacEntry(
             mac_address=row.get("destination_address") or "",
-            vlan_id=int(row["vlan_id"]) if row.get("vlan_id") not in (None, "", "-") else None,
+            vlan_id=vlan_id,
             entry_type=(row.get("type") or "").lower(),
             port=port,
         )
@@ -196,10 +207,22 @@ async def list_spanning_tree(conn: Any) -> list[SpanningTreePort]:
 
 async def get_resources(conn: Any) -> SystemResources:
     cpu_rows = _parse("show processes cpu", await _send(conn, "show processes cpu"))
-    mem_rows = _parse(
-        "show processes memory sorted", await _send(conn, "show processes memory sorted")
+    # The ntc memory template rejects real multi-pool output; parse the
+    # processor-pool line by hand (DEVICE_DRIVERS.md §9 fallback).
+    mem_raw = await _send(conn, "show processes memory")
+    memory_total = memory_used = memory_free = None
+    for line in mem_raw.splitlines():
+        m = re.search(
+            r"Processor Pool Total:\s*(\d+)\s+Used:\s*(\d+)\s+Free:\s*(\d+)", line
+        )
+        if m:
+            memory_total, memory_used, memory_free = (int(m.group(i)) for i in (1, 2, 3))
+            break
+    resources = SystemResources(
+        memory_total_bytes=memory_total,
+        memory_used_bytes=memory_used,
+        memory_free_bytes=memory_free,
     )
-    resources = SystemResources()
     if cpu_rows:
         first = cpu_rows[0]
         resources = resources.model_copy(
@@ -207,15 +230,6 @@ async def get_resources(conn: Any) -> SystemResources:
                 "cpu_5_sec_pct": _int(first.get("cpu_usage_5_sec")),
                 "cpu_1_min_pct": _int(first.get("cpu_usage_1_min")),
                 "cpu_5_min_pct": _int(first.get("cpu_usage_5_min")),
-            }
-        )
-    if mem_rows:
-        first = mem_rows[0]
-        resources = resources.model_copy(
-            update={
-                "memory_total_bytes": _int(first.get("memory_total")),
-                "memory_used_bytes": _int(first.get("memory_used")),
-                "memory_free_bytes": _int(first.get("memory_free")),
             }
         )
     return resources
@@ -234,10 +248,27 @@ async def get_environment(conn: Any) -> EnvironmentStatus:
     power_rows = _parse(
         "show environment power all", await _send(conn, "show environment power all")
     )
-    temp_rows = _parse(
-        "show environment temperature",
-        await _send(conn, "show environment temperature"),
-    )
+    # Temperature output varies by platform (Inlet/Hotspot/Outlet); the
+    # ntc template only knows Inlet+Hotspot, so parse temperatures by hand.
+    temp_raw = await _send(conn, "show environment temperature")
+    inlet = hotspot = None
+    inlet_state = hotspot_state = None
+    current_zone = None
+    for line in temp_raw.splitlines():
+        zone = re.search(r"(Inlet|Hotspot|Outlet)\s+Temperature\s+Value:\s*(\d+)", line)
+        if zone:
+            current_zone = zone.group(1).lower()
+            value = int(zone.group(2))
+            if current_zone == "inlet":
+                inlet = value
+            elif current_zone == "hotspot":
+                hotspot = value
+            continue
+        state = re.search(r"Temperature\s+State:\s*(\w+)", line)
+        if state and current_zone == "inlet":
+            inlet_state = state.group(1)
+        elif state and current_zone == "hotspot":
+            hotspot_state = state.group(1)
     supplies = [
         {
             "module": row.get("ps_module") or "",
@@ -248,18 +279,13 @@ async def get_environment(conn: Any) -> EnvironmentStatus:
         }
         for row in power_rows
     ]
-    status = EnvironmentStatus(power_supplies=supplies)
-    if temp_rows:
-        first = temp_rows[0]
-        status = status.model_copy(
-            update={
-                "inlet_temperature_c": _int(first.get("inlet_temperature_value")),
-                "inlet_state": first.get("inlet_temperature_state") or None,
-                "hotspot_temperature_c": _int(first.get("hotspot_temperature_value")),
-                "hotspot_state": first.get("hotspot_temperature_state") or None,
-            }
-        )
-    return status
+    return EnvironmentStatus(
+        power_supplies=supplies,
+        inlet_temperature_c=inlet,
+        inlet_state=inlet_state,
+        hotspot_temperature_c=hotspot,
+        hotspot_state=hotspot_state,
+    )
 
 
 async def get_logs(conn: Any, count: int = 50, severity: str | None = None) -> list[LogEntry]:
@@ -269,13 +295,16 @@ async def get_logs(conn: Any, count: int = 50, severity: str | None = None) -> l
         if severity and (row.get("severity") or "").lower() != severity.lower():
             continue
         ts = " ".join(p for p in [row.get("month"), row.get("day"), row.get("time")] if p)
+        message = row.get("message") or ""
+        if isinstance(message, list):
+            message = " ".join(str(p) for p in message)
         entries.append(
             LogEntry(
                 timestamp=ts,
                 facility=row.get("facility") or None,
                 severity=row.get("severity") or None,
                 mnemonic=row.get("mnemonic") or None,
-                message=row.get("message") or "",
+                message=message,
             )
         )
     return entries[-count:]

@@ -115,8 +115,25 @@ class TaskRunner:
                     execution_id=str(execution_id) if execution_id else None,
                     error=str(exc),
                 )
+                # Never leave the task stuck at EXECUTING (REL-006).
+                try:
+                    await self._fail_stuck_task(task_id, str(exc))
+                except Exception:
+                    log.error("fail_stuck_task_error", task_id=str(task_id))
             finally:
                 queue.task_done()
+
+    async def _fail_stuck_task(self, task_id: uuid.UUID, error: str) -> None:
+        assert self._sessionmaker is not None
+        async with self._sessionmaker() as session:
+            task = await session.get(Task, task_id)
+            if task is None:
+                return
+            task.status = TaskStatus.FAILED.value
+            task.error_code = "INTERNAL_ERROR"
+            task.error_message = f"Unhandled execution error: {error[:300]}"
+            task.completed_at = datetime.now(UTC)
+            await session.commit()
 
     async def _run_task(self, task_id: uuid.UUID, execution_id: uuid.UUID | None) -> None:
         assert self._sessionmaker is not None
