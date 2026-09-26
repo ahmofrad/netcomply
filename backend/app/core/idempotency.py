@@ -3,6 +3,7 @@
 Replay safety: same key + same body returns the stored response; same key +
 different body is a 409 IDEMPOTENCY_CONFLICT.
 """
+
 from __future__ import annotations
 
 import hashlib

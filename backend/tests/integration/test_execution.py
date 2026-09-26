@@ -3,6 +3,7 @@
 The full vertical slice against the fake driver:
 chat → plan → approve → execute → verify → evidence → audit.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -182,9 +183,7 @@ async def test_partial_failure_across_devices(client):
     statuses = {i["device_id"]: i["status"] for i in plan["items"]}
     assert "BLOCKED" in statuses.values()
 
-    await client.post(
-        f"/api/v1/tasks/{task['id']}/approve", json={"plan_version": plan["version"]}
-    )
+    await client.post(f"/api/v1/tasks/{task['id']}/approve", json={"plan_version": plan["version"]})
     exec_resp = await client.post(f"/api/v1/tasks/{task['id']}/execute")
     execution = await _wait_execution(client, exec_resp.json()["id"])
     assert execution["status"] == "SUCCESS"  # blocked item skipped; reachable one verified
@@ -200,9 +199,7 @@ async def test_lock_conflict_fails_item(client):
     """A held device write lock blocks a second execution (TESTING.md §19)."""
     device_id = await _device(client, "SW-EXEC-LOCK", "10.33.2.1")
     task, plan = await _plan_and_approve(client, "SW-EXEC-LOCK", "Gi1/0/15")
-    await client.post(
-        f"/api/v1/tasks/{task['id']}/approve", json={"plan_version": plan["version"]}
-    )
+    await client.post(f"/api/v1/tasks/{task['id']}/approve", json={"plan_version": plan["version"]})
 
     # Hold the lock via a real (separate) execution row to satisfy FKs.
     from datetime import UTC, datetime, timedelta

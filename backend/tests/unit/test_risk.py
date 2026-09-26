@@ -1,4 +1,5 @@
 """Risk service tests (PRD §24)."""
+
 from app.core.enums import RiskLevel
 from app.devices.base.models import InterfaceState
 from app.models.inventory import Device

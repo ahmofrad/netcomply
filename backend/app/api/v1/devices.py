@@ -1,4 +1,5 @@
 """Inventory API routes (API.md §9)."""
+
 from __future__ import annotations
 
 import uuid

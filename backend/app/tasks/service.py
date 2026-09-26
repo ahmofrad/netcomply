@@ -4,6 +4,7 @@ CREATE (chat/api) → INTERPRETING → RESOLVING_TARGETS → PLANNING → READY
 READY → EXECUTING via the TaskRunner for reads; writes stop at
 AWAITING_APPROVAL until Milestone 3. Every transition is validated.
 """
+
 from __future__ import annotations
 
 import uuid
@@ -262,9 +263,7 @@ class TaskService:
             count_stmt = count_stmt.where(Task.task_type == task_type.upper())
         if device_id:
             stmt = stmt.join(TaskTarget).where(TaskTarget.device_id == device_id)
-            count_stmt = (
-                count_stmt.join(TaskTarget).where(TaskTarget.device_id == device_id)
-            )
+            count_stmt = count_stmt.join(TaskTarget).where(TaskTarget.device_id == device_id)
         total = (await self.session.execute(count_stmt)).scalar_one()
         result = await self.session.execute(
             stmt.order_by(Task.created_at.desc()).limit(limit).offset(offset)
@@ -273,9 +272,7 @@ class TaskService:
 
     async def results(self, task_id: uuid.UUID) -> dict[str, Any]:
         await self.get(task_id)
-        rows = (
-            await session_results(self.session, task_id)
-        )
+        rows = await session_results(self.session, task_id)
         succeeded = sum(1 for r in rows if r.status == "SUCCESS")
         failed = sum(1 for r in rows if r.status == "FAILED")
         return {

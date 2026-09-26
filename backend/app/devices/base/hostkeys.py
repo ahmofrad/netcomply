@@ -3,6 +3,7 @@
 First successful connection enrolls the fingerprint; later mismatches fail
 loudly and are never auto-overwritten.
 """
+
 from __future__ import annotations
 
 from datetime import UTC, datetime

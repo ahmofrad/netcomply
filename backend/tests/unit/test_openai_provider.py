@@ -3,6 +3,7 @@
 Covers: request construction (delimiters, no secrets), malformed output,
 timeout, HTTP error, and the untrusted-data boundary (SECURITY.md §4).
 """
+
 from __future__ import annotations
 
 import json

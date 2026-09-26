@@ -1,6 +1,7 @@
 """Remaining v0.1 surface: explicit task API (API.md §12.1), config
 capabilities (CAP-003), chat context follow-ups (CHAT-004/AI-008),
 device-filtered task list."""
+
 from __future__ import annotations
 
 import asyncio
@@ -177,7 +178,5 @@ async def test_task_list_device_filter(client):
     resp = await client.get("/api/v1/tasks", params={"device_id": device_id})
     assert resp.status_code == 200
     assert resp.json()["page"]["total"] >= 1
-    resp_none = await client.get(
-        "/api/v1/tasks", params={"device_id": str(uuid.uuid4())}
-    )
+    resp_none = await client.get("/api/v1/tasks", params={"device_id": str(uuid.uuid4())})
     assert resp_none.json()["page"]["total"] == 0

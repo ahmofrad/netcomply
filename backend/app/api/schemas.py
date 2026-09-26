@@ -1,4 +1,5 @@
 """API schemas for inventory (API.md §9). Secrets never appear in responses."""
+
 from __future__ import annotations
 
 import uuid

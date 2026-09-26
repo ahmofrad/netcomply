@@ -1,4 +1,5 @@
 """Local user parser tests (fixture-driven, TESTING.md §8)."""
+
 from app.devices.cisco_ios.users import parse_local_users
 
 SAMPLE_CONFIG = """

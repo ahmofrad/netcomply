@@ -1,4 +1,5 @@
 """Rate limiting and idempotency-key tests (SECURITY.md §19, API.md §22)."""
+
 from __future__ import annotations
 
 import uuid

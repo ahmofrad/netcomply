@@ -3,6 +3,7 @@
 Milestone 1 implements facts + connectivity; interface capabilities land in
 Milestone 2 with TextFSM parsing (DEVICE_DRIVERS.md §9).
 """
+
 from __future__ import annotations
 
 import re
@@ -19,6 +20,8 @@ from app.core.errors import (
     AuthenticationFailedError,
     CommandTimeoutError,
     DeviceUnreachableError,
+    ErrorCode,
+    NetcomplyError,
     ParsingFailedError,
 )
 from app.devices.base.driver import ConnectionTarget
@@ -46,7 +49,36 @@ def _parse_uptime_seconds(text: str) -> int | None:
 class CiscoIOSDriver:
     platform = "iosxe"
 
-    SUPPORTED = {"device.get_facts", "config.backup"}
+    SUPPORTED = {
+        "device.get_facts",
+        "device.get_config",
+        "device.get_users",
+        "config.backup",
+        "config.diff",
+        "interface.list",
+        "interface.get",
+        "interface.errors",
+        "interface.err_disabled",
+        "interface.get_power",
+        "cli.show",
+        "interface.shutdown",
+        "interface.no_shutdown",
+        "interface.set_description",
+        "neighbor.list",
+        "vlan.list",
+        "mac.list",
+        "arp.list",
+        "spanningtree.list",
+        "system.get_resources",
+        "system.get_environment",
+        "system.get_logs",
+        "system.get_inventory",
+        "stack.list",
+        "routing.get_routes",
+        "routing.get_neighbors",
+        "dhcp.get_bindings",
+        "redundancy.list",
+    }
 
     def __init__(self) -> None:
         self._conn: Any = None
@@ -186,9 +218,7 @@ class CiscoIOSDriver:
         response = await self._conn.send_command("show interfaces")
         if response.failed:
             raise ParsingFailedError("Command failed: show interfaces")
-        rows = parse_output(
-            platform="cisco_ios", command="show interfaces", data=response.result
-        )
+        rows = parse_output(platform="cisco_ios", command="show interfaces", data=response.result)
         out: list[InterfaceErrors] = []
         for row in rows:
             name = expand_interface_name(row["interface"])
@@ -227,6 +257,125 @@ class CiscoIOSDriver:
 
     async def set_interface_description(self, name: str, description: str) -> None:
         await self._configure_interface(name, f"description {description}")
+
+    async def set_interface_vlan(self, name: str, vlan_id: int) -> None:
+        await self._configure_interface(name, f"switchport access vlan {vlan_id}")
+
+    async def create_vlan(self, vlan_id: int, name: str) -> None:
+        await self._configure_global([f"vlan {vlan_id}", f"name {name}"])
+
+    async def delete_vlan(self, vlan_id: int) -> None:
+        await self._configure_global([f"no vlan {vlan_id}"])
+
+    async def save_config(self) -> None:
+        """Persist running to startup (write memory)."""
+        assert self._conn is not None
+        response = await self._conn.send_command("write memory")
+        if response.failed:
+            raise NetcomplyError(
+                "The device rejected 'write memory'.",
+                code=ErrorCode.COMMAND_REJECTED,
+                http_status=502,
+            )
+
+    async def reload_device(self, in_minutes: int) -> None:
+        """Schedule a reload in N minutes (cancellable via 'reload cancel').
+        Immediate reload is intentionally unsupported — the scheduled form is
+        the only safe shape (CAPABILITIES.md §7)."""
+        assert self._conn is not None
+        response = await self._conn.send_command(f"reload in {in_minutes}")
+        if response.failed:
+            raise NetcomplyError(
+                "The device rejected the scheduled reload.",
+                code=ErrorCode.COMMAND_REJECTED,
+                http_status=502,
+            )
+
+    # Wave 1 read methods — implementations live in reads.py (DEVICE_DRIVERS.md §22).
+    async def get_neighbors(self):
+        from app.devices.cisco_ios import reads
+
+        return await reads.get_neighbors(self._conn)
+
+    async def list_vlans(self):
+        from app.devices.cisco_ios import reads
+
+        return await reads.list_vlans(self._conn)
+
+    async def list_mac_table(self, mac_address=None, vlan=None, interface=None):
+        from app.devices.cisco_ios import reads
+
+        return await reads.list_mac_table(self._conn, mac_address, vlan, interface)
+
+    async def list_arp(self, ip_address=None):
+        from app.devices.cisco_ios import reads
+
+        return await reads.list_arp(self._conn, ip_address)
+
+    async def list_spanning_tree(self):
+        from app.devices.cisco_ios import reads
+
+        return await reads.list_spanning_tree(self._conn)
+
+    async def get_resources(self):
+        from app.devices.cisco_ios import reads
+
+        return await reads.get_resources(self._conn)
+
+    async def get_environment(self):
+        from app.devices.cisco_ios import reads
+
+        return await reads.get_environment(self._conn)
+
+    async def get_logs(self, count=50, severity=None):
+        from app.devices.cisco_ios import reads
+
+        return await reads.get_logs(self._conn, count, severity)
+
+    async def get_inventory(self):
+        from app.devices.cisco_ios import reads
+
+        return await reads.get_inventory(self._conn)
+
+    async def list_stack(self):
+        from app.devices.cisco_ios import reads
+
+        return await reads.list_stack(self._conn)
+
+    async def get_err_disabled(self):
+        from app.devices.cisco_ios import reads
+
+        return await reads.get_err_disabled(self._conn)
+
+    async def get_power_inline(self):
+        from app.devices.cisco_ios import reads
+
+        return await reads.get_power_inline(self._conn)
+
+    async def get_routes(self):
+        from app.devices.cisco_ios import reads
+
+        return await reads.get_routes(self._conn)
+
+    async def get_routing_neighbors(self, protocol="ospf"):
+        from app.devices.cisco_ios import reads
+
+        return await reads.get_routing_neighbors(self._conn, protocol)
+
+    async def get_dhcp_bindings(self):
+        from app.devices.cisco_ios import reads
+
+        return await reads.get_dhcp_bindings(self._conn)
+
+    async def get_redundancy(self):
+        from app.devices.cisco_ios import reads
+
+        return await reads.get_redundancy(self._conn)
+
+    async def get_config_diff(self):
+        from app.devices.cisco_ios import reads
+
+        return await reads.get_config_diff(self._conn)
 
     async def get_users(self):
         """Normalized local user accounts (never credential material)."""
@@ -267,14 +416,23 @@ class CiscoIOSDriver:
         full_name = expand_interface_name(name)
         # scrapli: send_config takes one string; send_configs takes a list and
         # returns a MultiResponse (iterable, with an aggregate .failed flag).
-        response = await self._conn.send_configs(
-            [f"interface {full_name}", command]
-        )
+        response = await self._conn.send_configs([f"interface {full_name}", command])
         if response.failed:
             from app.core.errors import ErrorCode, NetcomplyError
 
             raise NetcomplyError(
                 f"The device rejected the configuration command for {full_name}.",
+                code=ErrorCode.COMMAND_REJECTED,
+                http_status=502,
+            )
+
+    async def _configure_global(self, commands: list[str]) -> None:
+        """Global config-mode sequence (vlan config, etc.)."""
+        assert self._conn is not None
+        response = await self._conn.send_configs(commands)
+        if response.failed:
+            raise NetcomplyError(
+                "The device rejected the configuration commands.",
                 code=ErrorCode.COMMAND_REJECTED,
                 http_status=502,
             )

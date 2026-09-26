@@ -7,6 +7,7 @@ Security rules baked in (SECURITY.md §4, PRD §13):
 - the model is told it has no authority over approval, safety, or scope;
 - output is requested as JSON only; the service layer validates the shape.
 """
+
 from __future__ import annotations
 
 import json

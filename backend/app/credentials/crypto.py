@@ -2,6 +2,7 @@
 
 Key material comes from NETCOMPLY_SECRET_ENCRYPTION_KEY (outside the DB).
 """
+
 from __future__ import annotations
 
 from cryptography.fernet import Fernet, InvalidToken

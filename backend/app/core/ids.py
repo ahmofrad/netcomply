@@ -3,6 +3,7 @@
 uuid.uuid7() is only available on Python 3.13+; v0.1 supports Python 3.12,
 so an RFC 9562-compliant fallback is provided.
 """
+
 from __future__ import annotations
 
 import secrets

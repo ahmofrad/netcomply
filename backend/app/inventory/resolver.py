@@ -3,6 +3,7 @@
 Natural-language targets always resolve to an explicit persisted device list.
 Ambiguity blocks; disabled devices are excluded; nothing is guessed.
 """
+
 from __future__ import annotations
 
 import uuid
@@ -128,10 +129,7 @@ class TargetResolver:
         from sqlalchemy.orm import selectinload
 
         result = await self.session.execute(
-            select(Device)
-            .options(selectinload(Device.tags))
-            .order_by(Device.hostname)
-            .limit(limit)
+            select(Device).options(selectinload(Device.tags)).order_by(Device.hostname).limit(limit)
         )
         return [
             {

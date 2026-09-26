@@ -4,6 +4,7 @@ Drivers translate between normalized capabilities and vendor reality.
 They never: authenticate users, decide RBAC, decide approvals, or fan out
 across devices.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass

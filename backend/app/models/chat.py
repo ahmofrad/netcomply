@@ -1,4 +1,5 @@
 """Chat sessions/messages (DATA_MODEL.md §13-§14) and task results (§18)."""
+
 from __future__ import annotations
 
 import uuid
@@ -48,7 +49,6 @@ class ChatMessage(UUIDPrimaryKeyMixin, Base):
 
 
 class TaskResult(UUIDPrimaryKeyMixin, Base):
-
     """Read results and per-target outcomes (DATA_MODEL.md §18)."""
 
     __tablename__ = "task_results"

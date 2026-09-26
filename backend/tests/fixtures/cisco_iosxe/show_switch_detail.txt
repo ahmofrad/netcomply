@@ -1,0 +1,6 @@
+Switch/Stack Mac Address : 84b8.02aa.bb00
+                                           H/W   Current
+Switch#   Role    Mac Address     Priority Version  State
+--------------------------------------------------------------------------------
+*1       Active   84b8.02aa.bb00     15    V01     Ready
+ 2       Member   84b8.02aa.cc00     10    V01     Ready

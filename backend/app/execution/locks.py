@@ -4,6 +4,7 @@ One write execution per device at a time. Acquisition is transactional;
 leases expire so crashed runners don't lock devices forever; expired locks
 are stealable by the next execution (and cleaned on startup).
 """
+
 from __future__ import annotations
 
 import uuid
@@ -70,7 +71,5 @@ class DeviceLockService:
     async def release_expired(self) -> int:
         """Startup reconciliation (TASK_LIFECYCLE.md §22.1)."""
         now = datetime.now(UTC)
-        result = await self.session.execute(
-            delete(DeviceLock).where(DeviceLock.expires_at <= now)
-        )
+        result = await self.session.execute(delete(DeviceLock).where(DeviceLock.expires_at <= now))
         return result.rowcount or 0

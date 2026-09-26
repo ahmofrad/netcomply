@@ -1,0 +1,7 @@
+VLAN Name                             Status    Ports
+---- -------------------------------- --------- -------------------------------
+1    default                          active    Gi1/0/41, Gi1/0/42
+50   MGMT                             active    Gi1/0/48
+100  DATA                             active    Gi1/0/1, Gi1/0/2, Gi1/0/3, Gi1/0/15
+120  VOICE                            active    Gi1/0/47
+200  GUEST                            active

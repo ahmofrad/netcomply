@@ -1,4 +1,5 @@
 """Capability registry tests (CAP-001/003, TESTING.md §7)."""
+
 import pytest
 
 from app.capabilities import registry

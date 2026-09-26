@@ -4,6 +4,7 @@ Enabled per-device by setting platform to 'fake'. Lets the full stack run
 end-to-end without lab hardware (TESTING.md §29). Serves a deterministic
 48-port switch interface table so list/filter/get behavior is testable.
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -40,6 +41,14 @@ def _build_interfaces() -> list[InterfaceState]:
 # Process-wide device state, keyed by hostname. Lets writes persist across
 # connections so planning/pre-check/verify see realistic state transitions.
 _STATE_STORE: dict[str, dict[str, InterfaceState]] = {}
+_VLANS: dict[str, dict[int, str]] = {}
+_RELOADS: dict[str, int] = {}
+
+
+def _vlans_for(hostname: str) -> dict[int, str]:
+    if hostname not in _VLANS:
+        _VLANS[hostname] = {1: "default", 100: "DATA", 120: "VOICE"}
+    return _VLANS[hostname]
 
 
 class FakeDriver:
@@ -48,13 +57,32 @@ class FakeDriver:
     SUPPORTED = {
         "device.get_facts",
         "device.get_config",
+        "device.get_users",
         "interface.list",
         "interface.get",
+        "interface.errors",
+        "interface.err_disabled",
+        "interface.get_power",
         "config.backup",
+        "config.diff",
         "cli.show",
         "interface.shutdown",
         "interface.no_shutdown",
         "interface.set_description",
+        "neighbor.list",
+        "vlan.list",
+        "mac.list",
+        "arp.list",
+        "spanningtree.list",
+        "system.get_resources",
+        "system.get_environment",
+        "system.get_logs",
+        "system.get_inventory",
+        "stack.list",
+        "routing.get_routes",
+        "routing.get_neighbors",
+        "dhcp.get_bindings",
+        "redundancy.list",
     }
 
     def __init__(self) -> None:
@@ -143,6 +171,30 @@ class FakeDriver:
         if iface is not None and self._interfaces is not None:
             self._interfaces[iface.name] = iface.model_copy(update={"description": description})
 
+    async def set_interface_vlan(self, name: str, vlan_id: int) -> None:
+        iface = await self.get_interface(name)
+        if iface is not None and self._interfaces is not None:
+            self._interfaces[iface.name] = iface.model_copy(update={"access_vlan": vlan_id})
+            if self._target is not None:
+                vlans = _vlans_for(self._target.hostname)
+                if vlan_id not in vlans:
+                    vlans[vlan_id] = f"VLAN{vlan_id}"
+
+    async def create_vlan(self, vlan_id: int, name: str) -> None:
+        if self._target is not None:
+            _vlans_for(self._target.hostname)[vlan_id] = name
+
+    async def delete_vlan(self, vlan_id: int) -> None:
+        if self._target is not None:
+            _vlans_for(self._target.hostname).pop(vlan_id, None)
+
+    async def save_config(self) -> None:
+        return None
+
+    async def reload_device(self, in_minutes: int) -> None:
+        if self._target is not None:
+            _RELOADS[self._target.hostname] = in_minutes
+
     async def get_users(self):
         from app.devices.cisco_ios.users import LocalUser
 
@@ -187,6 +239,227 @@ class FakeDriver:
                 **base,
             ),
         ]
+
+    # Wave 1 reads — deterministic canned data for development/tests.
+
+    async def get_neighbors(self):
+        from app.devices.base.models import Neighbor
+
+        return [
+            Neighbor(
+                local_interface="Te1/1/1",
+                neighbor_hostname="SW-CORE-01",
+                neighbor_interface="TenGigabitEthernet1/0/1",
+                neighbor_ip="10.10.0.2",
+                platform="cisco C9300-48P",
+                capabilities="Router Switch",
+                protocol="cdp",
+            )
+        ]
+
+    async def list_vlans(self):
+        from app.devices.base.models import Vlan
+
+        hostname = self._target.hostname if self._target else "SW-FAKE"
+        vlans = _vlans_for(hostname)
+        return [
+            Vlan(vlan_id=v, name=vlans[v], status="active", interfaces=[])
+            for v in sorted(vlans)
+        ]
+
+    async def list_mac_table(self, mac_address=None, vlan=None, interface=None):
+        from app.devices.base.models import MacEntry
+
+        rows = [
+            MacEntry(
+                mac_address="84b8.02aa.bb01", vlan_id=100, entry_type="dynamic", port="Gi1/0/1"
+            ),
+            MacEntry(
+                mac_address="84b8.02aa.bb15", vlan_id=100, entry_type="dynamic", port="Gi1/0/15"
+            ),
+        ]
+        if mac_address:
+            rows = [r for r in rows if mac_address.lower() in r.mac_address.lower()]
+        if vlan is not None:
+            rows = [r for r in rows if r.vlan_id == vlan]
+        if interface:
+            rows = [r for r in rows if r.port == interface]
+        return rows
+
+    async def list_arp(self, ip_address=None):
+        from app.devices.base.models import ArpEntry
+
+        rows = [
+            ArpEntry(
+                ip_address="10.10.1.21",
+                mac_address="84b8.02aa.bb01",
+                age_minutes=12,
+                interface="Vlan100",
+            ),
+        ]
+        if ip_address:
+            rows = [r for r in rows if r.ip_address == ip_address]
+        return rows
+
+    async def list_spanning_tree(self):
+        from app.devices.base.models import SpanningTreePort
+
+        return [
+            SpanningTreePort(vlan_id=100, interface="Gi1/0/47", role="Desg", status="FWD", cost=4),
+            SpanningTreePort(vlan_id=100, interface="Gi1/0/48", role="Back", status="BLK", cost=4),
+        ]
+
+    async def get_resources(self):
+        from app.devices.base.models import SystemResources
+
+        return SystemResources(
+            cpu_5_sec_pct=24,
+            cpu_1_min_pct=27,
+            cpu_5_min_pct=21,
+            memory_total_bytes=1836576768,
+            memory_used_bytes=412345678,
+            memory_free_bytes=1424231090,
+        )
+
+    async def get_environment(self):
+        from app.devices.base.models import EnvironmentStatus
+
+        return EnvironmentStatus(
+            power_supplies=[
+                {"module": "1A", "pid": "PWR-C6-600WAC", "status": "OK", "watts": "600"}
+            ],
+            inlet_temperature_c=32,
+            inlet_state="GREEN",
+            hotspot_temperature_c=41,
+            hotspot_state="GREEN",
+        )
+
+    async def get_logs(self, count=50, severity=None):
+        from app.devices.base.models import LogEntry
+
+        entries = [
+            LogEntry(
+                timestamp="Sep 24 06:12:41.123",
+                facility="LINK",
+                severity="3",
+                mnemonic="UPDOWN",
+                message="Interface GigabitEthernet1/0/15, changed state to down",
+            )
+        ]
+        return entries[-count:]
+
+    async def get_inventory(self):
+        from app.devices.base.models import InventoryItem
+
+        return [
+            InventoryItem(
+                name="cisco FAKE-9000",
+                description="Fake switch",
+                pid="FAKE-9000",
+                vid="V01",
+                serial_number="FAKE123456",
+            )
+        ]
+
+    async def list_stack(self):
+        from app.devices.base.models import StackMember
+
+        return [
+            StackMember(
+                switch_number=1,
+                role="Active",
+                mac_address="84b8.02aa.bb00",
+                priority=15,
+                state="Ready",
+            )
+        ]
+
+    async def get_err_disabled(self):
+        from app.devices.base.models import ErrDisabledInterface
+
+        return [
+            ErrDisabledInterface(interface="Gi1/0/22", name=None, reason="link-flap"),
+        ]
+
+    async def get_power_inline(self):
+        from app.devices.base.models import PowerInterface
+
+        return [
+            PowerInterface(
+                interface="Gi1/0/1",
+                admin_status="auto",
+                operational_status="on",
+                power_watts=15.4,
+                device="AIR-AP3802I-A-K9",
+                max_watts=30.0,
+            ),
+        ]
+
+    async def get_routes(self):
+        from app.devices.base.models import Route
+
+        return [
+            Route(
+                network="0.0.0.0",  # noqa: S104 - a route's default prefix, not a bind
+                prefix_length=0,
+                protocol="static",
+                distance=1,
+                metric=0,
+                nexthop_ip="10.10.0.1",
+                nexthop_if=None,
+                uptime=None,
+            ),
+            Route(
+                network="10.10.1.0",
+                prefix_length=24,
+                protocol="connected",
+                distance=0,
+                metric=0,
+                nexthop_ip=None,
+                nexthop_if="Vlan101",
+                uptime=None,
+            ),
+        ]
+
+    async def get_routing_neighbors(self, protocol="ospf"):
+        from app.devices.base.models import RoutingNeighbor
+
+        return [
+            RoutingNeighbor(
+                protocol=protocol, neighbor="10.10.0.2", state="FULL/DR", interface="Vlan100"
+            ),
+        ]
+
+    async def get_dhcp_bindings(self):
+        from app.devices.base.models import DhcpBinding
+
+        return [
+            DhcpBinding(
+                ip_address="10.10.1.50",
+                client_id="0184.b802.aabb.01",
+                lease_expiration="Sep 25 2026 06:30 AM",
+                binding_type="Automatic",
+                state="Active",
+            ),
+        ]
+
+    async def get_redundancy(self):
+        from app.devices.base.models import RedundancyGroup
+
+        return [
+            RedundancyGroup(
+                interface="Vlan100",
+                group="1",
+                protocol="hsrp",
+                state="Active",
+                virtual_ip="10.10.1.1",
+                active_router="local",
+                standby_router="10.10.1.2",
+            ),
+        ]
+
+    async def get_config_diff(self):
+        return {"changed_lines": 0, "has_unsaved_changes": False, "sample": []}
 
     async def get_config(self, config_type: str = "running") -> str:
         hostname = self._target.hostname if self._target else "SW-FAKE"

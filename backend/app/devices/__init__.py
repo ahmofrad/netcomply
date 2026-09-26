@@ -3,6 +3,7 @@
 Importing this package registers all built-in drivers. Adding a driver means:
 implement the contract, register here, declare supported capabilities.
 """
+
 from app.devices.base.driver import DriverRegistry, registry
 from app.devices.cisco_ios.driver import CiscoIOSDriver
 from app.devices.fake.driver import FakeDriver

@@ -1,4 +1,5 @@
 """RBAC model (DATA_MODEL.md §5-§8)."""
+
 from __future__ import annotations
 
 import uuid

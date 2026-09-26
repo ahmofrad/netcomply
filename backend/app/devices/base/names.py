@@ -3,6 +3,7 @@
 'Gi1/0/15' and 'GigabitEthernet1/0/15' are the same resource. The driver
 layer normalizes; the core never sees raw variants.
 """
+
 from __future__ import annotations
 
 _PREFIXES = {
@@ -60,7 +61,7 @@ def shorten_interface_name(name: str) -> str:
     expanded = expand_interface_name(name)
     for long, short in _SHORT_PREFIXES.items():
         if expanded.startswith(long):
-            return short + expanded[len(long):]
+            return short + expanded[len(long) :]
     return expanded
 
 

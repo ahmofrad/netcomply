@@ -1,6 +1,7 @@
 """Policy models (v0.4, PRD §8.3/§42). A policy is persistent desired state:
 evaluate on a schedule, record findings (drift), remediate through normal
 approval-gated tasks (ADR-0006/TASK_LIFECYCLE §20)."""
+
 from __future__ import annotations
 
 import uuid

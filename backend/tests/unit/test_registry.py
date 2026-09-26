@@ -1,4 +1,5 @@
 """Registry behavior: unknown platforms must fail explicitly (no guessing)."""
+
 import pytest
 
 from app.core.errors import ErrorCode, NetcomplyError

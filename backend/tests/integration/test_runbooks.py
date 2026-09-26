@@ -1,5 +1,6 @@
 """Runbook tests (v0.3): CRUD, variable substitution, launch pipeline,
 save-from-task, audit linkage."""
+
 from __future__ import annotations
 
 import asyncio
@@ -48,9 +49,7 @@ async def _create_read_runbook(client, name: str, hostname: str) -> dict:
             "name": name,
             "description": "Down interfaces check",
             "target_selector": {"devices": [hostname]},
-            "actions": [
-                {"capability": "interface.list", "parameters": {"oper_status": "down"}}
-            ],
+            "actions": [{"capability": "interface.list", "parameters": {"oper_status": "down"}}],
         },
     )
     assert resp.status_code == 201, resp.text

@@ -1,0 +1,20 @@
+Device ID: SW-CORE-01.lab.local
+System Name: SW-CORE-01
+
+Interface address(es):
+    IPv4 Address: 10.10.0.2
+Platform: cisco C9300-48P, Capabilities: Router Switch IGMP
+Interface: TenGigabitEthernet1/1/1, Port ID (outgoing port): TenGigabitEthernet1/0/1
+Holdtime: 145 sec
+
+Version:
+Cisco IOS Software, Catalyst L3 Switch Software
+
+Device ID: AP-FLOOR2-01.lab.local
+System Name: AP-FLOOR2-01
+
+Interface address(es):
+    IPv4 Address: 10.10.5.11
+Platform: cisco AIR-AP3802I, Capabilities: Trans-Bridge Source-Route-Bridge
+Interface: GigabitEthernet1/0/1, Port ID (outgoing port): GigabitEthernet0
+Holdtime: 180 sec

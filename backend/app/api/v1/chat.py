@@ -1,4 +1,5 @@
 """Chat API (API.md §11). Messages create tasks; nothing executes inline."""
+
 from __future__ import annotations
 
 import uuid

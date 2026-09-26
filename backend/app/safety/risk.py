@@ -3,6 +3,7 @@
 Inputs: capability base risk, device role/protection, resource criticality,
 affected device/item counts, connectivity impact.
 """
+
 from __future__ import annotations
 
 from app.capabilities import registry as capability_registry

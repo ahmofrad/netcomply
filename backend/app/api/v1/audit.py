@@ -1,4 +1,5 @@
 """Audit events API (API.md §16). Append-only history, filterable."""
+
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query

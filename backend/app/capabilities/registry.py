@@ -3,6 +3,7 @@
 Every executable network operation maps to a registered capability. The AI
 may only request registered capabilities; unknown names are rejected.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -66,6 +67,37 @@ class UnusedPortsParams(BaseModel):
     min_days: int = Field(default=30, ge=1, le=365)
 
 
+class NoParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class RoutingNeighborsParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    protocol: Literal["ospf", "eigrp", "bgp"] = "ospf"
+
+
+class MacListParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mac_address: str | None = Field(default=None, max_length=32)
+    vlan: int | None = Field(default=None, ge=1, le=4094)
+    interface: str | None = Field(default=None, max_length=64)
+
+
+class ArpListParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ip_address: str | None = Field(default=None, max_length=45)
+
+
+class LogsParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    count: int = Field(default=50, ge=1, le=500)
+    severity: str | None = None  # informational | warning | error | critical
+
+
 class InterfaceShutdownParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -83,6 +115,36 @@ class InterfaceSetDescriptionParams(BaseModel):
 
     interface: str = Field(min_length=1, max_length=64)
     description: str = Field(min_length=1, max_length=200, pattern=r"^[A-Za-z0-9 _\-\.\(\)#/:,]+$")
+
+
+class InterfaceSetVlanParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    interface: str = Field(min_length=1, max_length=64)
+    vlan_id: int = Field(ge=1, le=4094)
+
+
+class VlanCreateParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    vlan_id: int = Field(ge=2, le=4094)  # VLAN 1 is the default; never "create" it
+    name: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_\-]+$")
+
+
+class VlanDeleteParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    vlan_id: int = Field(ge=2, le=4094)
+
+
+class ConfigSaveParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class DeviceReloadParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    in_minutes: int = Field(ge=1, le=1440)  # immediate reload is unsupported
 
 
 @dataclass(frozen=True)
@@ -253,6 +315,77 @@ register(
     )
 )
 
+# ---------------------------------------------------------------------------
+# Wave 1 read capabilities (v0.5): normalized operational reads for Cisco
+# switches. All parse via ntc-templates or hand-rolled fixture-tested parsers.
+_READ_PLATFORMS = frozenset({"iosxe", "ios", "fake"})
+
+_READ_SPECS: list[tuple[str, str, str, type[BaseModel]]] = [
+    ("neighbor.list", "Discovered neighbors (CDP/LLDP), normalized.", "neighbor.list", NoParams),
+    ("vlan.list", "VLANs with member ports.", "vlan.list", NoParams),
+    ("mac.list", "MAC address table entries.", "mac.list", MacListParams),
+    ("arp.list", "ARP table entries.", "arp.list", ArpListParams),
+    (
+        "spanningtree.list",
+        "Spanning-tree port roles/states per VLAN.",
+        "spanningtree.list",
+        NoParams,
+    ),
+    ("system.get_resources", "CPU and memory utilization.", "system.get_resources", NoParams),
+    (
+        "system.get_environment",
+        "Power supplies and temperature status.",
+        "system.get_environment",
+        NoParams,
+    ),
+    (
+        "system.get_logs",
+        "Recent syslog entries (bounded, redacted).",
+        "system.get_logs",
+        LogsParams,
+    ),
+    (
+        "system.get_inventory",
+        "Hardware inventory (PIDs, serials).",
+        "system.get_inventory",
+        NoParams,
+    ),
+    ("stack.list", "Stack members and their state.", "stack.list", NoParams),
+    (
+        "interface.err_disabled",
+        "Err-disabled ports and reasons.",
+        "interface.err_disabled",
+        NoParams,
+    ),
+    ("interface.get_power", "PoE draw per port.", "interface.get_power", NoParams),
+    ("routing.get_routes", "IP routing table.", "routing.get_routes", NoParams),
+    (
+        "routing.get_neighbors",
+        "Routing protocol adjacencies (ospf/eigrp/bgp).",
+        "routing.get_neighbors",
+        RoutingNeighborsParams,
+    ),
+    ("dhcp.get_bindings", "DHCP bindings.", "dhcp.get_bindings", NoParams),
+    ("redundancy.list", "HSRP/VRRP group state.", "redundancy.list", NoParams),
+    ("config.diff", "Running vs startup configuration diff summary.", "config.diff", NoParams),
+]
+
+for _name, _desc, _perm, _params in _READ_SPECS:
+    register(
+        Capability(
+            name=_name,
+            version="1.0",
+            description=_desc,
+            operation_type="observe",
+            access="read",
+            risk=RiskLevel.LOW,
+            permission=_perm,
+            parameters_model=_params,
+            approval_required=False,
+            supported_platforms=_READ_PLATFORMS,
+        )
+    )
+
 register(
     Capability(
         name="interface.unused_ports",
@@ -331,6 +464,81 @@ register(
         risk=RiskLevel.LOW,
         permission="interface.set_description",
         parameters_model=InterfaceSetDescriptionParams,
+        approval_required=True,
+        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+    )
+)
+
+# Wave 2 write capabilities (v0.5).
+register(
+    Capability(
+        name="interface.set_vlan",
+        version="1.0",
+        description="Assign an access interface to a VLAN.",
+        operation_type="change",
+        access="write",
+        risk=RiskLevel.MEDIUM,
+        permission="vlan.create",
+        parameters_model=InterfaceSetVlanParams,
+        approval_required=True,
+        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+    )
+)
+register(
+    Capability(
+        name="vlan.create",
+        version="1.0",
+        description="Create a VLAN with a name.",
+        operation_type="change",
+        access="write",
+        risk=RiskLevel.MEDIUM,
+        permission="vlan.create",
+        parameters_model=VlanCreateParams,
+        approval_required=True,
+        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+    )
+)
+register(
+    Capability(
+        name="vlan.delete",
+        version="1.0",
+        description="Delete a VLAN (blocked when it has member ports).",
+        operation_type="change",
+        access="write",
+        risk=RiskLevel.HIGH,
+        permission="vlan.delete",
+        parameters_model=VlanDeleteParams,
+        approval_required=True,
+        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+    )
+)
+register(
+    Capability(
+        name="config.save",
+        version="1.0",
+        description="Persist running-config to startup-config (write memory).",
+        operation_type="change",
+        access="write",
+        risk=RiskLevel.MEDIUM,
+        permission="config.save",
+        parameters_model=ConfigSaveParams,
+        approval_required=True,
+        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+    )
+)
+register(
+    Capability(
+        name="device.reload",
+        version="1.0",
+        description=(
+            "Schedule a device reload in N minutes (cancellable). "
+            "Immediate reload is unsupported."
+        ),
+        operation_type="change",
+        access="write",
+        risk=RiskLevel.CRITICAL,
+        permission="device.reload",
+        parameters_model=DeviceReloadParams,
         approval_required=True,
         supported_platforms=frozenset({"iosxe", "ios", "fake"}),
     )

@@ -1,4 +1,5 @@
 """Redaction tests (SECURITY.md §17, TESTING.md §25)."""
+
 from app.core.security import REDACTED, redact_deep, redact_text
 
 

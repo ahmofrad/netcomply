@@ -1,4 +1,5 @@
 """Async SQLAlchemy engine/session management (DATA_MODEL.md §35: Alembic owns schema)."""
+
 from __future__ import annotations
 
 from collections.abc import AsyncIterator

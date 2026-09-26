@@ -1,4 +1,5 @@
 """Crypto round-trip tests for the local secret provider (SECURITY.md §8)."""
+
 import os
 
 import pytest

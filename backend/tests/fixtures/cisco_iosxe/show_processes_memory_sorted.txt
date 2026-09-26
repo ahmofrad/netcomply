@@ -1,0 +1,5 @@
+Processor Pool Total: 1836576768 Used: 412345678 Free: 1424231090
+ lsmpi_io Pool Total: 6295128 Used: 4194304 Free: 2100824
+
+ PID TTY  Allocated      Freed    Holding    Getbufs  Retbufs Process
+   1   0  12345678      987654   11223344        123       45 Chunk Manager

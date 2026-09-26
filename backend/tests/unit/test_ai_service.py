@@ -1,4 +1,5 @@
 """Mock provider determinism + refusal behavior."""
+
 import pytest
 
 from app.ai.providers.mock import MockAIProvider

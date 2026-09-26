@@ -1,4 +1,5 @@
 """Parser tests for the Cisco driver (fixture-driven, TESTING.md §8-§9)."""
+
 from pathlib import Path
 
 import pytest

@@ -1,0 +1,6 @@
+Bindings from all pools not associated with VRF:
+IP address          Client-ID/              Lease expiration        Type       State      Interface
+                    Hardware address/
+                    User name
+10.10.1.50          0184.b802.aabb.01       Sep 25 2026 06:30 AM    Automatic  Active     Vlan100
+10.10.1.51          0100.2304.ffee.11       Sep 24 2026 11:12 PM    Automatic  Active     Vlan100

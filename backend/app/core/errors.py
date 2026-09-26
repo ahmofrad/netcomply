@@ -2,6 +2,7 @@
 
 User-facing messages must be actionable and secret-free (AGENTS.md §26).
 """
+
 from __future__ import annotations
 
 from enum import StrEnum

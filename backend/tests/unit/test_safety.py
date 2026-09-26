@@ -1,4 +1,5 @@
 """Safety evaluator matrix (CAPABILITIES.md §6.6, TESTING.md §7 write path)."""
+
 from app.devices.base.models import InterfaceState
 from app.models.inventory import Device
 from app.safety.interface_safety import evaluate_interface_shutdown

@@ -1,4 +1,5 @@
 """ORM models. Importing this package registers all tables on Base.metadata."""
+
 from app.models.audit import AuditEvent
 from app.models.base import Base
 from app.models.chat import ChatMessage, ChatSession, TaskResult

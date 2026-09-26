@@ -4,6 +4,7 @@ remediate only through approval-gated tasks (ADR-0006, TASK_LIFECYCLE §20).
 v0.4 scope: condition = one read capability; remediation = one write
 capability; remediation always approval-required (ADR-0004).
 """
+
 from __future__ import annotations
 
 import uuid
@@ -72,9 +73,7 @@ class PolicyService:
             created_by=created_by,
         )
         self.session.add(policy)
-        await self.audit.record(
-            AuditEventType.POLICY_CREATED, metadata={"policy": name}
-        )
+        await self.audit.record(AuditEventType.POLICY_CREATED, metadata={"policy": name})
         await self.session.commit()
         return policy
 
@@ -243,10 +242,14 @@ class PolicyService:
         self, policy: Policy, open_keys: set[tuple[uuid.UUID, str]]
     ) -> None:
         current_open = (
-            await self.session.execute(
-                select(Finding).where(Finding.policy_id == policy.id, Finding.status == "OPEN")
+            (
+                await self.session.execute(
+                    select(Finding).where(Finding.policy_id == policy.id, Finding.status == "OPEN")
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         now = datetime.now(UTC)
         for finding in current_open:
             if (finding.device_id, finding.resource_id) not in open_keys:

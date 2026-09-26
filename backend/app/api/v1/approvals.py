@@ -1,4 +1,5 @@
 """Plan + approval API (API.md §13-§14)."""
+
 from __future__ import annotations
 
 import uuid

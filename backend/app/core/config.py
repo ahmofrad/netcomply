@@ -1,4 +1,5 @@
 """Application configuration via environment variables (12-factor)."""
+
 from __future__ import annotations
 
 from functools import lru_cache

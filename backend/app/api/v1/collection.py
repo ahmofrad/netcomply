@@ -3,6 +3,7 @@
 Manual triggers are useful for dogfooding and tests; the scheduled loop runs
 on NETCOMPLY_COLLECTION_INTERVAL_SECONDS regardless.
 """
+
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends

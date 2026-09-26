@@ -3,6 +3,7 @@
 Idempotent; safe to run on every boot. Production requires
 NETCOMPLY_ADMIN_PASSWORD on first boot — fail closed otherwise.
 """
+
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -21,9 +22,7 @@ log = get_logger(__name__)
 
 
 async def seed_rbac(session: AsyncSession) -> None:
-    existing = {
-        p.name: p for p in (await session.execute(select(Permission))).scalars().all()
-    }
+    existing = {p.name: p for p in (await session.execute(select(Permission))).scalars().all()}
     for name in ALL_PERMISSIONS:
         if name not in existing:
             session.add(Permission(name=name, description=f"Permission: {name}"))
@@ -34,9 +33,7 @@ async def seed_rbac(session: AsyncSession) -> None:
 
     for role_name, permission_names in ROLE_PERMISSIONS.items():
         result = await session.execute(
-            select(Role)
-            .where(Role.name == role_name)
-            .options(selectinload(Role.permissions))
+            select(Role).where(Role.name == role_name).options(selectinload(Role.permissions))
         )
         role = result.scalar_one_or_none()
         if role is None:
@@ -53,9 +50,7 @@ async def seed_rbac(session: AsyncSession) -> None:
 
 async def seed_admin(session: AsyncSession) -> None:
     settings = get_settings()
-    user_count = (
-        await session.execute(select(func.count(User.id)))
-    ).scalar_one()
+    user_count = (await session.execute(select(func.count(User.id)))).scalar_one()
     if user_count > 0:
         return
 

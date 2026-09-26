@@ -1,0 +1,3 @@
+Port          Name               Status                    Reason
+Gi1/0/22                           err-disabled             link-flap
+Gi1/0/33      Old printer          err-disabled             psecure-violation

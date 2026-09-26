@@ -1,0 +1,6 @@
+Vlan100 - Group 1
+  State is Active
+    Virtual IP address is 10.10.1.1
+    Active virtual MAC address is 0000.0c9f.f001
+    Active router is local
+    Priority 110 (configured 110)

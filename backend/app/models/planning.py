@@ -3,6 +3,7 @@
 Plans are versioned and immutable after approval; approvals bind to an exact
 plan version. Replanning supersedes; old approvals never authorize new plans.
 """
+
 from __future__ import annotations
 
 import uuid

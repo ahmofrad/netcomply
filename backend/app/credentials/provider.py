@@ -3,6 +3,7 @@
 Application logic depends on SecretProvider, not on PostgreSQL storage.
 Decrypted values must be used immediately and never logged or serialized.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass

@@ -187,6 +187,9 @@ class ExecutionEngine:
 
     async def _run_item(self, task, execution, device, driver, item) -> str:
         """Returns one of: verified | failed | skipped | applied."""
+        if item.resource_type != "interface":
+            return await self._run_non_interface_item(task, execution, device, driver, item)
+
         item.status = ChangeItemStatus.EXECUTING.value
         await self.session.flush()
 
@@ -319,6 +322,128 @@ class ExecutionEngine:
 
     # ------------------------------------------------------------- helpers
 
+    async def _run_non_interface_item(self, task, execution, device, driver, item) -> str:
+        """Device/VLAN/config-scope writes (Wave 2). Same contract: fresh
+        pre-check, snapshot, deterministic apply, verification."""
+        capability = item.capability_name
+        params = item.proposed_state_json or {}
+        item.status = ChangeItemStatus.EXECUTING.value
+        await self.session.flush()
+
+        try:
+            if capability == "vlan.create":
+                vlans = await driver.list_vlans()
+                if any(v.vlan_id == int(item.resource_id) for v in vlans):
+                    item.status = ChangeItemStatus.NO_CHANGE.value
+                    await self.session.flush()
+                    return "verified"
+                await self._snapshot(
+                    task,
+                    execution,
+                    device,
+                    item,
+                    "PRE_CHANGE",
+                    {"existing_vlans": [v.vlan_id for v in vlans]},
+                )
+                await driver.create_vlan(int(item.resource_id), params.get("name", ""))
+                await self._step(
+                    execution,
+                    device.id,
+                    item.id,
+                    ExecutionStepStage.EXECUTION,
+                    ExecutionStepStatus.SUCCESS,
+                )
+                after = await driver.list_vlans()
+                created = next((v for v in after if v.vlan_id == int(item.resource_id)), None)
+                if created is None or (params.get("name") and created.name != params["name"]):
+                    await self._fail_item(
+                        task,
+                        execution,
+                        item,
+                        "VERIFICATION_FAILED",
+                        "VLAN was not created with the requested name.",
+                    )
+                    return "failed"
+            elif capability == "vlan.delete":
+                vlans = await driver.list_vlans()
+                if not any(v.vlan_id == int(item.resource_id) for v in vlans):
+                    item.status = ChangeItemStatus.NO_CHANGE.value
+                    await self.session.flush()
+                    return "verified"
+                await self._snapshot(
+                    task,
+                    execution,
+                    device,
+                    item,
+                    "PRE_CHANGE",
+                    {"existing_vlans": [v.vlan_id for v in vlans]},
+                )
+                await driver.delete_vlan(int(item.resource_id))
+                await self._step(
+                    execution,
+                    device.id,
+                    item.id,
+                    ExecutionStepStage.EXECUTION,
+                    ExecutionStepStatus.SUCCESS,
+                )
+                after = await driver.list_vlans()
+                if any(v.vlan_id == int(item.resource_id) for v in after):
+                    await self._fail_item(
+                        task,
+                        execution,
+                        item,
+                        "VERIFICATION_FAILED",
+                        "VLAN still exists after delete.",
+                    )
+                    return "failed"
+            elif capability == "config.save":
+                await driver.save_config()
+                await self._step(
+                    execution,
+                    device.id,
+                    item.id,
+                    ExecutionStepStage.EXECUTION,
+                    ExecutionStepStatus.SUCCESS,
+                )
+            elif capability == "device.reload":
+                await driver.reload_device(int(params.get("reload_scheduled_in_minutes", 5)))
+                await self._step(
+                    execution,
+                    device.id,
+                    item.id,
+                    ExecutionStepStage.EXECUTION,
+                    ExecutionStepStatus.SUCCESS,
+                )
+            else:
+                await self._fail_item(
+                    task,
+                    execution,
+                    item,
+                    "UNSUPPORTED_CAPABILITY",
+                    f"No executor for {capability}.",
+                )
+                return "failed"
+        except Exception as exc:
+            code = exc.code.value if isinstance(exc, NetcomplyError) else "COMMAND_REJECTED"
+            await self._fail_item(task, execution, item, code, str(exc)[:300])
+            return "failed"
+
+        await self._step(
+            execution, device.id, item.id, ExecutionStepStage.VERIFY, ExecutionStepStatus.SUCCESS
+        )
+        await self._snapshot(
+            task, execution, device, item, "POST_CHANGE", {"capability": capability}
+        )
+        item.status = ChangeItemStatus.VERIFIED.value
+        await self.audit.record(
+            AuditEventType.CHANGE_VERIFIED,
+            task_id=task.id,
+            execution_id=execution.id,
+            device_id=device.id,
+            metadata={"item": item.resource_id, "capability": capability},
+        )
+        return "verified"
+
     @staticmethod
     def _item_params(item: ChangeItem) -> dict[str, Any]:
         proposed = item.proposed_state_json or {}
@@ -332,6 +457,8 @@ class ExecutionEngine:
             return interface.admin_status == "up"
         if capability == "interface.set_description":
             return interface.description == params.get("description")
+        if capability == "interface.set_vlan":
+            return interface.access_vlan == params.get("access_vlan")
         return False
 
     @staticmethod
@@ -342,6 +469,8 @@ class ExecutionEngine:
             await driver.no_shutdown_interface(name)
         elif capability == "interface.set_description":
             await driver.set_interface_description(name, params.get("description", ""))
+        elif capability == "interface.set_vlan":
+            await driver.set_interface_vlan(name, int(params.get("access_vlan", 0)))
         else:
             raise NetcomplyError(
                 f"No executor for capability {capability}.",

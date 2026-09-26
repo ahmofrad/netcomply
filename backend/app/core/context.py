@@ -1,5 +1,6 @@
 """Request context: correlation IDs propagated to logs and audit metadata
 (API.md §23)."""
+
 from __future__ import annotations
 
 import uuid

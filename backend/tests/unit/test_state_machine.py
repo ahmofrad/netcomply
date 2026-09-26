@@ -1,4 +1,5 @@
 """Task state machine tests (TASK_LIFECYCLE.md §3, TESTING.md §16)."""
+
 import pytest
 
 from app.core.enums import TaskStatus

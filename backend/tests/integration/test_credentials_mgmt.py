@@ -1,4 +1,5 @@
 """Credential profile management: rotate, rename, disable, reference guard."""
+
 from __future__ import annotations
 
 import uuid
@@ -77,9 +78,7 @@ async def test_rename_and_clear_enable_secret(client):
 async def test_duplicate_rename_rejected(client):
     a = await _profile(client, f"dup-a-{uuid.uuid4().hex[:6]}")
     b = await _profile(client, f"dup-b-{uuid.uuid4().hex[:6]}")
-    resp = await client.patch(
-        f"/api/v1/credential-profiles/{b['id']}", json={"name": a["name"]}
-    )
+    resp = await client.patch(f"/api/v1/credential-profiles/{b['id']}", json={"name": a["name"]})
     assert resp.status_code == 409
 
 

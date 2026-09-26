@@ -1,0 +1,15 @@
+VLAN 200
+  Spanning tree enabled protocol ieee
+  Root ID    Priority    33072
+             Address     84b8.02aa.ff00
+             This bridge is the root
+             Hello Time   2 sec  Max Age 20 sec  Forward Delay 15 sec
+
+  Bridge ID  Priority    33072  (priority 32768 sys-id-ext 200)
+             Address     84b8.02aa.ff00
+             Hello Time   2 sec  Max Age 20 sec  Forward Delay 15 sec
+
+Interface           Role Sts Cost      Prio.Nbr Type
+------------------- ---- --- --------- -------- --------------------------------
+Gi1/0/47            Desg FWD 4         128.47   P2p
+Gi1/0/48            Back BLK 4         128.48   P2p

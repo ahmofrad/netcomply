@@ -1,0 +1,9 @@
+Codes: L - local, C - connected, S - static, R - RIP, O - OSPF, B - BGP
+Gateway of last resort is 10.10.0.1 to network 0.0.0.0
+
+S*    0.0.0.0/0 [1/0] via 10.10.0.1
+      10.10.0.0/24 is directly connected, Vlan100
+C     10.10.1.0/24 is directly connected, Vlan101
+L     10.10.1.11/32 is directly connected, Vlan101
+O     10.20.0.0/16 [110/20] via 10.10.0.2, 2w3d, Vlan100
+B     192.168.0.0/24 [20/0] via 10.10.0.254, 5d12h

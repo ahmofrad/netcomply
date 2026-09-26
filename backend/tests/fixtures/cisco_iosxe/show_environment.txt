@@ -1,0 +1,9 @@
+SWITCH 1
+--------
+Power Supply A:  OK
+Power Supply B:  Not present
+
+Fan Tray:  OK
+
+Temperature:  Normal
+Inlet temperature:  32 degrees Celsius

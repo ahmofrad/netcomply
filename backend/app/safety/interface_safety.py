@@ -5,6 +5,7 @@ detected/suspected uplinks, trunks, port-channel members, management
 interfaces, and protected devices — no override path in v0.1
 (CAPABILITIES.md §6.6).
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field

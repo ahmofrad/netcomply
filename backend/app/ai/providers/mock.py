@@ -6,6 +6,7 @@ audit) can be exercised without an external provider. A real provider
 implements the same Protocol and its output passes through the identical
 validation path.
 """
+
 from __future__ import annotations
 
 import re
@@ -39,9 +40,7 @@ class MockAIProvider:
         reference_text = text
         if ("those" in lower or "them" in lower or "these" in lower) and context:
             for entry in reversed(context):
-                if entry.get("role") == "user" and (
-                    _INTERFACE_RE.search(entry.get("content", ""))
-                ):
+                if entry.get("role") == "user" and (_INTERFACE_RE.search(entry.get("content", ""))):
                     reference_text = f"{text} {entry['content']}"
                     break
 
@@ -93,9 +92,7 @@ class MockAIProvider:
                 "intent_version": "1.0",
                 "operation": "observe",
                 "targets": targets,
-                "actions": [
-                    {"capability": "cli.show", "parameters": {"command": command}}
-                ],
+                "actions": [{"capability": "cli.show", "parameters": {"command": command}}],
                 "reason": reason,
             }
 
@@ -107,6 +104,48 @@ class MockAIProvider:
                 "actions": [{"capability": "interface.errors", "parameters": {}}],
                 "reason": reason,
             }
+
+        # Wave-1 read patterns (checked in rough order of specificity)
+        if "neighbor" in lower or "connected to" in lower or "cdp" in lower or "lldp" in lower:
+            return _observe("neighbor.list", {}, targets, reason)
+        if "vlan" in lower:
+            return _observe("vlan.list", {}, targets, reason)
+        if "mac" in lower and ("table" in lower or "address" in lower or "where" in lower):
+            return _observe("mac.list", {}, targets, reason)
+        if "arp" in lower:
+            return _observe("arp.list", {}, targets, reason)
+        if "spanning" in lower or "stp" in lower or "blocking" in lower:
+            return _observe("spanningtree.list", {}, targets, reason)
+        if "cpu" in lower or "memory" in lower or "resources" in lower or "overload" in lower:
+            return _observe("system.get_resources", {}, targets, reason)
+        if (
+            "temperature" in lower
+            or "power suppl" in lower
+            or "fan" in lower
+            or "environment" in lower
+        ):
+            return _observe("system.get_environment", {}, targets, reason)
+        if "log" in lower or "syslog" in lower:
+            return _observe("system.get_logs", {}, targets, reason)
+        if "inventory" in lower or "hardware" in lower or "serial" in lower:
+            return _observe("system.get_inventory", {}, targets, reason)
+        if "stack" in lower:
+            return _observe("stack.list", {}, targets, reason)
+        if "err-disabled" in lower or "errdisabled" in lower:
+            return _observe("interface.err_disabled", {}, targets, reason)
+        if "poe" in lower or "power inline" in lower:
+            return _observe("interface.get_power", {}, targets, reason)
+        if "route" in lower or "routing table" in lower:
+            return _observe("routing.get_routes", {}, targets, reason)
+        if "ospf" in lower or "eigrp" in lower or "bgp" in lower or "adjacenc" in lower:
+            proto = "bgp" if "bgp" in lower else ("eigrp" if "eigrp" in lower else "ospf")
+            return _observe("routing.get_neighbors", {"protocol": proto}, targets, reason)
+        if "dhcp" in lower or "lease" in lower or "binding" in lower:
+            return _observe("dhcp.get_bindings", {}, targets, reason)
+        if "hsrp" in lower or "vrrp" in lower or "redundan" in lower or "standby" in lower:
+            return _observe("redundancy.list", {}, targets, reason)
+        if "unsaved" in lower or "diff" in lower or ("config" in lower and "change" in lower):
+            return _observe("config.diff", {}, targets, reason)
 
         if "admin users" in lower or "local users" in lower or "user accounts" in lower:
             return {
@@ -236,9 +275,7 @@ class MockAIProvider:
         return (title[:60] + "…") if len(title) > 60 else title or "Untitled chat"
 
     @staticmethod
-    def _targets(
-        text: str, lower: str, inventory_digest: list[dict[str, Any]]
-    ) -> dict[str, Any]:
+    def _targets(text: str, lower: str, inventory_digest: list[dict[str, Any]]) -> dict[str, Any]:
         devices: list[str] = []
         for d in inventory_digest:
             if d["hostname"].lower() in lower:
@@ -264,3 +301,13 @@ class MockAIProvider:
         if filters:
             out["device_filters"] = filters
         return out
+
+
+def _observe(capability: str, parameters: dict, targets: dict, reason: str) -> dict:
+    return {
+        "intent_version": "1.0",
+        "operation": "observe",
+        "targets": targets,
+        "actions": [{"capability": capability, "parameters": parameters}],
+        "reason": reason,
+    }

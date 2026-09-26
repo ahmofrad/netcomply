@@ -1,4 +1,5 @@
 """Fake driver behavior (enables E2E without lab hardware, TESTING.md §29)."""
+
 import pytest
 
 from app.core.enums import CapabilityResultStatus

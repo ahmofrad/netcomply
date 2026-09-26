@@ -1,4 +1,5 @@
 """Approvals history endpoint test: decision + approver identity + task context."""
+
 from __future__ import annotations
 
 import asyncio

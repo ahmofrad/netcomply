@@ -4,6 +4,7 @@ Turns a validated CHANGE task into a persisted, versioned plan with current
 state, proposed state, pre-checks, per-item risk, and rollback metadata.
 Runs inside the TaskRunner (ADR-0007) — planning touches devices.
 """
+
 from __future__ import annotations
 
 import uuid
@@ -35,11 +36,7 @@ class PlanningService:
 
     async def build_plan(self, task: Task) -> ChangePlan:
         targets = (
-            (
-                await self.session.execute(
-                    select(TaskTarget).where(TaskTarget.task_id == task.id)
-                )
-            )
+            (await self.session.execute(select(TaskTarget).where(TaskTarget.task_id == task.id)))
             .scalars()
             .all()
         )
@@ -62,8 +59,7 @@ class PlanningService:
             task_id=task.id,
             version=version,
             status=ChangePlanStatus.DRAFT.value,
-            expires_at=datetime.now(UTC)
-            + timedelta(minutes=get_settings().write_plan_ttl_minutes),
+            expires_at=datetime.now(UTC) + timedelta(minutes=get_settings().write_plan_ttl_minutes),
         )
         self.session.add(plan)
         await self.session.flush()
@@ -82,9 +78,7 @@ class PlanningService:
             "changes": len(items),
             "blocked": sum(1 for i in items if i.status == ChangeItemStatus.BLOCKED.value),
             "no_change": sum(1 for i in items if i.status == ChangeItemStatus.NO_CHANGE.value),
-            "actionable": sum(
-                1 for i in items if i.status == ChangeItemStatus.PLANNED.value
-            ),
+            "actionable": sum(1 for i in items if i.status == ChangeItemStatus.PLANNED.value),
         }
         plan.status = ChangePlanStatus.AWAITING_APPROVAL.value
         await self.session.flush()
@@ -116,12 +110,249 @@ class PlanningService:
             "interface.shutdown",
             "interface.no_shutdown",
             "interface.set_description",
+            "interface.set_vlan",
         }:
             return await self._plan_interface_change(plan, task, device, action)
+        if action.capability_name in {"vlan.create", "vlan.delete"}:
+            return await self._plan_vlan_change(plan, task, device, action)
+        if action.capability_name == "config.save":
+            return await self._plan_config_save(plan, task, device, action)
+        if action.capability_name == "device.reload":
+            return await self._plan_reload(plan, task, device, action)
         raise NetcomplyError(
             f"No planner for capability {action.capability_name}.",
             details={"capability": action.capability_name},
         )
+
+    async def _plan_vlan_change(
+        self, plan: ChangePlan, task: Task, device: Device, action: TaskAction
+    ) -> list[ChangeItem]:
+        capability = action.capability_name
+        vlan_id = action.parameters_json.get("vlan_id")
+        name = action.parameters_json.get("name", "")
+        from app.devices.base.models import Vlan
+
+        vlans: list[Vlan] = []
+        collect_error: NetcomplyError | None = None
+        try:
+            driver, _ = await open_device_driver(self.session, device)
+            try:
+                vlans = await driver.list_vlans()
+            finally:
+                await driver.close()
+        except NetcomplyError as exc:
+            collect_error = exc
+
+        existing = next((v for v in vlans if v.vlan_id == vlan_id), None)
+        blocked_reasons: list[str] = []
+        if collect_error is not None:
+            blocked_reasons.append(f"device_unreachable: {collect_error.code.value}")
+        if device.protected:
+            blocked_reasons.append(
+                f"Device '{device.hostname}' is protected"
+                + (f" ({device.protected_reason})." if device.protected_reason else ".")
+            )
+        if capability == "vlan.delete":
+            if existing is None:
+                return [
+                    self._item(
+                        plan,
+                        task,
+                        device,
+                        action,
+                        "vlan",
+                        str(vlan_id),
+                        None,
+                        {"absent": True},
+                        ChangeItemStatus.NO_CHANGE.value,
+                        "VLAN does not exist.",
+                        [],
+                    )
+                ]
+            if existing.interfaces:
+                blocked_reasons.append(
+                    f"VLAN {vlan_id} has member ports ({', '.join(existing.interfaces[:5])})."
+                )
+        else:  # vlan.create
+            if existing is not None and existing.name == name:
+                return [
+                    self._item(
+                        plan,
+                        task,
+                        device,
+                        action,
+                        "vlan",
+                        str(vlan_id),
+                        {"name": existing.name},
+                        {"vlan_id": vlan_id, "name": name},
+                        ChangeItemStatus.NO_CHANGE.value,
+                        "VLAN already exists with this name.",
+                        [],
+                    )
+                ]
+
+        status = (
+            ChangeItemStatus.BLOCKED.value if blocked_reasons else ChangeItemStatus.PLANNED.value
+        )
+        before = {"name": existing.name, "ports": existing.interfaces} if existing else None
+        proposed = (
+            {"vlan_id": vlan_id, "name": name} if capability == "vlan.create" else {"absent": True}
+        )
+        risk = "HIGH" if capability == "vlan.delete" else "MEDIUM"
+        return [
+            self._item(
+                plan,
+                task,
+                device,
+                action,
+                "vlan",
+                str(vlan_id),
+                before,
+                proposed,
+                status,
+                " ".join(blocked_reasons) or (task.original_prompt or "Requested change"),
+                [
+                    {
+                        "name": "vlan_members_empty",
+                        "status": "PASS"
+                        if capability != "vlan.delete" or not (existing and existing.interfaces)
+                        else "FAIL",
+                    }
+                ],
+                risk=risk,
+            )
+        ]
+
+    async def _plan_config_save(
+        self, plan: ChangePlan, task: Task, device: Device, action: TaskAction
+    ) -> list[ChangeItem]:
+        collect_error: NetcomplyError | None = None
+        diff: dict = {}
+        try:
+            driver, _ = await open_device_driver(self.session, device)
+            try:
+                diff = await driver.get_config_diff()
+            finally:
+                await driver.close()
+        except NetcomplyError as exc:
+            collect_error = exc
+
+        if collect_error is not None:
+            return [
+                self._item(
+                    plan,
+                    task,
+                    device,
+                    action,
+                    "config",
+                    "running",
+                    None,
+                    {"persisted": True},
+                    ChangeItemStatus.BLOCKED.value,
+                    f"Pre-check failed: {collect_error.message}",
+                    [],
+                )
+            ]
+        if not diff.get("has_unsaved_changes"):
+            return [
+                self._item(
+                    plan,
+                    task,
+                    device,
+                    action,
+                    "config",
+                    "running",
+                    {"changed_lines": 0},
+                    {"persisted": True},
+                    ChangeItemStatus.NO_CHANGE.value,
+                    "Running config already matches startup config.",
+                    [],
+                )
+            ]
+        return [
+            self._item(
+                plan,
+                task,
+                device,
+                action,
+                "config",
+                "running",
+                {"changed_lines": diff.get("changed_lines", 0)},
+                {"persisted": True},
+                ChangeItemStatus.PLANNED.value,
+                task.original_prompt or "Persist running config",
+                [],
+                risk="MEDIUM",
+            )
+        ]
+
+    async def _plan_reload(
+        self, plan: ChangePlan, task: Task, device: Device, action: TaskAction
+    ) -> list[ChangeItem]:
+        in_minutes = action.parameters_json.get("in_minutes", 5)
+        blocked: list[str] = []
+        if device.protected:
+            blocked.append(
+                f"Device '{device.hostname}' is protected"
+                + (f" ({device.protected_reason})." if device.protected_reason else ".")
+            )
+        status = ChangeItemStatus.BLOCKED.value if blocked else ChangeItemStatus.PLANNED.value
+        return [
+            self._item(
+                plan,
+                task,
+                device,
+                action,
+                "device",
+                device.hostname,
+                {"state": "running"},
+                {"reload_scheduled_in_minutes": in_minutes},
+                status,
+                " ".join(blocked) or (task.original_prompt or "Scheduled reload"),
+                [
+                    {
+                        "name": "device_not_protected",
+                        "status": "FAIL" if device.protected else "PASS",
+                    }
+                ],
+                risk="CRITICAL",
+            )
+        ]
+
+    def _item(
+        self,
+        plan,
+        task,
+        device,
+        action,
+        resource_type,
+        resource_id,
+        before,
+        proposed,
+        status,
+        reason,
+        prechecks,
+        risk="MEDIUM",
+    ) -> ChangeItem:
+        from app.models.planning import ChangeItem as _CI
+
+        item = _CI(
+            change_plan_id=plan.id,
+            device_id=device.id,
+            action_id=action.id,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            capability_name=action.capability_name,
+            before_state_json=before,
+            proposed_state_json=proposed,
+            prechecks_json=list(prechecks),
+            risk=risk,
+            status=status,
+            reason=reason,
+            rollback_metadata_json=None,
+        )
+        self.session.add(item)
+        return item
 
     async def _plan_interface_change(
         self, plan: ChangePlan, task: Task, device: Device, action: TaskAction
@@ -140,11 +371,10 @@ class PlanningService:
         except NetcomplyError as exc:
             collect_error = exc
 
-        # Safety: shutdown uses the full blocking matrix; no_shutdown and
-        # set_description block on protected devices and missing interfaces
-        # only (bringing an interface up or labeling it does not disconnect
-        # anything that was previously up).
-        if capability == "interface.shutdown":
+        # Safety: shutdown and set_vlan use the full blocking matrix (both
+        # change forwarding behavior); no_shutdown and set_description block
+        # on protected devices and missing interfaces only.
+        if capability in {"interface.shutdown", "interface.set_vlan"}:
             evaluation = evaluate_interface_shutdown(device, interface)
         else:
             evaluation = self._evaluate_non_shutdown(device, interface)
@@ -158,8 +388,7 @@ class PlanningService:
             evaluation = type(evaluation)(  # keep prechecks visible
                 blocked=True,
                 block_reasons=(f"device_unreachable: {collect_error.code.value}",),
-                prechecks=evaluation.prechecks
-                + ({"name": "device_reachable", "status": "FAIL"},),
+                prechecks=evaluation.prechecks + ({"name": "device_reachable", "status": "FAIL"},),
             )
         elif interface is not None and self._already_in_desired_state(
             capability, interface, action
@@ -227,6 +456,8 @@ class PlanningService:
             return {"admin_status": "up"}
         if capability == "interface.set_description":
             return {"description": parameters.get("description", "")}
+        if capability == "interface.set_vlan":
+            return {"access_vlan": parameters.get("vlan_id")}
         return {}
 
     @staticmethod
@@ -239,6 +470,8 @@ class PlanningService:
             return interface.admin_status == "up"
         if capability == "interface.set_description":
             return interface.description == action.parameters_json.get("description")
+        if capability == "interface.set_vlan":
+            return interface.access_vlan == action.parameters_json.get("vlan_id")
         return False
 
     @staticmethod

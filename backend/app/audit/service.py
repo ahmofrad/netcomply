@@ -1,4 +1,5 @@
 """Audit service (ARCHITECTURE.md §6.11). Append-oriented: insert only."""
+
 from __future__ import annotations
 
 import uuid

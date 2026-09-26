@@ -1,5 +1,6 @@
 """Credential profile service: validation + storage. Secrets are encrypted
 before they touch the database and never returned by this module."""
+
 from __future__ import annotations
 
 from sqlalchemy import select
@@ -95,12 +96,16 @@ class CredentialProfileService:
 
         profile = await self.get(profile_id)
         referenced = (
-            await self.session.execute(
-                sa_select(Device).where(
-                    Device.credential_profile_id == profile.id, Device.enabled.is_(True)
+            (
+                await self.session.execute(
+                    sa_select(Device).where(
+                        Device.credential_profile_id == profile.id, Device.enabled.is_(True)
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         if referenced:
             raise NetcomplyError(
                 "Credential profile is in use by enabled devices; reassign them first.",

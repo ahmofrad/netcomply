@@ -1,4 +1,5 @@
 """User administration (admin only). Minimal v0.1 surface."""
+
 from __future__ import annotations
 
 import uuid

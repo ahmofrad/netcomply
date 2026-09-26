@@ -4,6 +4,7 @@ Combines 'show interfaces status', 'show interfaces switchport', and
 'show etherchannel summary' into one normalized InterfaceState list.
 Parsing is TextFSM-first via ntc-templates (DEVICE_DRIVERS.md §9).
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -62,8 +63,7 @@ def parse_interfaces(
             data=description_output,
         )
         full_descriptions = {
-            expand_interface_name(r["port"]).lower(): r.get("description") or ""
-            for r in desc_rows
+            expand_interface_name(r["port"]).lower(): r.get("description") or "" for r in desc_rows
         }
 
     switchport_rows = parse_output(

@@ -1,4 +1,5 @@
 """AI provider abstraction (PRD §13 AI-001)."""
+
 from __future__ import annotations
 
 from typing import Any, Protocol

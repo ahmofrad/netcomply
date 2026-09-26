@@ -3,6 +3,7 @@
 Anything that can reach a log line, an API response, an audit record or an
 LLM prompt should pass through these helpers first.
 """
+
 from __future__ import annotations
 
 import re

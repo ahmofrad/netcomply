@@ -1,5 +1,6 @@
 """Strict intent schema (PRD §13). LLM output is untrusted input;
 extra fields — including any model-supplied requires_approval — are rejected."""
+
 from __future__ import annotations
 
 from typing import Literal

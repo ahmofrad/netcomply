@@ -1,4 +1,5 @@
 """Idempotency keys (DATA_MODEL.md §27, API.md §22)."""
+
 from __future__ import annotations
 
 import uuid

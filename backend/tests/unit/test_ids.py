@@ -1,4 +1,5 @@
 """ID strategy: UUIDv7 everywhere (DATA_MODEL.md §3), with 3.12 fallback."""
+
 import uuid
 
 from app.core.ids import _uuid7_fallback, new_uuid, prefixed_id

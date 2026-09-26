@@ -3,6 +3,7 @@
 All transitions go through this module; invalid transitions raise
 TASK_STATE_CONFLICT. Centralizing the map keeps services honest.
 """
+
 from __future__ import annotations
 
 from app.core.enums import TaskStatus
@@ -37,9 +38,7 @@ ALLOWED_TRANSITIONS: dict[TaskStatus, frozenset[TaskStatus]] = {
         {TaskStatus.APPROVED, TaskStatus.REJECTED, TaskStatus.EXPIRED, TaskStatus.CANCELLED}
     ),
     TaskStatus.APPROVED: frozenset({TaskStatus.PRECHECK, TaskStatus.EXPIRED, TaskStatus.CANCELLED}),
-    TaskStatus.PRECHECK: frozenset(
-        {TaskStatus.EXECUTING, TaskStatus.FAILED, TaskStatus.CANCELLED}
-    ),
+    TaskStatus.PRECHECK: frozenset({TaskStatus.EXECUTING, TaskStatus.FAILED, TaskStatus.CANCELLED}),
     TaskStatus.EXECUTING: frozenset(
         {
             TaskStatus.VERIFYING,
@@ -49,9 +48,7 @@ ALLOWED_TRANSITIONS: dict[TaskStatus, frozenset[TaskStatus]] = {
             TaskStatus.CANCELLED,
         }
     ),
-    TaskStatus.VERIFYING: frozenset(
-        {TaskStatus.SUCCESS, TaskStatus.PARTIAL, TaskStatus.FAILED}
-    ),
+    TaskStatus.VERIFYING: frozenset({TaskStatus.SUCCESS, TaskStatus.PARTIAL, TaskStatus.FAILED}),
 }
 
 

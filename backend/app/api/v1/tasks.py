@@ -1,4 +1,5 @@
 """Task API (API.md §12). Backend is authoritative for task state."""
+
 from __future__ import annotations
 
 import uuid
@@ -119,9 +120,7 @@ async def get_task(
         **_serialize_task(task).model_dump(),
         original_prompt=task.original_prompt,
         intent=task.intent_json,
-        targets=[
-            {"device_id": str(t.device_id), "status": t.status} for t in task.targets
-        ],
+        targets=[{"device_id": str(t.device_id), "status": t.status} for t in task.targets],
     )
 
 

@@ -33,6 +33,41 @@ export default function TaskResultView({ item }: { item: TaskResultItem }) {
           {" "}&middot; hash <span className="mono">{String(item.data.config_hash).slice(0, 12)}…</span>
         </div>
       );
+    // Wave-1 reads render through a shared column-driven table.
+    case "neighbors":
+      return <GenericTable rows={item.data.neighbors} columns={NEIGHBOR_COLUMNS} />;
+    case "vlans":
+      return <GenericTable rows={item.data.vlans} columns={VLAN_COLUMNS} />;
+    case "mac_entries":
+      return <GenericTable rows={item.data.mac_entries} columns={MAC_COLUMNS} />;
+    case "arp_entries":
+      return <GenericTable rows={item.data.arp_entries} columns={ARP_COLUMNS} />;
+    case "spanning_tree":
+      return <GenericTable rows={item.data.ports} columns={STP_COLUMNS} />;
+    case "resources":
+      return <ResourcesCard resources={item.data.resources} />;
+    case "environment":
+      return <EnvironmentCard environment={item.data.environment} />;
+    case "logs":
+      return <GenericTable rows={item.data.logs} columns={LOG_COLUMNS} mono />;
+    case "inventory":
+      return <GenericTable rows={item.data.items} columns={INVENTORY_COLUMNS} />;
+    case "stack":
+      return <GenericTable rows={item.data.members} columns={STACK_COLUMNS} />;
+    case "err_disabled":
+      return <GenericTable rows={item.data.interfaces} columns={ERRDIS_COLUMNS} />;
+    case "power":
+      return <GenericTable rows={item.data.interfaces} columns={POWER_COLUMNS} />;
+    case "routes":
+      return <GenericTable rows={item.data.routes} columns={ROUTE_COLUMNS} mono />;
+    case "routing_neighbors":
+      return <GenericTable rows={item.data.neighbors} columns={RN_COLUMNS} />;
+    case "dhcp_bindings":
+      return <GenericTable rows={item.data.bindings} columns={DHCP_COLUMNS} />;
+    case "redundancy":
+      return <GenericTable rows={item.data.groups} columns={REDUN_COLUMNS} />;
+    case "config_diff":
+      return <ConfigDiffView data={item.data} />;
     default:
       return null;
   }
@@ -199,6 +234,220 @@ function CliOutput({ command, output }: { command: string; output: string }) {
     <div className="console" style={{ marginTop: 8 }}>
       {command && <div className="small muted" style={{ marginBottom: 6 }}>$ {command}</div>}
       {output}
+    </div>
+  );
+}
+
+/* ---------- Shared table for Wave-1 normalized reads ---------- */
+
+interface Column {
+  key: string;
+  label: string;
+  mono?: boolean;
+}
+
+function GenericTable({
+  rows,
+  columns,
+  mono = false,
+}: {
+  rows: unknown;
+  columns: Column[];
+  mono?: boolean;
+}) {
+  const data = (Array.isArray(rows) ? rows : []) as AnyRow[];
+  if (data.length === 0) {
+    return <p className="small muted" style={{ marginTop: 8 }}>No entries.</p>;
+  }
+  return (
+    <div className="table-wrap" style={{ marginTop: 8 }}>
+      <table className={`table ${mono ? "mono" : ""}`}>
+        <thead>
+          <tr>
+            {columns.map((c) => (
+              <th key={c.key}>{c.label}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {data.slice(0, 25).map((row, i) => (
+            <tr key={i}>
+              {columns.map((c) => (
+                <td key={c.key} className={c.mono ? "mono" : ""}>
+                  {row[c.key] === null || row[c.key] === undefined ? "—" : String(row[c.key])}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {data.length > 25 && (
+        <p className="small muted" style={{ marginTop: 6 }}>
+          Showing 25 of {data.length}.
+        </p>
+      )}
+    </div>
+  );
+}
+
+const NEIGHBOR_COLUMNS: Column[] = [
+  { key: "local_interface", label: "Local Port" },
+  { key: "neighbor_hostname", label: "Neighbor" },
+  { key: "neighbor_interface", label: "Neighbor Port" },
+  { key: "platform", label: "Platform" },
+  { key: "protocol", label: "Protocol" },
+];
+const VLAN_COLUMNS: Column[] = [
+  { key: "vlan_id", label: "VLAN" },
+  { key: "name", label: "Name" },
+  { key: "status", label: "Status" },
+  { key: "interfaces", label: "Ports" },
+];
+const MAC_COLUMNS: Column[] = [
+  { key: "mac_address", label: "MAC", mono: true },
+  { key: "vlan_id", label: "VLAN" },
+  { key: "port", label: "Port" },
+  { key: "entry_type", label: "Type" },
+];
+const ARP_COLUMNS: Column[] = [
+  { key: "ip_address", label: "IP", mono: true },
+  { key: "mac_address", label: "MAC", mono: true },
+  { key: "age_minutes", label: "Age (min)" },
+  { key: "interface", label: "Interface" },
+];
+const STP_COLUMNS: Column[] = [
+  { key: "vlan_id", label: "VLAN" },
+  { key: "interface", label: "Port" },
+  { key: "role", label: "Role" },
+  { key: "status", label: "State" },
+  { key: "cost", label: "Cost" },
+];
+const LOG_COLUMNS: Column[] = [
+  { key: "timestamp", label: "Time" },
+  { key: "facility", label: "Facility" },
+  { key: "mnemonic", label: "Mnemonic" },
+  { key: "message", label: "Message" },
+];
+const INVENTORY_COLUMNS: Column[] = [
+  { key: "name", label: "Name" },
+  { key: "pid", label: "PID" },
+  { key: "vid", label: "VID" },
+  { key: "serial_number", label: "Serial" },
+];
+const STACK_COLUMNS: Column[] = [
+  { key: "switch_number", label: "Switch #" },
+  { key: "role", label: "Role" },
+  { key: "mac_address", label: "MAC", mono: true },
+  { key: "priority", label: "Priority" },
+  { key: "state", label: "State" },
+];
+const ERRDIS_COLUMNS: Column[] = [
+  { key: "interface", label: "Interface" },
+  { key: "name", label: "Name" },
+  { key: "reason", label: "Reason" },
+];
+const POWER_COLUMNS: Column[] = [
+  { key: "interface", label: "Port" },
+  { key: "operational_status", label: "Oper" },
+  { key: "power_watts", label: "Power (W)" },
+  { key: "device", label: "Device" },
+  { key: "max_watts", label: "Max (W)" },
+];
+const ROUTE_COLUMNS: Column[] = [
+  { key: "network", label: "Network" },
+  { key: "prefix_length", label: "Prefix" },
+  { key: "protocol", label: "Protocol" },
+  { key: "nexthop_ip", label: "Next hop" },
+  { key: "nexthop_if", label: "Interface" },
+];
+const RN_COLUMNS: Column[] = [
+  { key: "protocol", label: "Protocol" },
+  { key: "neighbor", label: "Neighbor" },
+  { key: "state", label: "State" },
+  { key: "interface", label: "Interface" },
+  { key: "up_down", label: "Up/Down" },
+];
+const DHCP_COLUMNS: Column[] = [
+  { key: "ip_address", label: "IP", mono: true },
+  { key: "client_id", label: "Client", mono: true },
+  { key: "lease_expiration", label: "Lease expires" },
+  { key: "state", label: "State" },
+];
+const REDUN_COLUMNS: Column[] = [
+  { key: "interface", label: "Interface" },
+  { key: "group", label: "Group" },
+  { key: "protocol", label: "Protocol" },
+  { key: "state", label: "State" },
+  { key: "virtual_ip", label: "Virtual IP", mono: true },
+  { key: "active_router", label: "Active" },
+  { key: "standby_router", label: "Standby" },
+];
+
+function ResourcesCard({ resources }: { resources: unknown }) {
+  const r = (resources ?? {}) as AnyRow;
+  const pct = (v: unknown) => (v === null || v === undefined ? "—" : `${String(v)}%`);
+  const mb = (v: unknown) =>
+    v === null || v === undefined ? "—" : `${Math.round(Number(v) / 1048576)} MB`;
+  return (
+    <div className="grid grid-4" style={{ marginTop: 8 }}>
+      <div className="summary-box"><strong>{pct(r.cpu_5_sec_pct)}</strong><small>CPU 5s</small></div>
+      <div className="summary-box"><strong>{pct(r.cpu_1_min_pct)}</strong><small>CPU 1m</small></div>
+      <div className="summary-box"><strong>{pct(r.cpu_5_min_pct)}</strong><small>CPU 5m</small></div>
+      <div className="summary-box">
+        <strong>{mb(r.memory_used_bytes)} / {mb(r.memory_total_bytes)}</strong>
+        <small>Memory used</small>
+      </div>
+    </div>
+  );
+}
+
+function EnvironmentCard({ environment }: { environment: unknown }) {
+  const e = (environment ?? {}) as AnyRow;
+  const supplies = (Array.isArray(e.power_supplies) ? e.power_supplies : []) as AnyRow[];
+  return (
+    <div style={{ marginTop: 8 }}>
+      <div className="grid grid-4">
+        <div className="summary-box">
+          <strong>{e.inlet_temperature_c !== null && e.inlet_temperature_c !== undefined ? `${String(e.inlet_temperature_c)}°C` : "—"}</strong>
+          <small>Inlet temp</small>
+        </div>
+        <div className="summary-box">
+          <strong>{e.hotspot_temperature_c !== null && e.hotspot_temperature_c !== undefined ? `${String(e.hotspot_temperature_c)}°C` : "—"}</strong>
+          <small>Hotspot temp</small>
+        </div>
+        <div className="summary-box">
+          <strong>{String(e.inlet_state ?? "—")}</strong>
+          <small>Temp state</small>
+        </div>
+        <div className="summary-box">
+          <strong>{supplies.length}</strong>
+          <small>Power supplies</small>
+        </div>
+      </div>
+      {supplies.length > 0 && (
+        <GenericTable rows={supplies} columns={[
+          { key: "module", label: "Module" },
+          { key: "pid", label: "PID" },
+          { key: "status", label: "Status" },
+          { key: "watts", label: "Watts" },
+        ]} />
+      )}
+    </div>
+  );
+}
+
+function ConfigDiffView({ data }: { data: AnyRow }) {
+  const sample = (Array.isArray(data.sample) ? data.sample : []) as string[];
+  return (
+    <div style={{ marginTop: 8 }}>
+      <div className={data.has_unsaved_changes ? "warnbox" : "infobox"}>
+        {data.has_unsaved_changes
+          ? `${String(data.changed_lines)} unsaved line(s) differ from startup config.`
+          : "Running config matches startup config."}
+      </div>
+      {sample.length > 0 && (
+        <div className="console" style={{ marginTop: 8 }}>{sample.join("\n")}</div>
+      )}
     </div>
   );
 }

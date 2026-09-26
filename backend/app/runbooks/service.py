@@ -1,6 +1,7 @@
 """Runbook service (v0.3). Runbooks instantiate Tasks through the existing
 pipeline (ADR-0006): identical validation, resolution, planning, approval,
 execution, and audit — never a second engine."""
+
 from __future__ import annotations
 
 import re
@@ -133,9 +134,7 @@ class RunbookService:
 
         from app.capabilities import registry as capability_registry
 
-        has_write = any(
-            capability_registry.get(a["capability"]).access == "write" for a in actions
-        )
+        has_write = any(capability_registry.get(a["capability"]).access == "write" for a in actions)
         return await task_service.create_explicit(
             task_type="CHANGE" if has_write else "OBSERVE",
             targets=targets,
@@ -150,9 +149,7 @@ class RunbookService:
         self, task_id: uuid.UUID, *, name: str, description: str = ""
     ) -> Runbook:
         """Save a completed task as a reusable runbook (PRD §42 v0.3)."""
-        result = await self.session.execute(
-            select(Task).where(Task.id == task_id)
-        )
+        result = await self.session.execute(select(Task).where(Task.id == task_id))
         task = result.scalar_one_or_none()
         if task is None:
             raise NotFoundError("Task not found.")

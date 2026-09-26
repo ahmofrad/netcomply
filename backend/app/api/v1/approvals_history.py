@@ -1,4 +1,5 @@
 """Approvals history endpoint: decision records with approver identity."""
+
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query

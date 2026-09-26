@@ -2,6 +2,7 @@
 
 All records flow through a redaction processor so secrets cannot reach logs.
 """
+
 from __future__ import annotations
 
 import logging

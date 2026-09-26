@@ -3,6 +3,7 @@
 Single place that: loads credential profile → resolves secret → builds driver
 → opens transport → enforces TOFU host key policy. Callers close the driver.
 """
+
 from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncSession

@@ -7,6 +7,7 @@ Two tables with different jobs:
 
 Honesty rule (PRD §25): state_since is only as old as actual evidence.
 """
+
 from __future__ import annotations
 
 import uuid

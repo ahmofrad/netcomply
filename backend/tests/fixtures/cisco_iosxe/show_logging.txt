@@ -1,0 +1,4 @@
+Sep 24 06:12:41.123: %LINK-3-UPDOWN: Interface GigabitEthernet1/0/15, changed state to down
+Sep 24 06:12:44.456: %LINK-3-UPDOWN: Interface GigabitEthernet1/0/15, changed state to up
+Sep 24 07:01:02.789: %SYS-5-CONFIG_I: Configured from console by alireza on vty0 (172.24.4.5)
+Sep 24 07:15:33.001: %PM-4-ERR_DISABLE: link-flap error detected on Gi1/0/22, putting Gi1/0/22 in err-disable state

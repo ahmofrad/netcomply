@@ -1,5 +1,6 @@
 """Chat summary integration: assistant message gets an operator-facing
 summary after task completion, with deterministic fallback."""
+
 from __future__ import annotations
 
 import asyncio

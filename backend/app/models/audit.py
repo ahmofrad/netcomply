@@ -1,5 +1,6 @@
 """Audit events (DATA_MODEL.md §26). Append-oriented: application code must
 never update existing rows."""
+
 from __future__ import annotations
 
 import uuid

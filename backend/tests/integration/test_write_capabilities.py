@@ -1,5 +1,6 @@
 """Write capability coverage: no_shutdown + set_description (CAPABILITIES.md §6.7-6.8),
 rollback (RB-001/002/003), retry (EXEC-010)."""
+
 from __future__ import annotations
 
 import asyncio
@@ -52,9 +53,7 @@ async def _run_change(client, content: str) -> tuple[dict, dict]:
     if planned["status"] != "AWAITING_APPROVAL":
         return planned, {}
     plan = (await client.get(f"/api/v1/tasks/{task['id']}/plan")).json()
-    await client.post(
-        f"/api/v1/tasks/{task['id']}/approve", json={"plan_version": plan["version"]}
-    )
+    await client.post(f"/api/v1/tasks/{task['id']}/approve", json={"plan_version": plan["version"]})
     exec_resp = await client.post(f"/api/v1/tasks/{task['id']}/execute")
     assert exec_resp.status_code == 202, exec_resp.text
     final = await _wait_task(client, task["id"], {"SUCCESS", "PARTIAL", "FAILED"})

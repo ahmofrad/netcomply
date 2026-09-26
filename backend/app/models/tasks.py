@@ -1,5 +1,6 @@
 """Task model (DATA_MODEL.md §15-§17). Milestone 1 uses tasks to run
 connectivity tests; the full task engine arrives in Milestone 2+."""
+
 from __future__ import annotations
 
 import uuid

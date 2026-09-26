@@ -1,4 +1,5 @@
 """Authentication endpoints (API.md §8)."""
+
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -54,8 +55,10 @@ async def login(payload: LoginRequest, session: AsyncSession = Depends(get_db)):
     )
     user = result.scalar_one_or_none()
     audit = AuditService(session)
-    if user is None or user.password_hash is None or not verify_password(
-        user.password_hash, payload.password
+    if (
+        user is None
+        or user.password_hash is None
+        or not verify_password(user.password_hash, payload.password)
     ):
         await audit.record(
             AuditEventType.USER_LOGIN, metadata={"result": "failed", "username": payload.username}

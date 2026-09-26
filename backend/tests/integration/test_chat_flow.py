@@ -3,6 +3,7 @@
 Uses the fake driver and mock AI provider: chat message → intent → targets →
 capability → normalized results → audit trail. No network devices involved.
 """
+
 from __future__ import annotations
 
 import asyncio

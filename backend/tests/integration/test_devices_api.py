@@ -3,6 +3,7 @@
 Covers: CRUD, uniqueness rules, filtering, disable, secret absence,
 connectivity test via the fake driver, TOFU host key enrollment + mismatch.
 """
+
 from __future__ import annotations
 
 import uuid

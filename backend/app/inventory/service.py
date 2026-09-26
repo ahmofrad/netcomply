@@ -4,6 +4,7 @@
 - protected devices cannot be modified by write capabilities
 - connectivity tests run through the driver registry with TOFU host keys
 """
+
 from __future__ import annotations
 
 import uuid

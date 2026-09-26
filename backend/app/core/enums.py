@@ -1,5 +1,6 @@
 """Canonical states and enums. Mirror of STATES.md — do not add values here
 without updating STATES.md first (AGENTS.md §2)."""
+
 from __future__ import annotations
 
 from enum import StrEnum

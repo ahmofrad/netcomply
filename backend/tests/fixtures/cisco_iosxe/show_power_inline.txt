@@ -1,0 +1,8 @@
+Available:  370.0(w)  Used:  118.4(w)  Remaining: 251.6(w)
+
+Interface Admin  Oper       Power   Device              Class Max
+                            (Watts)
+--------- ------ ---------- ------- ------------------- ----- ----
+Gi1/0/1   auto   on         15.4    AIR-AP3802I-A-K9    3     30.0
+Gi1/0/47  auto   on         25.5    Cisco IP Phone 8865 4     30.0
+Gi1/0/15  auto   off        0.0     n/a                 n/a   30.0

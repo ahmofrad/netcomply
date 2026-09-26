@@ -2,6 +2,7 @@
 
 Returns normalized accounts only — credential material is never included.
 """
+
 from __future__ import annotations
 
 import re

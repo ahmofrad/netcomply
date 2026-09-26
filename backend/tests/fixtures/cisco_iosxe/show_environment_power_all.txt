@@ -1,0 +1,4 @@
+SW  PID                 Serial#     Status           Sys Pwr  PoE Pwr  Watts
+--  ------------------  ----------  ---------------  -------  -------  -----
+1A  PWR-C6-600WAC       ART2643X0A1 OK               Good     Good     600
+1B  Not present

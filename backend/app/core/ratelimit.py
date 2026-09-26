@@ -3,6 +3,7 @@
 Single-process scope matches the v0.1 in-process runner (ADR-0007); a shared
 limiter arrives with distributed workers.
 """
+
 from __future__ import annotations
 
 import time

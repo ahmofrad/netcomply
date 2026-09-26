@@ -3,6 +3,7 @@
 Read capabilities only. Write capabilities require the planning path and are
 never dispatched here.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -42,6 +43,15 @@ async def execute_read_capability(
     if device.platform.lower() not in capability.supported_platforms:
         raise NetcomplyError(
             f"Capability {capability_name} is not supported on platform {device.platform}.",
+            code=capability_registry.ErrorCode.UNSUPPORTED_CAPABILITY,
+            http_status=422,
+        )
+    # Driver-level declaration (DEVICE_DRIVERS.md §21): no fallback guessing.
+    if capability_name != "interface.unused_ports" and capability_name not in (
+        driver.supported_capabilities() if driver is not None else set()
+    ):
+        raise NetcomplyError(
+            f"Capability {capability_name} is not implemented by this driver.",
             code=capability_registry.ErrorCode.UNSUPPORTED_CAPABILITY,
             http_status=422,
         )
@@ -186,12 +196,103 @@ async def execute_read_capability(
             },
         )
 
-    # Registered read capability without an executor implementation yet.
-    raise NetcomplyError(
-        f"Capability {capability_name} has no executor in this build.",
-        code=capability_registry.ErrorCode.UNSUPPORTED_CAPABILITY,
-        http_status=422,
+    # Registered read capability without a dedicated executor falls into the
+    # Wave-1 dispatch table.
+    return await _dispatch_read(driver, device, capability_name, params)
+
+
+_WAVE1_DISPATCH: dict[str, str] = {
+    "neighbor.list": "get_neighbors",
+    "vlan.list": "list_vlans",
+    "mac.list": "list_mac_table",
+    "arp.list": "list_arp",
+    "spanningtree.list": "list_spanning_tree",
+    "system.get_resources": "get_resources",
+    "system.get_environment": "get_environment",
+    "system.get_logs": "get_logs",
+    "system.get_inventory": "get_inventory",
+    "stack.list": "list_stack",
+    "interface.err_disabled": "get_err_disabled",
+    "interface.get_power": "get_power_inline",
+    "routing.get_routes": "get_routes",
+    "routing.get_neighbors": "get_routing_neighbors",
+    "dhcp.get_bindings": "get_dhcp_bindings",
+    "redundancy.list": "get_redundancy",
+    "config.diff": "get_config_diff",
+}
+
+_RESULT_KEYS: dict[str, str] = {
+    "neighbor.list": "neighbors",
+    "vlan.list": "vlans",
+    "mac.list": "mac_entries",
+    "arp.list": "arp_entries",
+    "spanningtree.list": "ports",
+    "system.get_resources": "resources",
+    "system.get_environment": "environment",
+    "system.get_logs": "logs",
+    "system.get_inventory": "items",
+    "stack.list": "members",
+    "interface.err_disabled": "interfaces",
+    "interface.get_power": "interfaces",
+    "routing.get_routes": "routes",
+    "routing.get_neighbors": "neighbors",
+    "dhcp.get_bindings": "bindings",
+    "redundancy.list": "groups",
+}
+
+
+async def _dispatch_read(
+    driver: DeviceDriver, device: Device, capability_name: str, params: BaseModel
+) -> CapabilityResult:
+    method_name = _WAVE1_DISPATCH.get(capability_name)
+    if method_name is None:
+        raise NetcomplyError(
+            f"Capability {capability_name} has no executor in this build.",
+            code=capability_registry.ErrorCode.UNSUPPORTED_CAPABILITY,
+            http_status=422,
+        )
+    method = getattr(driver, method_name, None)
+    if method is None:
+        raise NetcomplyError(
+            f"Driver does not implement {method_name} for {capability_name}.",
+            code=capability_registry.ErrorCode.UNSUPPORTED_CAPABILITY,
+            http_status=422,
+        )
+
+    kwargs = _call_kwargs(capability_name, params)
+    data = await method(**kwargs)
+
+    if capability_name == "config.diff":
+        return CapabilityResult(
+            capability=capability_name,
+            device_id=str(device.id),
+            status=CapabilityResultStatus.SUCCESS,
+            data=data if isinstance(data, dict) else {"diff": data},
+        )
+
+    key = _RESULT_KEYS.get(capability_name, "items")
+    return CapabilityResult(
+        capability=capability_name,
+        device_id=str(device.id),
+        status=CapabilityResultStatus.SUCCESS,
+        data={key: [_dump(item) for item in data] if isinstance(data, list) else _dump(data)},
     )
+
+
+def _call_kwargs(capability_name: str, params: BaseModel) -> dict:
+    if capability_name == "mac.list":
+        return {
+            "mac_address": params.mac_address,
+            "vlan": params.vlan,
+            "interface": params.interface,
+        }
+    if capability_name == "arp.list":
+        return {"ip_address": params.ip_address}
+    if capability_name == "routing.get_neighbors":
+        return {"protocol": params.protocol}
+    if capability_name == "system.get_logs":
+        return {"count": params.count, "severity": params.severity}
+    return {}
 
 
 def _dump(model: Any) -> dict[str, Any]:
@@ -200,9 +301,7 @@ def _dump(model: Any) -> dict[str, Any]:
     return dict(model)
 
 
-async def _unused_ports(
-    session: AsyncSession, device: Device, min_days: int
-) -> CapabilityResult:
+async def _unused_ports(session: AsyncSession, device: Device, min_days: int) -> CapabilityResult:
     """DB-driven capability: find access ports continuously down for min_days.
 
     Evidence honesty (PRD §25): results are only as strong as collection
@@ -233,18 +332,22 @@ async def _unused_ports(
         coverage_days = max(0.0, (now - first_seen).total_seconds() / 86400)
 
     rows = (
-        await session.execute(
-            select(InterfaceStateCurrent)
-            .where(
-                InterfaceStateCurrent.device_id == device.id,
-                InterfaceStateCurrent.oper_status == "down",
-                InterfaceStateCurrent.state_since <= cutoff,
-                InterfaceStateCurrent.is_uplink.is_(False),
-                InterfaceStateCurrent.is_port_channel_member.is_(False),
+        (
+            await session.execute(
+                select(InterfaceStateCurrent)
+                .where(
+                    InterfaceStateCurrent.device_id == device.id,
+                    InterfaceStateCurrent.oper_status == "down",
+                    InterfaceStateCurrent.state_since <= cutoff,
+                    InterfaceStateCurrent.is_uplink.is_(False),
+                    InterfaceStateCurrent.is_port_channel_member.is_(False),
+                )
+                .order_by(InterfaceStateCurrent.interface_name)
             )
-            .order_by(InterfaceStateCurrent.interface_name)
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
 
     interfaces = [
         {

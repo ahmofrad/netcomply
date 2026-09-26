@@ -1,4 +1,5 @@
 """Cisco interface parsing tests — fixture-driven (TESTING.md §8-§9)."""
+
 from pathlib import Path
 
 from app.devices.cisco_ios.interfaces import apply_filters, parse_interfaces

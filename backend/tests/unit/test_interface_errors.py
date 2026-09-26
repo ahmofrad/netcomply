@@ -1,4 +1,5 @@
 """interface.errors: parser + capability sorting + summary behavior."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -45,9 +46,7 @@ async def test_executor_sorts_by_total_errors():
         ConnectionTarget(host="x", port=22, platform="fake", device_id="d", hostname="SW-FAKE"),
         secret=None,
     )
-    device = Device(
-        hostname="SW-FAKE", management_ip="10.0.0.9", vendor="fake", platform="fake"
-    )
+    device = Device(hostname="SW-FAKE", management_ip="10.0.0.9", vendor="fake", platform="fake")
     result = await execute_read_capability(driver, device, "interface.errors", {})
     rows = result.data["interfaces"]
     totals = [r["total_errors"] for r in rows]

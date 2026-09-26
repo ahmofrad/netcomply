@@ -1,6 +1,7 @@
 """Runbook models (v0.3, PRD §42). Runbooks are saved task templates that
 instantiate Tasks through the existing pipeline (ADR-0006) — never a second
 execution engine."""
+
 from __future__ import annotations
 
 import uuid

@@ -4,6 +4,7 @@ Pipeline (ADR-0001): provider output → strict schema validation →
 capability allow-list → parameter validation. The provider never decides
 approval, permissions, or capability existence.
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -72,9 +73,7 @@ class AIService:
     def validate_capabilities(intent: Intent) -> None:
         """Capability allow-list + parameter validation (AI-003)."""
         for action in intent.actions:
-            capability_registry.validate_parameters(
-                action.capability, action.parameters
-            )
+            capability_registry.validate_parameters(action.capability, action.parameters)
 
     async def title_for(self, first_message: str) -> str:
         """Short session title from the first message (deterministic fallback

@@ -1,4 +1,5 @@
 """Interface name normalization tests (DEVICE_DRIVERS.md §10)."""
+
 from app.devices.base.names import (
     expand_interface_name,
     interfaces_equal,

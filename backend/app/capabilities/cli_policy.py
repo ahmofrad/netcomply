@@ -4,6 +4,7 @@ Allow-list + platform-aware validation. Never a naive 'starts with show'.
 Denies chaining, aliases, and any output modifier that can write or
 exfiltrate data (| redirect / | tee / | append / URL or file targets).
 """
+
 from __future__ import annotations
 
 import re

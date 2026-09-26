@@ -1,0 +1,10 @@
+Switch 1:  SYSTEM TEMPERATURE is OK
+Inlet Temperature Value: 32 Degree Celsius
+Temperature State: GREEN
+Yellow Threshold : 70 Degree Celsius
+Red Threshold    : 90 Degree Celsius
+
+Hotspot Temperature Value: 41 Degree Celsius
+Temperature State: GREEN
+Yellow Threshold : 105 Degree Celsius
+Red Threshold    : 125 Degree Celsius

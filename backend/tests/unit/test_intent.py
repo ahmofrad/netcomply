@@ -2,6 +2,7 @@
 
 LLM output is untrusted: malformed shapes and smuggled fields are rejected.
 """
+
 import pytest
 from pydantic import ValidationError
 

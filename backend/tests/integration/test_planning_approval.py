@@ -3,6 +3,7 @@
 Covers the full M3 path: chat → intent → plan with pre-checks → approve /
 reject / version-mismatch / expiry — against the fake driver.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -114,9 +115,7 @@ async def test_approve_binds_exact_plan_version(client):
     task = await _change_task(client, "Shutdown Gi1/0/15 on SW-PLAN-05")
     await _wait(client, task["id"], {"AWAITING_APPROVAL"})
 
-    wrong = await client.post(
-        f"/api/v1/tasks/{task['id']}/approve", json={"plan_version": 99}
-    )
+    wrong = await client.post(f"/api/v1/tasks/{task['id']}/approve", json={"plan_version": 99})
     assert wrong.status_code == 409
     assert wrong.json()["error"]["code"] == "PLAN_VERSION_MISMATCH"
 
@@ -131,9 +130,7 @@ async def test_approve_binds_exact_plan_version(client):
     assert final["status"] == "APPROVED"
 
     # Approving twice is a state conflict.
-    again = await client.post(
-        f"/api/v1/tasks/{task['id']}/approve", json={"plan_version": 1}
-    )
+    again = await client.post(f"/api/v1/tasks/{task['id']}/approve", json={"plan_version": 1})
     assert again.status_code == 409
 
 
@@ -162,9 +159,7 @@ async def test_expired_plan_cannot_be_approved(client, monkeypatch):
     try:
         task = await _change_task(client, "Shutdown Gi1/0/15 on SW-PLAN-07")
         await _wait(client, task["id"], {"AWAITING_APPROVAL"})
-        resp = await client.post(
-            f"/api/v1/tasks/{task['id']}/approve", json={"plan_version": 1}
-        )
+        resp = await client.post(f"/api/v1/tasks/{task['id']}/approve", json={"plan_version": 1})
         assert resp.status_code == 409
         assert resp.json()["error"]["code"] == "PLAN_EXPIRED"
         final = (await client.get(f"/api/v1/tasks/{task['id']}")).json()

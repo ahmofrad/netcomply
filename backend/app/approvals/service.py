@@ -4,6 +4,7 @@ Every v0.1 write requires explicit approval bound to an exact plan version.
 Replanning invalidates prior approvals. Expired plans cannot be approved
 or executed.
 """
+
 from __future__ import annotations
 
 import uuid

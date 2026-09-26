@@ -4,6 +4,7 @@ Default test client is an authenticated admin (see conftest). These tests
 exercise the negative space: no token, bad password, wrong role, disabled user,
 capability permission enforcement.
 """
+
 from __future__ import annotations
 
 import uuid

@@ -2,6 +2,7 @@
 
 Honesty-first: the capability never claims more history than exists.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -59,32 +60,44 @@ async def test_manual_collection_builds_state(client):
 
     async with get_sessionmaker()() as s:
         current = (
-            await s.execute(
-                select(InterfaceStateCurrent).where(
-                    InterfaceStateCurrent.device_id == uuid.UUID(device_id)
+            (
+                await s.execute(
+                    select(InterfaceStateCurrent).where(
+                        InterfaceStateCurrent.device_id == uuid.UUID(device_id)
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert len(current) == 48  # fake switch port count
         history = (
-            await s.execute(
-                select(InterfaceStateHistory).where(
-                    InterfaceStateHistory.device_id == uuid.UUID(device_id)
+            (
+                await s.execute(
+                    select(InterfaceStateHistory).where(
+                        InterfaceStateHistory.device_id == uuid.UUID(device_id)
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert len(history) == 48  # initial observation rows
 
     # Second sweep: no changes → no new history rows.
     await client.post("/api/v1/collection/run")
     async with get_sessionmaker()() as s:
         history = (
-            await s.execute(
-                select(InterfaceStateHistory).where(
-                    InterfaceStateHistory.device_id == uuid.UUID(device_id)
+            (
+                await s.execute(
+                    select(InterfaceStateHistory).where(
+                        InterfaceStateHistory.device_id == uuid.UUID(device_id)
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert len(history) == 48
 
 
@@ -126,15 +139,19 @@ async def test_state_transition_recorded_with_state_since(client):
         assert row.state_since > first_since
 
         transitions = (
-            await s.execute(
-                select(InterfaceStateHistory)
-                .where(
-                    InterfaceStateHistory.device_id == uuid.UUID(device_id),
-                    InterfaceStateHistory.interface_name == "GigabitEthernet1/0/15",
+            (
+                await s.execute(
+                    select(InterfaceStateHistory)
+                    .where(
+                        InterfaceStateHistory.device_id == uuid.UUID(device_id),
+                        InterfaceStateHistory.interface_name == "GigabitEthernet1/0/15",
+                    )
+                    .order_by(InterfaceStateHistory.observed_at)
                 )
-                .order_by(InterfaceStateHistory.observed_at)
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert len(transitions) == 2
         assert transitions[-1].detail_json["to"]["oper_status"] == "up"
 

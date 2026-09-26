@@ -1,4 +1,5 @@
 """cli.show policy tests (SECURITY.md §11, CAPABILITIES.md §6.9)."""
+
 import pytest
 
 from app.capabilities.cli_policy import validate_show_command

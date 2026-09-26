@@ -4,6 +4,7 @@ Sweeps enabled devices on an interval, maintaining per-interface current
 state and an append-only transition history. Runs inside the backend process
 via the TaskRunner lifecycle (ADR-0007) — no external scheduler.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -93,9 +94,7 @@ class StateCollector:
         policies = list(
             (
                 await self.session.execute(
-                    select(Policy).where(
-                        Policy.enabled.is_(True), Policy.archived_at.is_(None)
-                    )
+                    select(Policy).where(Policy.enabled.is_(True), Policy.archived_at.is_(None))
                 )
             )
             .scalars()
@@ -123,9 +122,7 @@ class StateCollector:
             await self._record_state(device, iface, run, now)
 
     async def _record_state(self, device: Device, iface, run: CollectionRun, now: datetime) -> None:
-        existing = await self.session.get(
-            InterfaceStateCurrent, (device.id, iface.name)
-        )
+        existing = await self.session.get(InterfaceStateCurrent, (device.id, iface.name))
         if existing is None:
             self.session.add(
                 InterfaceStateCurrent(
@@ -158,8 +155,7 @@ class StateCollector:
             return
 
         state_changed = (
-            existing.admin_status != iface.admin_status
-            or existing.oper_status != iface.oper_status
+            existing.admin_status != iface.admin_status or existing.oper_status != iface.oper_status
         )
         metadata_changed = (
             existing.mode != iface.mode

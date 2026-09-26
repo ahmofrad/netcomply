@@ -3,6 +3,7 @@
 Core application layers consume these models; raw vendor text never crosses
 the driver boundary.
 """
+
 from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
@@ -65,3 +66,174 @@ class InterfaceErrors(BaseModel):
     @property
     def total_errors(self) -> int:
         return self.input_errors + self.output_errors + self.crc_errors
+
+
+class Neighbor(BaseModel):
+    """A discovered neighbor (CDP/LLDP)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    local_interface: str
+    neighbor_hostname: str
+    neighbor_interface: str | None = None
+    neighbor_ip: str | None = None
+    platform: str | None = None
+    capabilities: str | None = None
+    protocol: str  # cdp | lldp
+
+
+class Vlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    vlan_id: int
+    name: str
+    status: str  # active | suspended
+    interfaces: list[str] = []
+
+
+class MacEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mac_address: str
+    vlan_id: int | None = None
+    entry_type: str  # dynamic | static
+    port: str | None = None
+
+
+class ArpEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ip_address: str
+    mac_address: str
+    age_minutes: int | None = None  # None = permanent
+    interface: str | None = None
+
+
+class SpanningTreePort(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    vlan_id: int
+    interface: str
+    role: str  # Desg | Root | Back | Altn
+    status: str  # FWD | BLK | ...
+    cost: int | None = None
+
+
+class SystemResources(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    cpu_5_sec_pct: int | None = None
+    cpu_1_min_pct: int | None = None
+    cpu_5_min_pct: int | None = None
+    memory_total_bytes: int | None = None
+    memory_used_bytes: int | None = None
+    memory_free_bytes: int | None = None
+
+
+class EnvironmentStatus(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    power_supplies: list[dict[str, str]] = []
+    inlet_temperature_c: int | None = None
+    inlet_state: str | None = None
+    hotspot_temperature_c: int | None = None
+    hotspot_state: str | None = None
+
+
+class LogEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    timestamp: str
+    facility: str | None = None
+    severity: str | None = None
+    mnemonic: str | None = None
+    message: str
+
+
+class InventoryItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    description: str | None = None
+    pid: str | None = None
+    vid: str | None = None
+    serial_number: str | None = None
+
+
+class StackMember(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    switch_number: int
+    role: str
+    mac_address: str | None = None
+    priority: int | None = None
+    state: str | None = None
+
+
+class ErrDisabledInterface(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    interface: str
+    name: str | None = None
+    reason: str  # link-flap | psecure-violation | ...
+
+
+class PowerInterface(BaseModel):
+    """PoE draw per port (show power inline)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    interface: str
+    admin_status: str | None = None
+    operational_status: str | None = None
+    power_watts: float | None = None
+    device: str | None = None
+    max_watts: float | None = None
+
+
+class Route(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    network: str
+    prefix_length: int | None = None
+    protocol: str | None = None
+    distance: int | None = None
+    metric: int | None = None
+    nexthop_ip: str | None = None
+    nexthop_if: str | None = None
+    uptime: str | None = None
+
+
+class RoutingNeighbor(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    protocol: str  # ospf | eigrp | bgp
+    neighbor: str
+    state: str | None = None
+    interface: str | None = None
+    up_down: str | None = None
+    prefixes_received: int | None = None
+
+
+class DhcpBinding(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ip_address: str
+    client_id: str
+    lease_expiration: str | None = None
+    binding_type: str | None = None
+    state: str | None = None
+
+
+class RedundancyGroup(BaseModel):
+    """HSRP/VRRP group state."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    interface: str
+    group: str | None = None
+    protocol: str  # hsrp | vrrp
+    state: str | None = None
+    virtual_ip: str | None = None
+    active_router: str | None = None
+    standby_router: str | None = None

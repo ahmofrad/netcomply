@@ -1,6 +1,7 @@
 """Integration tests run against a real PostgreSQL container (TESTING.md §14).
 Marked with pytest.mark.integration; skipped automatically when Docker is
 unavailable."""
+
 from __future__ import annotations
 
 import os

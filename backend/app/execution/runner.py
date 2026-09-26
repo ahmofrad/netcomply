@@ -4,6 +4,7 @@ HTTP handlers create/transition tasks and submit IDs; the runner owns all
 long-running network work. Runs inside the backend process behind this
 abstraction so a queue/worker model can replace it later without API changes.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -34,6 +35,25 @@ from app.tasks.state import validate_transition
 
 log = get_logger(__name__)
 
+# Result types whose payloads are lists of normalized records; the summarizer
+# digest caps them and adds counts.
+_DIGEST_LIST_TYPES = {
+    "neighbors",
+    "vlans",
+    "mac_entries",
+    "arp_entries",
+    "spanning_tree",
+    "logs",
+    "inventory",
+    "stack",
+    "err_disabled",
+    "power",
+    "routes",
+    "routing_neighbors",
+    "dhcp_bindings",
+    "redundancy",
+}
+
 
 class TaskRunner:
     def __init__(self) -> None:
@@ -60,9 +80,7 @@ class TaskRunner:
         worker_count = max(1, min(4, get_settings().max_global_concurrency))
         queue = self._queue
         for i in range(worker_count):
-            self._workers.append(
-                asyncio.create_task(self._worker(queue), name=f"task-runner-{i}")
-            )
+            self._workers.append(asyncio.create_task(self._worker(queue), name=f"task-runner-{i}"))
         log.info("task_runner_started", workers=worker_count)
 
     async def stop(self) -> None:
@@ -158,15 +176,21 @@ class TaskRunner:
         await session.commit()
 
         targets = (
-            await session.execute(select(TaskTarget).where(TaskTarget.task_id == task.id))
-        ).scalars().all()
+            (await session.execute(select(TaskTarget).where(TaskTarget.task_id == task.id)))
+            .scalars()
+            .all()
+        )
         actions = (
-            await session.execute(
-                select(TaskAction)
-                .where(TaskAction.task_id == task.id)
-                .order_by(TaskAction.sequence)
+            (
+                await session.execute(
+                    select(TaskAction)
+                    .where(TaskAction.task_id == task.id)
+                    .order_by(TaskAction.sequence)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
 
         successes = 0
         failures = 0
@@ -234,10 +258,10 @@ class TaskRunner:
             return
 
         rows = (
-            await session.execute(
-                select(TaskResult).where(TaskResult.task_id == task.id)
-            )
-        ).scalars().all()
+            (await session.execute(select(TaskResult).where(TaskResult.task_id == task.id)))
+            .scalars()
+            .all()
+        )
         digest: dict = {"devices": []}
         by_device: dict = {}
         for row in rows:
@@ -252,9 +276,7 @@ class TaskRunner:
                 interfaces = payload.get("interfaces") or []
                 item["interfaces"] = {
                     "count": len(interfaces),
-                    "with_errors": sum(
-                        1 for i in interfaces if (i.get("total_errors") or 0) > 0
-                    ),
+                    "with_errors": sum(1 for i in interfaces if (i.get("total_errors") or 0) > 0),
                     # Sorted desc by total_errors already; top offenders fit the budget.
                     "top": interfaces[:10],
                 }
@@ -293,6 +315,15 @@ class TaskRunner:
                 item[key] = str(payload.get(key, ""))[:800]
             elif row.result_type == "backup":
                 item.update(payload)
+            elif row.result_type in _DIGEST_LIST_TYPES:
+                # Wave-1 reads: cap lists to 25 rows so the summarizer's input
+                # budget holds; counts always reflect the full result.
+                for key, value in payload.items():
+                    if isinstance(value, list):
+                        item[f"{key}_count"] = len(value)
+                        item[key] = value[:25]
+                    else:
+                        item[key] = value
             else:
                 item.update({k: v for k, v in payload.items() if k in {"error_code", "message"}})
             entry["results"].append(item)
@@ -345,7 +376,10 @@ class TaskRunner:
                 except NetcomplyError as exc:
                     result = None
                     self._persist_result(
-                        session, task, device, action,
+                        session,
+                        task,
+                        device,
+                        action,
                         status="FAILED",
                         result_type="error",
                         payload={"error_code": exc.code.value, "message": exc.message},
@@ -386,7 +420,10 @@ class TaskRunner:
     async def _record_device_failure(self, session, task, target, device, action, exc) -> None:
         target.status = "FAILED"
         self._persist_result(
-            session, task, device, action,
+            session,
+            task,
+            device,
+            action,
             status="FAILED",
             result_type="error",
             payload={"error_code": exc.code.value, "message": exc.message},
@@ -407,6 +444,23 @@ class TaskRunner:
             "interface.unused_ports": "interfaces",
             "interface.errors": "interface_errors",
             "cli.show": "cli_output",
+            "neighbor.list": "neighbors",
+            "vlan.list": "vlans",
+            "mac.list": "mac_entries",
+            "arp.list": "arp_entries",
+            "spanningtree.list": "spanning_tree",
+            "system.get_resources": "resources",
+            "system.get_environment": "environment",
+            "system.get_logs": "logs",
+            "system.get_inventory": "inventory",
+            "stack.list": "stack",
+            "interface.err_disabled": "err_disabled",
+            "interface.get_power": "power",
+            "routing.get_routes": "routes",
+            "routing.get_neighbors": "routing_neighbors",
+            "dhcp.get_bindings": "dhcp_bindings",
+            "redundancy.list": "redundancy",
+            "config.diff": "config_diff",
         }.get(capability, "data")
 
     @staticmethod
@@ -500,20 +554,24 @@ class TaskRunner:
 
             now = datetime.now(UTC)
             non_terminal_executions = (
-                await session.execute(
-                    select(Execution).where(
-                        Execution.status.in_(
-                            [
-                                ExecutionStatus.QUEUED.value,
-                                ExecutionStatus.PRECHECK.value,
-                                ExecutionStatus.EXECUTING.value,
-                                ExecutionStatus.VERIFYING.value,
-                                ExecutionStatus.ROLLING_BACK.value,
-                            ]
+                (
+                    await session.execute(
+                        select(Execution).where(
+                            Execution.status.in_(
+                                [
+                                    ExecutionStatus.QUEUED.value,
+                                    ExecutionStatus.PRECHECK.value,
+                                    ExecutionStatus.EXECUTING.value,
+                                    ExecutionStatus.VERIFYING.value,
+                                    ExecutionStatus.ROLLING_BACK.value,
+                                ]
+                            )
                         )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             for execution in non_terminal_executions:
                 execution.status = ExecutionStatus.FAILED.value
                 execution.error_code = "EXECUTION_INTERRUPTED"
@@ -521,25 +579,30 @@ class TaskRunner:
                 execution.finished_at = now
 
             interrupted_items = (
-                await session.execute(
-                    select(ChangeItem).where(
-                        ChangeItem.status.in_(
-                            [
-                                ChangeItemStatus.EXECUTING.value,
-                                ChangeItemStatus.APPLIED.value,
-                                ChangeItemStatus.ROLLING_BACK.value,
-                            ]
+                (
+                    await session.execute(
+                        select(ChangeItem).where(
+                            ChangeItem.status.in_(
+                                [
+                                    ChangeItemStatus.EXECUTING.value,
+                                    ChangeItemStatus.APPLIED.value,
+                                    ChangeItemStatus.ROLLING_BACK.value,
+                                ]
+                            )
                         )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             for item in interrupted_items:
                 item.status = ChangeItemStatus.FAILED.value
                 item.reason = "EXECUTION_INTERRUPTED: requires reconciliation"
 
             result = await session.execute(select(Task))
             interrupted_tasks = [
-                t for t in result.scalars().all()
+                t
+                for t in result.scalars().all()
                 if TaskStatus(t.status) not in TERMINAL_TASK_STATES
             ]
             audit = AuditService(session)

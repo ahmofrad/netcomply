@@ -1,4 +1,5 @@
 """Capability catalog endpoint (API.md §17)."""
+
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends

@@ -1,5 +1,6 @@
 """Result summarization tests (DEVICE_DRIVERS.md §9: AI summarizes parsed
 results only)."""
+
 from __future__ import annotations
 
 import json

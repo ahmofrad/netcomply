@@ -1,0 +1,5 @@
+NAME: "cisco C9200L-48T-4X", DESCR: "cisco C9200L-48T-4X"
+PID: C9200L-48T-4X     , VID: V01  , SN: JAE2643157K
+
+NAME: "Switch 1 Power Supply A", DESCR: "Power Supply Module A"
+PID: PWR-C6-600WAC     , VID: V02  , SN: ART2643X0A1

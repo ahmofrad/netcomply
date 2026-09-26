@@ -1,4 +1,5 @@
 """Credential profile API (API.md §10). Secret material never round-trips."""
+
 from __future__ import annotations
 
 import uuid

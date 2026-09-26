@@ -2,6 +2,7 @@
 
 v0.1 uniqueness: hostname unique (case-insensitive), management_ip unique.
 """
+
 from __future__ import annotations
 
 import uuid

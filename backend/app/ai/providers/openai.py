@@ -4,6 +4,7 @@ Works with OpenAI, Azure OpenAI (compatible endpoints), and local servers
 implementing /chat/completions (vLLM, Ollama, LiteLLM). Returns raw dicts;
 the service layer owns all validation.
 """
+
 from __future__ import annotations
 
 import json
@@ -210,12 +211,12 @@ class OpenAIProvider:
                     },
                     {"role": "user", "content": first_message[:1000]},
                 ],
-                        "temperature": 0,
-                        # Reasoning models spend tokens before answering;
-                        # give the title enough budget to actually appear.
-                        "max_tokens": 80,
-                    }
-                )
+                "temperature": 0,
+                # Reasoning models spend tokens before answering;
+                # give the title enough budget to actually appear.
+                "max_tokens": 80,
+            }
+        )
         try:
             title = str(body["choices"][0]["message"]["content"]).strip().strip('"')
         except (KeyError, IndexError, TypeError) as exc:
