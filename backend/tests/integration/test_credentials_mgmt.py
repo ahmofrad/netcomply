@@ -88,7 +88,7 @@ async def test_disable_blocked_when_in_use(client):
         "/api/v1/devices",
         json={
             "hostname": f"SW-CR-{uuid.uuid4().hex[:4]}",
-            "management_ip": f"10.97.{uuid.uuid4().int % 200 + 1}.1",
+            "management_ip": f"10.92.{uuid.uuid4().int % 200 + 1}.1",
             "vendor": "fake",
             "platform": "fake",
             "device_type": "switch",

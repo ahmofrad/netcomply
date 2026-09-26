@@ -47,7 +47,7 @@ async def test_sessions_pagination(client):
 
 
 async def test_session_title_generated_after_first_message(client):
-    await _device(client, f"SW-TTL-{uuid.uuid4().hex[:4]}", f"10.96.{uuid.uuid4().int % 200 + 1}.1")
+    await _device(client, f"SW-TTL-{uuid.uuid4().hex[:4]}", f"10.94.{uuid.uuid4().int % 200 + 1}.1")
     session = (await client.post("/api/v1/chat/sessions")).json()
     hostname = (await client.get("/api/v1/devices", params={"search": "SW-TTL"})).json()["items"][
         0

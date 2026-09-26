@@ -244,7 +244,7 @@ async def _run_write(
 @pytest.mark.asyncio
 async def test_wave4_reads(client):
     device_id = await _device(
-        client, f"SW-W4-{uuid.uuid4().hex[:4]}", f"10.97.{uuid.uuid4().int % 200 + 1}.1"
+        client, f"SW-W4-{uuid.uuid4().hex[:4]}", f"10.93.{uuid.uuid4().int % 200 + 1}.1"
     )
     for capability, key in [
         ("security.get_aaa", "aaa"),
@@ -259,7 +259,7 @@ async def test_wave4_reads(client):
 @pytest.mark.asyncio
 async def test_aaa_read_keys_masked(client):
     device_id = await _device(
-        client, f"SW-W4-{uuid.uuid4().hex[:4]}", f"10.97.{uuid.uuid4().int % 200 + 1}.2"
+        client, f"SW-W4-{uuid.uuid4().hex[:4]}", f"10.93.{uuid.uuid4().int % 200 + 1}.2"
     )
     data = await _run_read(client, device_id, "security.get_aaa")
     assert "key" not in repr(data).lower().replace("key_configured", "")
@@ -269,7 +269,7 @@ async def test_aaa_read_keys_masked(client):
 @pytest.mark.asyncio
 async def test_port_security_set_full_path(client):
     device_id = await _device(
-        client, f"SW-W4-{uuid.uuid4().hex[:4]}", f"10.97.{uuid.uuid4().int % 200 + 1}.3"
+        client, f"SW-W4-{uuid.uuid4().hex[:4]}", f"10.93.{uuid.uuid4().int % 200 + 1}.3"
     )
     final, plan = await _run_write(
         client,
@@ -285,7 +285,7 @@ async def test_port_security_set_full_path(client):
 @pytest.mark.asyncio
 async def test_set_speed_duplex_full_path(client):
     device_id = await _device(
-        client, f"SW-W4-{uuid.uuid4().hex[:4]}", f"10.97.{uuid.uuid4().int % 200 + 1}.4"
+        client, f"SW-W4-{uuid.uuid4().hex[:4]}", f"10.93.{uuid.uuid4().int % 200 + 1}.4"
     )
     final, plan = await _run_write(
         client,
@@ -301,7 +301,7 @@ async def test_set_speed_duplex_full_path(client):
 @pytest.mark.asyncio
 async def test_clear_counters_full_path(client):
     device_id = await _device(
-        client, f"SW-W4-{uuid.uuid4().hex[:4]}", f"10.97.{uuid.uuid4().int % 200 + 1}.5"
+        client, f"SW-W4-{uuid.uuid4().hex[:4]}", f"10.93.{uuid.uuid4().int % 200 + 1}.5"
     )
     final, plan = await _run_write(
         client, device_id, "interface.clear_counters", {"interface": "Gi1/0/15"}
@@ -314,7 +314,7 @@ async def test_clear_counters_full_path(client):
 @pytest.mark.asyncio
 async def test_span_add_then_remove_full_path(client):
     device_id = await _device(
-        client, f"SW-W4-{uuid.uuid4().hex[:4]}", f"10.97.{uuid.uuid4().int % 200 + 1}.6"
+        client, f"SW-W4-{uuid.uuid4().hex[:4]}", f"10.93.{uuid.uuid4().int % 200 + 1}.6"
     )
     final, plan = await _run_write(
         client,
@@ -341,7 +341,7 @@ async def test_span_remove_blocked_on_protected(client):
     device_id = await _device(
         client,
         f"SW-W4-{uuid.uuid4().hex[:4]}",
-        f"10.97.{uuid.uuid4().int % 200 + 1}.7",
+        f"10.93.{uuid.uuid4().int % 200 + 1}.7",
         protected=True,
         protected_reason="core",
     )
