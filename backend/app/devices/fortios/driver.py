@@ -5,11 +5,19 @@ API returns structured JSON, so parsing is deterministic — no CLI scraping.
 
 Transport/auth:
 - HTTPS on the device's configured port (443 by default).
-- Credential profile username "token" → Bearer API token in `password`;
-  otherwise HTTP Basic auth with username/password.
+- Credential profile username "token" → Bearer API token in `password`.
+- Otherwise HTTP Basic is tried first, then GUI session login
+  (POST /logincheck + session cookie + X-CSRFTOKEN) — FortiOS disables REST
+  basic auth for many local admin accounts, while GUI login still works.
 - FortiGates commonly run self-signed certificates; TLS verification is off
-  by default here and cert-pinning is a documented follow-up. SSH TOFU does
-  not apply (no SSH host key — get_host_key returns None).
+  by default and cert pinning is a documented follow-up. SSH TOFU does not
+  apply (get_host_key returns None).
+
+Response-shape notes, validated against a FortiGate-1800F on FortiOS 7.2:
+- Every response envelope (even errors) carries serial/version/build.
+- /api/v2/monitor/system/interface returns a dict keyed by interface name.
+- LLDP neighbors live at /api/v2/monitor/network/lldp/neighbors (7.2) —
+  /api/v2/monitor/lldp/neighbors is 7.4+; both are tried.
 """
 
 from __future__ import annotations
@@ -29,6 +37,8 @@ from app.core.errors import (
 from app.devices.base.driver import ConnectionTarget
 from app.devices.base.models import DeviceFacts, InterfaceState, Neighbor, Vlan
 
+_DUPLEX = {0: "half", 1: "full"}
+
 
 class FortiOSDriver:
     platform = "fortios"
@@ -41,33 +51,70 @@ class FortiOSDriver:
         "vlan.list",
     }
 
-    def __init__(self) -> None:
+    def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self._client: httpx.AsyncClient | None = None
+        self._session_auth = False
+        self._credentials: tuple[str, str] | None = None
+        self._transport = transport  # tests inject httpx.MockTransport here
 
     def supported_capabilities(self) -> set[str]:
         return set(self.SUPPORTED)
 
     async def open(self, target: ConnectionTarget, secret: Any) -> None:
+        username = getattr(secret, "username", "")
+        password = secret.password
         headers: dict[str, str] = {}
-        auth: tuple[str, str] | None = None
-        if getattr(secret, "username", "").lower() == "token":
-            headers["Authorization"] = f"Bearer {secret.password}"
+        if username.lower() == "token":
+            headers["Authorization"] = f"Bearer {password}"
         else:
-            auth = (secret.username, secret.password)
+            # Header form (not httpx auth=) so the session fallback can drop it.
+            import base64
+
+            headers["Authorization"] = (
+                "Basic " + base64.b64encode(f"{username}:{password}".encode()).decode()
+            )
         self._client = httpx.AsyncClient(
             base_url=f"https://{target.host}:{target.port}",
             # Self-signed certs are the FortiGate norm; cert pinning is a
             # documented follow-up (DEVICE_DRIVERS.md §25).
             verify=False,  # noqa: S501  # nosec B501
             headers=headers,
-            auth=auth,
             timeout=30.0,
+            transport=self._transport,
         )
         try:
-            await self._get("/api/v2/monitor/system/status")
+            try:
+                await self._get("/api/v2/monitor/system/status")
+            except AuthenticationFailedError:
+                if username.lower() == "token":
+                    raise
+                # GUI session login (FortiOS commonly rejects REST basic auth).
+                await self._session_login(username, password)
         except NetcomplyError:
             await self.close()
             raise
+
+    async def _session_login(self, username: str, password: str) -> None:
+        assert self._client is not None
+        # The logincheck form accepts body credentials regardless of any
+        # basic-auth header; the session cookie replaces it afterwards.
+        await self._client.post("/logincheck", data={"username": username, "secretkey": password})
+        csrf = next(
+            (v for k, v in self._client.cookies.items() if k.startswith("ccsrftoken")), ""
+        ).strip('"')
+        if not csrf:
+            raise AuthenticationFailedError(
+                "Authentication failed for the selected device.",
+                details={"hint": "FortiOS GUI session login did not issue a session cookie."},
+            )
+        # Session cookie + CSRF authenticate now; drop the Authorization
+        # header so FortiOS does not evaluate the rejected basic credentials.
+        self._client.headers.pop("Authorization", None)
+        self._client.headers["X-CSRFTOKEN"] = csrf
+        self._session_auth = True
+        self._credentials = (username, password)
+        # Confirm the session actually works.
+        await self._get("/api/v2/monitor/system/status")
 
     async def close(self) -> None:
         if self._client is not None:
@@ -80,26 +127,29 @@ class FortiOSDriver:
     # ---------------------------------------------------------------- reads
 
     async def get_facts(self) -> DeviceFacts:
-        status = await self._get("/api/v2/monitor/system/status")
-        hostname = status.get("hostname")
+        status, envelope = await self._get_envelope("/api/v2/monitor/system/status")
+        hostname = status.get("hostname") if isinstance(status, dict) else None
         if not hostname:
-            global_cfg = await self._get("/api/v2/cmdb/system/global")
-            hostname = global_cfg.get("hostname", "")
-        version = status.get("version", "")
-        build = status.get("build")
+            global_cfg, _ = await self._get_envelope("/api/v2/cmdb/system/global")
+            hostname = global_cfg.get("hostname", "") if isinstance(global_cfg, dict) else ""
+        version = envelope.get("version") or ""
+        build = envelope.get("build")
         os_version = f"{version} build {build}" if build else version or None
+        model = (
+            status.get("model") or status.get("model_name") if isinstance(status, dict) else None
+        )
         return DeviceFacts(
             hostname=hostname or "",
             vendor="fortinet",
             platform="fortios",
-            model=status.get("model") or status.get("platform"),
-            serial_number=status.get("serial"),
+            model=model,
+            serial_number=envelope.get("serial"),
             os_version=os_version,
         )
 
     async def list_interfaces(self, filters: dict[str, Any] | None = None) -> list[InterfaceState]:
         # CMDB carries admin state/description/VLAN binding; the monitor table
-        # carries link state and speed. Merge by interface name.
+        # (dict keyed by name) carries link state and speed.
         cmdb = await self._get("/api/v2/cmdb/system/interface")
         monitor_rows = await self._get_monitor_interfaces()
         out: list[InterfaceState] = []
@@ -109,12 +159,13 @@ class FortiOSDriver:
                 continue
             mon = monitor_rows.get(name, {})
             if_type = (row.get("type") or "").lower()
-            is_vlan = if_type == "vlan" or if_type == "aggregate" and row.get("vlanid")
-            vlan_id = row.get("vlanid") or None
+            raw_vlan = row.get("vlanid")
+            is_vlan = if_type == "vlan" and raw_vlan
             admin_up = row.get("status", "up") == "up"
-            # Logical interfaces (VLANs) have no physical link row; their
-            # operational state follows admin state.
+            # Logical interfaces (VLANs, tunnels, vdom-links) have no physical
+            # link row; their operational state follows admin state.
             oper_up = bool(mon.get("link")) if name in monitor_rows else admin_up
+            duplex_raw = mon.get("duplex")
             out.append(
                 InterfaceState(
                     name=name,
@@ -123,9 +174,9 @@ class FortiOSDriver:
                     admin_status="up" if admin_up else "down",
                     oper_status="up" if oper_up else "down",
                     mode="access" if is_vlan else "routed",
-                    access_vlan=int(vlan_id) if is_vlan and vlan_id else None,
+                    access_vlan=int(raw_vlan) if is_vlan else None,
                     speed_mbps=int(mon["speed"]) if mon.get("speed") else None,
-                    duplex=mon.get("duplex") or None,
+                    duplex=_DUPLEX.get(duplex_raw) if isinstance(duplex_raw, int) else None,
                 )
             )
         return self._filter(out, filters or {})
@@ -157,28 +208,41 @@ class FortiOSDriver:
         return vlans
 
     async def get_neighbors(self) -> list[Neighbor]:
-        rows = await self._get("/api/v2/monitor/lldp/neighbors")
+        rows: Any = None
+        for path in (
+            "/api/v2/monitor/network/lldp/neighbors",  # FortiOS 7.2
+            "/api/v2/monitor/lldp/neighbors",  # FortiOS 7.4+
+        ):
+            try:
+                rows = await self._get(path)
+                break
+            except NetcomplyError:
+                continue
+        if not isinstance(rows, list):
+            return []
         neighbors: list[Neighbor] = []
-        # FortiOS returns a dict keyed by local interface, each holding a list
-        # of LLDP records.
-        items = rows.items() if isinstance(rows, dict) else []
-        for local_interface, records in items:
-            for record in records or []:
-                neighbors.append(
-                    Neighbor(
-                        local_interface=local_interface,
-                        neighbor_hostname=record.get("system_name")
-                        or record.get("chassis_id")
-                        or "",
-                        neighbor_interface=record.get("port_id")
-                        or record.get("port_description")
-                        or None,
-                        neighbor_ip=record.get("management_ip") or None,
-                        platform=record.get("system_description") or None,
-                        capabilities=None,
-                        protocol="lldp",
-                    )
+        for record in rows:
+            addresses = record.get("addresses") or []
+            ip = next(
+                (a.get("address") for a in addresses if a.get("type") == "ipv4"),
+                None,
+            )
+            # `port` is the local port index; physical ports map to portN.
+            port = record.get("port")
+            # system_desc is a multi-line banner on Cisco neighbors; keep the
+            # first line (model/version info) so tables stay readable.
+            system_desc = (record.get("system_desc") or "").split("\n")[0].strip() or None
+            neighbors.append(
+                Neighbor(
+                    local_interface=f"port{port}" if isinstance(port, int) else str(port or ""),
+                    neighbor_hostname=record.get("system_name") or record.get("chassis_id") or "",
+                    neighbor_interface=record.get("port_id") or record.get("port_desc") or None,
+                    neighbor_ip=ip,
+                    platform=system_desc,
+                    capabilities=None,
+                    protocol="lldp",
                 )
+            )
         return neighbors
 
     # ---------------------------------------------------------------- http
@@ -189,14 +253,24 @@ class FortiOSDriver:
         except NetcomplyError:
             return {}
         out: dict[str, dict[str, Any]] = {}
-        if isinstance(rows, list):
-            for row in rows:
-                name = row.get("name") or row.get("id")
-                if name:
-                    out[name] = row
+        # FortiOS 7.2 returns a dict keyed by name; some versions return a list.
+        if isinstance(rows, dict):
+            entries = list(rows.values())
+        elif isinstance(rows, list):
+            entries = rows
+        else:
+            return out
+        for row in entries:
+            name = row.get("name") or row.get("id")
+            if name:
+                out[name] = row
         return out
 
-    async def _get(self, path: str) -> Any:
+    async def _get(self, path: str, *, _retried: bool = False) -> Any:
+        results, _ = await self._get_envelope(path, _retried=_retried)
+        return results
+
+    async def _get_envelope(self, path: str, *, _retried: bool = False) -> tuple[Any, dict]:
         assert self._client is not None
         try:
             response = await self._client.get(path)
@@ -205,6 +279,10 @@ class FortiOSDriver:
         except httpx.TimeoutException as exc:
             raise CommandTimeoutError("The device did not respond in time.") from exc
         if response.status_code == 401:
+            if self._session_auth and not _retried and self._credentials is not None:
+                # GUI sessions expire; re-login once and retry.
+                await self._session_login(*self._credentials)
+                return await self._get_envelope(path, _retried=True)
             raise AuthenticationFailedError(
                 "Authentication failed for the selected device.",
                 details={"hint": "FortiOS REST: username 'token' uses password as API token."},
@@ -219,13 +297,15 @@ class FortiOSDriver:
             payload = response.json()
         except ValueError as exc:
             raise ParsingFailedError("FortiOS returned a non-JSON response.") from exc
-        if isinstance(payload, dict) and payload.get("status") not in (None, "success", 0, "0"):
+        if not isinstance(payload, dict):
+            return payload, {}
+        if payload.get("status") not in (None, "success", 0, "0"):
             raise NetcomplyError(
                 f"FortiOS API error: {payload.get('status')}.",
                 code=ErrorCode.COMMAND_REJECTED,
                 http_status=502,
             )
-        return payload.get("results", payload) if isinstance(payload, dict) else payload
+        return payload.get("results", payload), payload
 
     @staticmethod
     def _filter(interfaces: list[InterfaceState], filters: dict[str, Any]) -> list[InterfaceState]:

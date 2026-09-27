@@ -1,9 +1,10 @@
 """FortiOS driver tests (v0.2): REST monitor API → normalized models.
 
-No hardware required — httpx.MockTransport serves recorded-shaped responses.
+Response shapes captured from a FortiGate-1800F running FortiOS 7.2.13
+(no hardware in the test loop — httpx.MockTransport replays them).
 """
 
-# ruff: noqa: S501, S107 - mock transports and fake credentials in tests
+# ruff: noqa: S501, S107, S106 - mock transports and fake credentials in tests
 
 from __future__ import annotations
 
@@ -19,26 +20,24 @@ from app.devices.fortios.driver import FortiOSDriver
 pytestmark = pytest.mark.integration  # shares the DB-backed client fixture pattern
 
 
-def _target() -> ConnectionTarget:
-    return ConnectionTarget(
-        host="192.0.2.10", port=443, platform="fortios", device_id="d1", hostname="FW-LAB-01"
-    )
-
-
 def _secret(username: str = "admin", password: str = "secret") -> SimpleNamespace:
     return SimpleNamespace(username=username, password=password, enable_secret=None)
 
 
+_ENVELOPE = {"serial": "FG180FTK21901250", "version": "v7.2.13", "build": 1762}
+
+# Real FortiOS 7.2: system/status results carry only hostname/model; serial
+# and version live in the response ENVELOPE of every API call.
 _STATUS = {
-    "http_method": "GET",
     "status": "success",
     "results": {
-        "hostname": "FW-LAB-01",
-        "model": "FGT_60F",
-        "serial": "FGT60FTK24001234",
-        "version": "v7.4.4",
-        "build": 2662,
+        "model_name": "FortiGate",
+        "model_number": "1800F",
+        "model": "FG180F",
+        "hostname": "HQ",
+        "log_disk_status": "not_available",
     },
+    **_ENVELOPE,
 }
 
 _CMDB_INTERFACES = {
@@ -67,29 +66,36 @@ _CMDB_INTERFACES = {
             "interface": "port3",
         },
     ],
+    **_ENVELOPE,
 }
 
+# Real FortiOS 7.2: the monitor table is a DICT keyed by interface name, and
+# duplex is an int (0=half, 1=full).
 _MONITOR_INTERFACES = {
     "status": "success",
-    "results": [
-        {"name": "port1", "link": True, "speed": 1000, "duplex": "full"},
-        {"name": "port2", "link": False, "speed": 1000, "duplex": "full"},
-    ],
+    "results": {
+        "port1": {"name": "port1", "link": True, "speed": 1000.0, "duplex": 1},
+        "port2": {"name": "port2", "link": False, "speed": 0.0, "duplex": -1},
+    },
+    **_ENVELOPE,
 }
 
+# Real FortiOS 7.2 LLDP: flat list; `port` is the LOCAL port index (portN);
+# addresses carry the neighbor's management IPs.
 _LLDP = {
     "status": "success",
-    "results": {
-        "port3": [
-            {
-                "chassis_id": "84b8.02aa.bb00",
-                "system_name": "SW-LAB-01",
-                "port_id": "Gi1/0/1",
-                "management_ip": "172.31.1.102",
-                "system_description": "Cisco IOS-XE, C9200L-48T-4X",
-            }
-        ]
-    },
+    "results": [
+        {
+            "chassis_id": "44:64:3C:02:87:A0",
+            "port": 41,
+            "port_id": "Twe1/0/3",
+            "port_desc": "FG-Primary",
+            "system_name": "R4-Core-LAN-SW.snapp.net",
+            "system_desc": "Cisco IOS Software, Catalyst L3 Switch",
+            "addresses": [{"type": "ipv4", "address": "172.31.1.254"}],
+        }
+    ],
+    **_ENVELOPE,
 }
 
 
@@ -97,13 +103,13 @@ def _mock(responses: dict[str, dict], status: int = 200) -> httpx.MockTransport:
     def handler(request: httpx.Request) -> httpx.Response:
         body = responses.get(request.url.path)
         if body is None:
-            return httpx.Response(404, json={"status": "error"})
+            return httpx.Response(404, json={"status": "error", **_ENVELOPE})
         return httpx.Response(status, json=body)
 
     return httpx.MockTransport(handler)
 
 
-async def _open(responses: dict[str, dict], secret: SimpleNamespace | None = None) -> FortiOSDriver:
+async def _open(responses: dict[str, dict]) -> FortiOSDriver:
     driver = FortiOSDriver()
     driver._client = httpx.AsyncClient(
         base_url="https://192.0.2.10:443",
@@ -117,12 +123,12 @@ async def _open(responses: dict[str, dict], secret: SimpleNamespace | None = Non
 async def test_facts_normalized():
     driver = await _open({"/api/v2/monitor/system/status": _STATUS})
     facts = await driver.get_facts()
-    assert facts.hostname == "FW-LAB-01"
+    assert facts.hostname == "HQ"
     assert facts.vendor == "fortinet"
     assert facts.platform == "fortios"
-    assert facts.model == "FGT_60F"
-    assert facts.serial_number == "FGT60FTK24001234"
-    assert facts.os_version == "v7.4.4 build 2662"
+    assert facts.model == "FG180F"
+    assert facts.serial_number == "FG180FTK21901250"
+    assert facts.os_version == "v7.2.13 build 1762"
 
 
 @pytest.mark.asyncio
@@ -155,6 +161,7 @@ async def test_interfaces_merge_cmdb_and_monitor():
     assert by_name["port1"].oper_status == "up"
     assert by_name["port1"].mode == "routed"
     assert by_name["port1"].speed_mbps == 1000
+    assert by_name["port1"].duplex == "full"
     assert by_name["port2"].admin_status == "down"
     assert by_name["port2"].oper_status == "down"
     vlan = by_name["guest-wifi"]
@@ -188,15 +195,23 @@ async def test_vlan_list_from_vlan_interfaces():
 
 @pytest.mark.asyncio
 async def test_lldp_neighbors_normalized():
-    driver = await _open({"/api/v2/monitor/lldp/neighbors": _LLDP})
+    driver = await _open({"/api/v2/monitor/network/lldp/neighbors": _LLDP})
     neighbors = await driver.get_neighbors()
     assert len(neighbors) == 1
     n = neighbors[0]
-    assert n.local_interface == "port3"
-    assert n.neighbor_hostname == "SW-LAB-01"
-    assert n.neighbor_interface == "Gi1/0/1"
-    assert n.neighbor_ip == "172.31.1.102"
+    assert n.local_interface == "port41"
+    assert n.neighbor_hostname == "R4-Core-LAN-SW.snapp.net"
+    assert n.neighbor_interface == "Twe1/0/3"
+    assert n.neighbor_ip == "172.31.1.254"
     assert n.protocol == "lldp"
+
+
+@pytest.mark.asyncio
+async def test_lldp_tries_legacy_path():
+    """FortiOS 7.4+ exposes /api/v2/monitor/lldp/neighbors instead."""
+    driver = await _open({"/api/v2/monitor/lldp/neighbors": _LLDP})
+    neighbors = await driver.get_neighbors()
+    assert len(neighbors) == 1
 
 
 @pytest.mark.asyncio
@@ -244,6 +259,39 @@ async def test_bearer_token_header():
     )
     await driver.get_facts()
     assert seen and seen[0] == "Bearer tok-value-123"
+
+
+@pytest.mark.asyncio
+async def test_gui_session_login_fallback():
+    """Basic auth rejected (401) → GUI logincheck session + CSRF token."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/logincheck":
+            return httpx.Response(
+                200,
+                text="ok",
+                headers={
+                    "set-cookie": 'ccsrftoken_443_abc="CSRF123"; path=/',
+                },
+            )
+        if request.headers.get("authorization", "").startswith("Basic"):
+            return httpx.Response(401, json={"status": "error"})
+        if request.headers.get("x-csrftoken") == "CSRF123":
+            return httpx.Response(200, json=_STATUS)
+        return httpx.Response(401, json={"status": "error"})
+
+    driver = FortiOSDriver(transport=httpx.MockTransport(handler))
+    await driver.open(_target(), _secret())
+    assert driver._session_auth is True
+    facts = await driver.get_facts()
+    assert facts.hostname == "HQ"
+    await driver.close()
+
+
+def _target() -> ConnectionTarget:
+    return ConnectionTarget(
+        host="192.0.2.10", port=443, platform="fortios", device_id="d1", hostname="FW-LAB-01"
+    )
 
 
 def test_registered_in_registry():

@@ -635,17 +635,28 @@ Transport: HTTPS, device-configured port (443 default)
 
 Auth mapping (credential profile):
   username "token"  → password is the FortiOS REST API token (Bearer)
-  any other username → HTTP Basic auth (username + password)
+  any other username → HTTP Basic first; on 401, GUI session login
+  (POST /logincheck + session cookie + X-CSRFTOKEN) — FortiOS commonly
+  rejects REST basic auth for local admin accounts while GUI login works.
+  Sessions are re-established on expiry (401 → re-login once, then retry).
 
 Reads (normalized):
-  device.get_facts   GET /api/v2/monitor/system/status (+ cmdb/system/global
-                     fallback for hostname)
+  device.get_facts   /api/v2/monitor/system/status (hostname/model); serial
+                     and version come from the response ENVELOPE, present on
+                     every API response (including errors)
   interface.list     CMDB /api/v2/cmdb/system/interface merged with the
                      monitor table for link state (logical interfaces follow
-                     admin state — they have no physical link)
+                     admin state — they have no physical link). The monitor
+                     table is a dict keyed by name on FortiOS 7.2 (a list on
+                     some versions — both handled).
   interface.get      same, filtered
   vlan.list          CMDB interfaces of type vlan
-  neighbor.list      GET /api/v2/monitor/lldp/neighbors (LLDP only)
+  neighbor.list      LLDP: /api/v2/monitor/network/lldp/neighbors (7.2) with
+                     /api/v2/monitor/lldp/neighbors fallback (7.4+). Local
+                     port index maps to portN. Neighbor system_desc is
+                     truncated to its first line for display.
+
+Validated against a FortiGate-1800F running FortiOS 7.2.13 (lab: FW-HQ-01).
 
 Not supported in v0.2: writes, cli.show, device.get_config, device.get_users
 (no SSH transport; raw CLI via SSH may arrive as a separate transport later).
