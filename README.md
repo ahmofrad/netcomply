@@ -118,12 +118,12 @@ The first release intentionally supports a narrow platform set.
 | Approval workflow | Yes |
 | Verification | Yes |
 | Audit history | Yes |
-| Policies | No |
-| Scheduler | No |
-| Automatic remediation | No |
-| FortiGate | Read-only (REST monitor API, v0.2) |
+| Policies | Yes (manual + scheduled evaluation, approval-gated remediation) |
+| Scheduler | Yes (policy evaluation; interface state collection) |
+| Automatic remediation | No (remediation tasks always require approval) |
+| FortiGate | Reads + interface/address-object writes (REST monitor API, v0.2) |
 | NETCONF / RESTCONF | Later |
-| Topology graph | Later |
+| Topology graph | Yes (CDP/LLDP-derived) |
 
 The first end-to-end milestone is:
 

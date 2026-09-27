@@ -382,3 +382,71 @@ async def test_get_address_404_returns_none():
         verify=False,
     )
     assert await driver.get_address("NOPE") is None
+
+
+_POLICY_ROWS = {
+    "status": "success",
+    "results": [
+        {
+            "policyid": 960,
+            "name": "",
+            "status": "enable",
+            "action": "deny",
+            "srcintf": [{"name": "any"}],
+            "dstintf": [{"name": "any"}],
+            "srcaddr": [{"name": "all"}],
+            "dstaddr": [{"name": "Blocked_IPs"}],
+            "service": [{"name": "ALL"}],
+            "schedule": "always",
+            "nat": "disable",
+            "logtraffic": "disable",
+        },
+        {
+            "policyid": 12,
+            "name": "LAN to WAN",
+            "status": "enable",
+            "action": "accept",
+            "srcintf": [{"name": "port10"}],
+            "dstintf": [{"name": "port9"}],
+            "srcaddr": [{"name": "LAN_Subnet"}],
+            "dstaddr": [{"name": "all"}],
+            "service": [{"name": "HTTP"}, {"name": "HTTPS"}],
+            "schedule": "always",
+            "nat": "enable",
+            "logtraffic": "all",
+        },
+    ],
+    **_ENVELOPE,
+}
+
+
+@pytest.mark.asyncio
+async def test_firewall_policies_normalized():
+    driver = await _open({"/api/v2/cmdb/firewall/policy": _POLICY_ROWS})
+    policies = await driver.get_firewall_policies()
+    assert len(policies) == 2
+    deny = policies[0]
+    assert deny["policy_id"] == 960
+    assert deny["action"] == "deny"
+    assert deny["src_interfaces"] == ["any"]
+    assert deny["dst_addresses"] == ["Blocked_IPs"]
+    accept = policies[1]
+    assert accept["name"] == "LAN to WAN"
+    assert accept["services"] == ["HTTP", "HTTPS"]
+    assert accept["nat"] == "enable"
+
+
+@pytest.mark.asyncio
+async def test_get_config_returns_backup_text():
+    body = b"#config-version=FG180F-7.2.13-FW-build1762\nconfig system global\nend\n"
+    driver = FortiOSDriver(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, content=body))
+    )
+    driver._client = httpx.AsyncClient(
+        base_url="https://192.0.2.10:443",
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, content=body)),
+        verify=False,
+    )
+    config = await driver.get_config("running")
+    assert config.startswith("#config-version=FG180F-7.2.13")
+    assert "config system global" in config

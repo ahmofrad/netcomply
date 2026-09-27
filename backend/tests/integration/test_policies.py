@@ -92,6 +92,96 @@ async def test_policy_validation_rejects_write_condition(client):
     assert resp.json()["error"]["code"] == "VALIDATION_FAILED"
 
 
+async def test_policy_scheduler_fires_due_policies(client):
+    """The scheduler evaluates policies that are due and leaves others."""
+    from sqlalchemy import select
+
+    from app.models.policies import PolicyRun
+    from app.policies.scheduler import PolicyScheduler
+
+    device_id = await _device(client, "SW-POL-SCHED", "10.20.1.1")
+    await _make_unused_port(client, device_id, "SW-POL-SCHED", "GigabitEthernet1/0/15")
+
+    # Due: never evaluated.
+    due = (
+        await client.post(
+            "/api/v1/policies",
+            json=_policy_body("SW-POL-SCHED", f"due-{uuid.uuid4().hex[:6]}"),
+        )
+    ).json()
+    # Not due: evaluated "just now" (schedule is 3600s by default).
+    not_due = (
+        await client.post(
+            "/api/v1/policies",
+            json=_policy_body("SW-POL-SCHED", f"recent-{uuid.uuid4().hex[:6]}"),
+        )
+    ).json()
+    async with get_sessionmaker()() as s:
+        s.add(
+            PolicyRun(
+                policy_id=uuid.UUID(not_due["id"]),
+                started_at=datetime.now(UTC),
+                finished_at=datetime.now(UTC),
+                status="SUCCESS",
+                trigger="manual",
+            )
+        )
+        await s.commit()
+    # Disabled: never fires.
+    disabled = (
+        await client.post(
+            "/api/v1/policies",
+            json={**_policy_body("SW-POL-SCHED", f"off-{uuid.uuid4().hex[:6]}"), "enabled": False},
+        )
+    ).json()
+
+    fired = await PolicyScheduler(get_sessionmaker()).tick()
+    assert fired >= 1
+
+    async with get_sessionmaker()() as s:
+        due_runs = (
+            (await s.execute(select(PolicyRun).where(PolicyRun.policy_id == uuid.UUID(due["id"]))))
+            .scalars()
+            .all()
+        )
+        assert len(due_runs) == 1
+        assert due_runs[0].trigger == "scheduled"
+        assert due_runs[0].status == "SUCCESS"
+        assert due_runs[0].findings_count == 1  # the backdated port was found
+
+        recent_runs = (
+            (
+                await s.execute(
+                    select(PolicyRun).where(PolicyRun.policy_id == uuid.UUID(not_due["id"]))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(recent_runs) == 1  # only the manual one we inserted
+
+        disabled_runs = (
+            (
+                await s.execute(
+                    select(PolicyRun).where(PolicyRun.policy_id == uuid.UUID(disabled["id"]))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert disabled_runs == []
+
+    # Second tick immediately: the just-evaluated policy is no longer due.
+    await PolicyScheduler(get_sessionmaker()).tick()
+    async with get_sessionmaker()() as s:
+        due_runs = (
+            (await s.execute(select(PolicyRun).where(PolicyRun.policy_id == uuid.UUID(due["id"]))))
+            .scalars()
+            .all()
+        )
+        assert len(due_runs) == 1  # still one — no double-fire
+
+
 async def test_policy_full_cycle_find_remediate_resolve(client):
     """The namesake loop: evaluate → finding → remediation task (approval) →
     execute → port fixed → re-evaluate → finding resolved."""

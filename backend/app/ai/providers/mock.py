@@ -135,6 +135,8 @@ class MockAIProvider:
             return _observe("vrf.list", {}, targets, reason)
         if "license" in lower or "licence" in lower or "smart licensing" in lower:
             return _observe("license.get", {}, targets, reason)
+        if "firewall" in lower and ("polic" in lower or "rule" in lower):
+            return _observe("firewall.policy.list", {}, targets, reason)
 
         # Wave-1 read patterns (checked in rough order of specificity)
         if "neighbor" in lower or "connected to" in lower or "cdp" in lower or "lldp" in lower:

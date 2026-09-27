@@ -408,6 +408,10 @@ export const api = {
     request<Execution>(`/api/v1/tasks/${id}/execute`, { method: "POST" }),
   retryTask: (id: string) =>
     request<Execution>(`/api/v1/tasks/${id}/retry`, { method: "POST" }),
+  rollbackTask: (id: string) =>
+    request<{ id: string; status: string; rollback_of: string }>(`/api/v1/tasks/${id}/rollback`, {
+      method: "POST",
+    }),
   getExecution: (id: string) => request<Execution>(`/api/v1/executions/${id}`),
   listTaskExecutions: (taskId: string) =>
     request<Execution[]>(`/api/v1/tasks/${taskId}/executions`),

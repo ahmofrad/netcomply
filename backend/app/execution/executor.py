@@ -245,6 +245,7 @@ _WAVE1_DISPATCH: dict[str, str] = {
     "acl.list": "get_acls",
     "vrf.list": "list_vrfs",
     "license.get": "get_license_status",
+    "firewall.policy.list": "get_firewall_policies",
 }
 
 _RESULT_KEYS: dict[str, str] = {
@@ -279,6 +280,7 @@ _RESULT_KEYS: dict[str, str] = {
     "acl.list": "acls",
     "vrf.list": "vrfs",
     "license.get": "license",
+    "firewall.policy.list": "firewall_policies",
 }
 
 

@@ -408,7 +408,7 @@ register(
         permission="device.get_config",
         parameters_model=GetConfigParams,
         approval_required=False,
-        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios"}),
     )
 )
 
@@ -423,7 +423,7 @@ register(
         permission="config.backup",
         parameters_model=ConfigBackupParams,
         approval_required=False,
-        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios"}),
     )
 )
 
@@ -985,6 +985,20 @@ for _name, _desc, _access, _risk, _perm, _params in _WAVE6_SPECS:
     )
 
 # v0.2 FortiOS writes (FortiGate REST CMDB) — firewall address objects.
+register(
+    Capability(
+        name="firewall.policy.list",
+        version="1.0",
+        description="Firewall policies with interfaces, addresses, services, action.",
+        operation_type="observe",
+        access="read",
+        risk=RiskLevel.LOW,
+        permission="firewall.policy.list",
+        parameters_model=NoParams,
+        approval_required=False,
+        supported_platforms=frozenset({"fortios"}),
+    )
+)
 register(
     Capability(
         name="address.create",

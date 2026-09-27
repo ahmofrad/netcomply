@@ -56,6 +56,7 @@ export default function TaskDetailPage({
   const [error, setError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [savingRunbook, setSavingRunbook] = useState(false);
+  const [rollingBack, setRollingBack] = useState(false);
 
   useEffect(() => {
     params.then((p) => setId(p.id));
@@ -119,6 +120,7 @@ export default function TaskDetailPage({
   const changeItems = plan?.items ?? [];
   const verified = changeItems.filter((i) => i.status === "VERIFIED").length;
   const failedItems = changeItems.filter((i) => i.status === "FAILED").length;
+  const rollbackable = changeItems.filter((i) => i.status === "VERIFIED" && i.rollback).length;
 
   return (
     <>
@@ -181,6 +183,34 @@ export default function TaskDetailPage({
             }}
           >
             {retrying ? "Retrying…" : "Retry failed items"}
+          </button>
+        )}
+        {task && ["SUCCESS", "PARTIAL"].includes(task.status) && rollbackable > 0 && (
+          <button
+            className="btn btn-secondary"
+            disabled={rollingBack}
+            title={`Create an inverse task for the ${rollbackable} verified change(s) with rollback support`}
+            onClick={async () => {
+              if (!id) return;
+              if (
+                !window.confirm(
+                  `Roll back ${rollbackable} verified change(s)? A new task with the inverse actions is created — it still needs plan approval before execution.`
+                )
+              ) {
+                return;
+              }
+              setRollingBack(true);
+              setError(null);
+              try {
+                const rb = await api.rollbackTask(id);
+                window.location.href = `/tasks/${rb.id}`;
+              } catch (e) {
+                setError(e instanceof Error ? e.message : "Rollback failed");
+                setRollingBack(false);
+              }
+            }}
+          >
+            {rollingBack ? "Rolling back…" : `Roll back (${rollbackable})`}
           </button>
         )}
       </div>

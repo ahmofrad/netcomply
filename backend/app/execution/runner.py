@@ -37,6 +37,7 @@ from app.tasks.state import validate_transition
 
 if TYPE_CHECKING:
     from app.inventory.collector import CollectionScheduler
+    from app.policies.scheduler import PolicyScheduler
 
 log = get_logger(__name__)
 
@@ -65,6 +66,7 @@ _DIGEST_LIST_TYPES = {
     "bundles",
     "acls",
     "vrfs",
+    "firewall_policies",
 }
 
 
@@ -81,16 +83,20 @@ class TaskRunner:
         self._device_semaphore: asyncio.Semaphore | None = None
         # Bound in start(); Optional because tests create runners without start().
         self._collector: CollectionScheduler | None = None
+        self._policy_scheduler: PolicyScheduler | None = None
 
     async def start(self) -> None:
         self._sessionmaker = get_sessionmaker()
         self._queue = asyncio.Queue()
         self._device_semaphore = asyncio.Semaphore(get_settings().max_global_concurrency)
         from app.inventory.collector import CollectionScheduler
+        from app.policies.scheduler import PolicyScheduler
 
         self._collector = CollectionScheduler(self._sessionmaker)
         await self.reconcile_interrupted()
         await self._collector.start()
+        self._policy_scheduler = PolicyScheduler(self._sessionmaker)
+        await self._policy_scheduler.start()
         worker_count = max(1, min(4, get_settings().max_global_concurrency))
         queue = self._queue
         for i in range(worker_count):
@@ -101,6 +107,9 @@ class TaskRunner:
         if self._collector is not None:
             await self._collector.stop()
             self._collector = None
+        if self._policy_scheduler is not None:
+            await self._policy_scheduler.stop()
+            self._policy_scheduler = None
         for w in self._workers:
             w.cancel()
         await asyncio.gather(*self._workers, return_exceptions=True)
@@ -507,6 +516,7 @@ class TaskRunner:
             "acl.list": "acls",
             "vrf.list": "vrfs",
             "license.get": "license",
+            "firewall.policy.list": "firewall_policies",
         }.get(capability, "data")
 
     @staticmethod

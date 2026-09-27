@@ -45,6 +45,8 @@ class Settings(BaseSettings):
     # v0.2: periodic interface state collection (PRD §42)
     collection_enabled: bool = True
     collection_interval_seconds: int = 3600
+    # Scheduled policy evaluation (policies evaluate on their schedule_seconds).
+    policy_schedule_enabled: bool = True
 
     @property
     def is_development(self) -> bool:

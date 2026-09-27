@@ -74,6 +74,7 @@ Environment variables (all prefixed `NETCOMPLY_`, see `.env.example`):
 | `WRITE_PLAN_TTL_MINUTES` | `30` | Plan approval expiry. |
 | `RATE_LIMIT_PER_MINUTE` | `60` | Login/chat/device-test rate limit. |
 | `COLLECTION_ENABLED` / `COLLECTION_INTERVAL_SECONDS` | `true` / `3600` | Periodic interface state collection. |
+| `POLICY_SCHEDULE_ENABLED` | `true` | Evaluate enabled policies on their `schedule_seconds`. |
 
 Concurrency model (load safety, TESTING.md §31):
 

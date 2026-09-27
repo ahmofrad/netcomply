@@ -79,6 +79,7 @@ async def client(migrated_db, monkeypatch):
     monkeypatch.setenv("NETCOMPLY_AUTH_REQUIRED", "true")
     # Collection scheduler must not fire inside tests; tests drive sweeps manually.
     monkeypatch.setenv("NETCOMPLY_COLLECTION_ENABLED", "false")
+    monkeypatch.setenv("NETCOMPLY_POLICY_SCHEDULE_ENABLED", "false")
 
     from app.core.config import get_settings
     from app.database import session as db_session

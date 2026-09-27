@@ -50,6 +50,9 @@ class FortiOSDriver:
         "interface.get",
         "neighbor.list",
         "vlan.list",
+        "firewall.policy.list",
+        "config.backup",
+        "device.get_config",
         "interface.shutdown",
         "interface.no_shutdown",
         "interface.set_description",
@@ -250,6 +253,50 @@ class FortiOSDriver:
                 )
             )
         return neighbors
+
+    # ---------------------------------------------------------------- reads
+
+    async def get_config(self, config_type: str = "running") -> str:
+        """Full config download (FortiOS backup endpoint returns text)."""
+        assert self._client is not None
+        response = await self._client.request(
+            "GET", "/api/v2/monitor/system/config/backup", params={"scope": "global"}
+        )
+        if response.status_code == 401:
+            raise AuthenticationFailedError("Authentication failed for the selected device.")
+        if response.status_code >= 400:
+            raise NetcomplyError(
+                f"FortiOS config backup failed (HTTP {response.status_code}).",
+                code=ErrorCode.COMMAND_REJECTED,
+                http_status=502,
+            )
+        return response.text
+
+    async def get_firewall_policies(self) -> list[dict[str, Any]]:
+        rows = await self._get("/api/v2/cmdb/firewall/policy")
+
+        def names(field: Any) -> list[str]:
+            return [e.get("name", "") for e in (field or []) if isinstance(e, dict)]
+
+        policies: list[dict[str, Any]] = []
+        for row in rows or []:
+            policies.append(
+                {
+                    "policy_id": row.get("policyid"),
+                    "name": row.get("name") or "",
+                    "status": row.get("status") or "",
+                    "action": row.get("action") or "",
+                    "src_interfaces": names(row.get("srcintf")),
+                    "dst_interfaces": names(row.get("dstintf")),
+                    "src_addresses": names(row.get("srcaddr")),
+                    "dst_addresses": names(row.get("dstaddr")),
+                    "services": names(row.get("service")),
+                    "schedule": row.get("schedule") or "",
+                    "nat": row.get("nat") or "",
+                    "log_traffic": row.get("logtraffic") or "",
+                }
+            )
+        return policies
 
     # ---------------------------------------------------------------- writes
 

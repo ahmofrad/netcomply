@@ -92,9 +92,64 @@ export default function TaskResultView({ item }: { item: TaskResultItem }) {
       return <GenericTable rows={item.data.vrfs} columns={VRF_COLUMNS} />;
     case "license":
       return <LicenseCard license={(item.data.license as AnyRow) ?? {}} />;
+    case "firewall_policies":
+      return <FirewallPoliciesTable rows={(item.data.firewall_policies as AnyRow[]) ?? []} />;
     default:
       return null;
   }
+}
+
+function FirewallPoliciesTable({ rows }: { rows: AnyRow[] }) {
+  if (rows.length === 0) {
+    return <p className="small muted" style={{ marginTop: 8 }}>No firewall policies.</p>;
+  }
+  const join = (v: unknown) => (Array.isArray(v) ? v.join(", ") : String(v ?? "—"));
+  return (
+    <div style={{ marginTop: 8 }}>
+      <p className="small muted" style={{ margin: "0 0 6px" }}>
+        <b>{rows.length}</b> policies
+      </p>
+      <div className="table-wrap">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Name</th>
+              <th>Action</th>
+              <th>From → To</th>
+              <th>Src → Dst</th>
+              <th>Services</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.slice(0, 25).map((p) => (
+              <tr key={String(p.policy_id)}>
+                <td className="mono">{String(p.policy_id)}</td>
+                <td>{p.name ? String(p.name) : "—"}</td>
+                <td>
+                  <b className={p.action === "accept" ? "success-text" : "danger-text"}>
+                    {String(p.action)}
+                  </b>
+                </td>
+                <td className="mono">
+                  {join(p.src_interfaces)} → {join(p.dst_interfaces)}
+                </td>
+                <td className="mono" style={{ maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis" }}>
+                  {join(p.src_addresses)} → {join(p.dst_addresses)}
+                </td>
+                <td className="mono">{join(p.services)}</td>
+                <td>{String(p.status)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {rows.length > 25 && (
+        <p className="small muted" style={{ marginTop: 6 }}>Showing 25 of {rows.length}.</p>
+      )}
+    </div>
+  );
 }
 
 function AclsView({ acls }: { acls: AnyRow[] }) {
