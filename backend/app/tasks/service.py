@@ -360,6 +360,8 @@ class TaskService:
         task.status = TaskStatus.PLANNING.value
         for sequence, item in enumerate(rollback_items):
             rb = item.rollback_metadata_json
+            if not rb:  # only items with a reliable inverse carry rollback data
+                continue
             capability = capability_registry.get(rb["capability"])
             parameters = {k: v for k, v in rb.items() if k != "capability"}
             self.session.add(

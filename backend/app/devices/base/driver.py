@@ -67,6 +67,13 @@ class DeviceDriver(Protocol):
 
     async def get_interface_errors(self) -> list[Any]: ...
 
+    # Wave 1+ normalized reads used by typed call sites (planning, topology).
+    async def get_neighbors(self) -> list[Any]: ...
+
+    async def list_vlans(self) -> list[Any]: ...
+
+    async def get_config_diff(self) -> dict[str, Any]: ...
+
 
 class DriverRegistry:
     """Maps (vendor, platform) to a driver factory. No guessing on miss."""

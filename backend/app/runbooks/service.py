@@ -175,15 +175,15 @@ def _extract_vars(value: Any) -> set[str]:
     if isinstance(value, str):
         return set(_VAR_RE.findall(value))
     if isinstance(value, dict):
-        out: set[str] = set()
+        found: set[str] = set()
         for v in value.values():
-            out |= _extract_vars(v)
-        return out
+            found |= _extract_vars(v)
+        return found
     if isinstance(value, list):
-        out: set[str] = set()
+        found = set()
         for v in value:
-            out |= _extract_vars(v)
-        return out
+            found |= _extract_vars(v)
+        return found
     return set()
 
 

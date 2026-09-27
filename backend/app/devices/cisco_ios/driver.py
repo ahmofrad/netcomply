@@ -194,7 +194,7 @@ class CiscoIOSDriver:
         if self._conn is not None:
             try:
                 await self._conn.close()
-            except Exception:  # noqa: BLE001, S110 - cleanup must never raise
+            except Exception:  # noqa: BLE001, S110  # nosec B110
                 pass
             finally:
                 self._conn = None

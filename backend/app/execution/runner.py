@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -32,6 +34,9 @@ from app.models.chat import TaskResult
 from app.models.inventory import Device
 from app.models.tasks import Task, TaskAction, TaskTarget
 from app.tasks.state import validate_transition
+
+if TYPE_CHECKING:
+    from app.inventory.collector import CollectionScheduler
 
 log = get_logger(__name__)
 
@@ -72,7 +77,8 @@ class TaskRunner:
         self._queue: asyncio.Queue[tuple[uuid.UUID, uuid.UUID | None]] | None = None
         self._workers: list[asyncio.Task] = []
         self._device_semaphore: asyncio.Semaphore | None = None
-        self._collector = None  # CollectionScheduler, bound in start()
+        # Bound in start(); Optional because tests create runners without start().
+        self._collector: CollectionScheduler | None = None
 
     async def start(self) -> None:
         self._sessionmaker = get_sessionmaker()
@@ -367,7 +373,7 @@ class TaskRunner:
         session: AsyncSession,
         task: Task,
         target: TaskTarget,
-        actions: list[TaskAction],
+        actions: Sequence[TaskAction],
     ) -> bool:
         audit = AuditService(session)
         device = await session.get(Device, target.device_id)
@@ -397,7 +403,6 @@ class TaskRunner:
                         task_id=task.id,
                     )
                 except NetcomplyError as exc:
-                    result = None
                     self._persist_result(
                         session,
                         task,

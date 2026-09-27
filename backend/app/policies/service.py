@@ -77,12 +77,6 @@ class PolicyService:
         await self.session.commit()
         return policy
 
-    async def list(self) -> list[Policy]:
-        result = await self.session.execute(
-            select(Policy).where(Policy.archived_at.is_(None)).order_by(Policy.name)
-        )
-        return list(result.scalars().all())
-
     async def get(self, policy_id: uuid.UUID) -> Policy:
         policy = await self.session.get(Policy, policy_id)
         if policy is None or policy.archived_at is not None:
@@ -158,14 +152,14 @@ class PolicyService:
 
         for device in devices:
             result = await execute_read_capability(
-                driver=None,
+                driver=None,  # policy conditions are DB-driven (unused_ports)
                 device=device,
                 capability_name=policy.condition_json["capability"],
                 parameters=policy.condition_json.get("parameters", {}),
                 session=self.session,
                 task_id=None,
             )
-            for iface in result.data.get("interfaces", []):
+            for iface in (result.data or {}).get("interfaces", []):
                 open_keys.add((device.id, iface["name"]))
                 await self._record_finding(policy, run, device, iface)
             run.findings_count = len(open_keys)
@@ -298,10 +292,11 @@ class PolicyService:
             by_device.setdefault(device_id, []).append(resource)
 
         task: Task | None = None
+        remediation = policy.remediation_json or {}
         for device_id, resources in by_device.items():
             actions = [
                 {
-                    "capability": policy.remediation_json["capability"],
+                    "capability": remediation["capability"],
                     "parameters": {"interface": r},
                 }
                 for r in resources
@@ -333,6 +328,14 @@ class PolicyService:
             .where(PolicyRun.policy_id == policy_id)
             .order_by(PolicyRun.started_at.desc())
             .limit(20)
+        )
+        return list(result.scalars().all())
+
+    # Kept last in the class body: annotations above must resolve `list` to
+    # the builtin, not this method (mypy class-scope lookup).
+    async def list(self) -> list[Policy]:
+        result = await self.session.execute(
+            select(Policy).where(Policy.archived_at.is_(None)).order_by(Policy.name)
         )
         return list(result.scalars().all())
 

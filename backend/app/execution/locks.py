@@ -70,7 +70,9 @@ class DeviceLockService:
                 )
         except IntegrityError:
             raise _conflict(device_id) from None
-        return await self.session.get(DeviceLock, device_id)
+        lock = await self.session.get(DeviceLock, device_id)
+        assert lock is not None  # just inserted in this transaction
+        return lock
 
     async def release(self, device_id: uuid.UUID, execution_id: uuid.UUID) -> None:
         """Only the owning execution may release its lock."""
@@ -84,6 +86,9 @@ class DeviceLockService:
 
     async def release_expired(self) -> int:
         """Startup reconciliation (TASK_LIFECYCLE.md §22.1)."""
+        from sqlalchemy.engine import CursorResult
+
         now = datetime.now(UTC)
         result = await self.session.execute(delete(DeviceLock).where(DeviceLock.expires_at <= now))
+        assert isinstance(result, CursorResult)
         return result.rowcount or 0

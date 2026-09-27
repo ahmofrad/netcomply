@@ -234,7 +234,7 @@ class FakeDriver:
         from app.devices.cisco_ios.users import LocalUser
 
         return [
-            LocalUser(username="netcomply", privilege=15, secret_type="9"),  # noqa: S106 - algorithm label, not a secret
+            LocalUser(username="netcomply", privilege=15, secret_type="9"),  # noqa: S106 (algorithm label)  # nosec B106
             LocalUser(username="readonly", privilege=1, secret_type=None),
         ]
 
@@ -450,7 +450,7 @@ class FakeDriver:
 
         return [
             Route(
-                network="0.0.0.0",  # noqa: S104 - a route's default prefix, not a bind
+                network="0.0.0.0",  # noqa: S104 (route prefix, not a bind)  # nosec B104
                 prefix_length=0,
                 protocol="static",
                 distance=1,

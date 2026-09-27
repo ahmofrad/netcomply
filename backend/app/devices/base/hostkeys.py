@@ -76,9 +76,12 @@ class HostKeyPolicy:
 
     async def reset(self, device: Device, *, actor_user_id=None) -> int:
         """Explicit, audited re-enrollment preparation (API.md §9.7)."""
+        from sqlalchemy.engine import CursorResult
+
         result = await self.session.execute(
             delete(DeviceHostKey).where(DeviceHostKey.device_id == device.id)
         )
+        assert isinstance(result, CursorResult)
         return result.rowcount or 0
 
 

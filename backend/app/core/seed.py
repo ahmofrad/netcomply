@@ -57,7 +57,7 @@ async def seed_admin(session: AsyncSession) -> None:
     password = settings.admin_password
     if not password:
         if settings.environment == "development":
-            password = "netcomply-dev"  # noqa: S105 - documented dev-only default, loudly logged
+            password = "netcomply-dev"  # noqa: S105 (documented dev-only default, loudly logged)  # nosec B105
             log.warning(
                 "dev_admin_created",
                 note="Default development admin password in use; set NETCOMPLY_ADMIN_PASSWORD.",

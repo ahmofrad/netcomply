@@ -29,6 +29,7 @@ dev = [
     "httpx>=0.27",
     "ruff>=0.8",
     "mypy>=1.13",
+    "bandit>=1.8",
     "types-passlib>=1.7",
     "testcontainers[postgres]>=4.8",
 ]
@@ -62,6 +63,11 @@ python_version = "3.12"
 strict = false
 ignore_missing_imports = true
 packages = ["app"]
+
+[tool.bandit]
+# B101 (assert usage): asserts guard internal invariants in the driver/engine
+# layers; the app never runs under python -O, so they are not stripped.
+skips = ["B101"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

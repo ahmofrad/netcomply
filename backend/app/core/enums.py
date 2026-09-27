@@ -143,7 +143,7 @@ class ConnectivityStatus(StrEnum):
 class SecretProviderType(StrEnum):
     DATABASE_ENCRYPTED = "database_encrypted"
     VAULT = "vault"
-    CLOUD_SECRET_MANAGER = "cloud_secret_manager"
+    CLOUD_SECRET_MANAGER = "cloud_secret_manager"  # nosec B105
 
 
 class SnapshotType(StrEnum):

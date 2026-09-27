@@ -26,7 +26,7 @@ from app.models.inventory import Device
 
 
 async def execute_read_capability(
-    driver: DeviceDriver,
+    driver: DeviceDriver | None,
     device: Device,
     capability_name: str,
     parameters: dict[str, Any],
@@ -58,6 +58,22 @@ async def execute_read_capability(
         )
     params = capability_registry.validate_parameters(capability_name, parameters)
 
+    # The only driverless capability: state comes from collected history.
+    if capability_name == "interface.unused_ports":
+        if session is None:
+            raise NetcomplyError(
+                "interface.unused_ports requires a database session.",
+                code=capability_registry.ErrorCode.INTERNAL_ERROR,
+            )
+        assert isinstance(params, capability_registry.UnusedPortsParams)
+        return await _unused_ports(session, device, params.min_days)
+
+    if driver is None:
+        raise NetcomplyError(
+            f"Capability {capability_name} requires a device driver.",
+            code=capability_registry.ErrorCode.INTERNAL_ERROR,
+        )
+
     if capability_name == "device.get_facts":
         facts = await driver.get_facts()
         return CapabilityResult(
@@ -77,6 +93,7 @@ async def execute_read_capability(
         )
 
     if capability_name == "interface.get":
+        assert isinstance(params, capability_registry.InterfaceGetParams)
         interface = await driver.get_interface(params.interface)
         if interface is None:
             return CapabilityResult(
@@ -94,6 +111,7 @@ async def execute_read_capability(
         )
 
     if capability_name == "cli.show":
+        assert isinstance(params, capability_registry.CliShowParams)
         command = validate_show_command(params.command)
         output = await driver.run_show(command)
         return CapabilityResult(
@@ -156,14 +174,6 @@ async def execute_read_capability(
                 ]
             },
         )
-
-    if capability_name == "interface.unused_ports":
-        if session is None:
-            raise NetcomplyError(
-                "interface.unused_ports requires a database session.",
-                code=capability_registry.ErrorCode.INTERNAL_ERROR,
-            )
-        return await _unused_ports(session, device, params.min_days)
 
     if capability_name == "config.backup":
         if session is None:
@@ -305,17 +315,24 @@ async def _dispatch_read(
 
 
 def _call_kwargs(capability_name: str, params: BaseModel) -> dict:
-    if capability_name == "mac.list":
+    from app.capabilities.registry import (
+        ArpListParams,
+        LogsParams,
+        MacListParams,
+        RoutingNeighborsParams,
+    )
+
+    if isinstance(params, MacListParams):
         return {
             "mac_address": params.mac_address,
             "vlan": params.vlan,
             "interface": params.interface,
         }
-    if capability_name == "arp.list":
+    if isinstance(params, ArpListParams):
         return {"ip_address": params.ip_address}
-    if capability_name == "routing.get_neighbors":
+    if isinstance(params, RoutingNeighborsParams):
         return {"protocol": params.protocol}
-    if capability_name == "system.get_logs":
+    if isinstance(params, LogsParams):
         return {"count": params.count, "severity": params.severity}
     return {}
 

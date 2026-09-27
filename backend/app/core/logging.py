@@ -6,6 +6,7 @@ All records flow through a redaction processor so secrets cannot reach logs.
 from __future__ import annotations
 
 import logging
+from collections.abc import MutableMapping
 from typing import Any
 
 import structlog
@@ -13,8 +14,10 @@ import structlog
 from app.core.security import redact_deep
 
 
-def _redacting_processor(_logger: Any, _method: str, event_dict: dict[str, Any]) -> dict[str, Any]:
-    return redact_deep(event_dict)
+def _redacting_processor(
+    _logger: Any, _method: str, event_dict: MutableMapping[str, Any]
+) -> dict[str, Any]:
+    return redact_deep(dict(event_dict))
 
 
 def configure_logging(log_level: str = "INFO") -> None:

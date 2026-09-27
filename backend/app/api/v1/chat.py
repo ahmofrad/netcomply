@@ -185,9 +185,9 @@ async def send_message(
     if chat.title is None:
         import asyncio
 
-        task = asyncio.create_task(_title_session(session_id, payload.content))
-        _TITLE_TASKS.add(task)
-        task.add_done_callback(_TITLE_TASKS.discard)
+        title_task = asyncio.create_task(_title_session(session_id, payload.content))
+        _TITLE_TASKS.add(title_task)
+        title_task.add_done_callback(_TITLE_TASKS.discard)
 
     service = TaskService(session, get_runner())
     task = await service.create_from_message(

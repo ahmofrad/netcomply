@@ -519,6 +519,8 @@ register(
 
 # Write capabilities. Execution requires the planning → approval → fresh
 # pre-check path (ADR-0004); they never run outside it.
+_CapSpec = tuple[str, str, Literal["read", "write"], RiskLevel, str, type[BaseModel]]
+
 register(
     Capability(
         name="interface.shutdown",
@@ -639,7 +641,7 @@ register(
 )
 
 # Wave 3 (v0.6): network services and port security.
-for _name, _desc, _access, _risk, _perm, _params in [
+_WAVE3_SPECS: list[_CapSpec] = [
     ("ntp.get", "Configured NTP servers.", "read", RiskLevel.LOW, "ntp.get", NoParams),
     ("dns.get", "Configured DNS servers.", "read", RiskLevel.LOW, "dns.get", NoParams),
     (
@@ -715,7 +717,9 @@ for _name, _desc, _access, _risk, _perm, _params in [
         "port_security.set_max",
         PortSecuritySetMaxParams,
     ),
-]:
+]
+
+for _name, _desc, _access, _risk, _perm, _params in _WAVE3_SPECS:
     register(
         Capability(
             name=_name,
@@ -732,7 +736,7 @@ for _name, _desc, _access, _risk, _perm, _params in [
     )
 
 # Wave 4: AAA compliance, SPAN, 802.1X, transceivers, and port-speed writes.
-for _name, _desc, _access, _risk, _perm, _params in [
+_WAVE4_SPECS: list[_CapSpec] = [
     (
         "security.get_aaa",
         "AAA/TACACS+/RADIUS server configuration (shared keys masked).",
@@ -798,7 +802,9 @@ for _name, _desc, _access, _risk, _perm, _params in [
         "span.remove",
         SpanRemoveParams,
     ),
-]:
+]
+
+for _name, _desc, _access, _risk, _perm, _params in _WAVE4_SPECS:
     register(
         Capability(
             name=_name,
@@ -815,7 +821,7 @@ for _name, _desc, _access, _risk, _perm, _params in [
     )
 
 # Wave 5 (v0.8): VTP/EtherChannel reads, interface hardening writes, banner.
-for _name, _desc, _access, _risk, _perm, _params in [
+_WAVE5_SPECS: list[_CapSpec] = [
     ("vtp.get", "VTP domain status.", "read", RiskLevel.LOW, "vtp.get", NoParams),
     (
         "etherchannel.list",
@@ -865,7 +871,9 @@ for _name, _desc, _access, _risk, _perm, _params in [
         "banner.set",
         BannerSetParams,
     ),
-]:
+]
+
+for _name, _desc, _access, _risk, _perm, _params in _WAVE5_SPECS:
     register(
         Capability(
             name=_name,

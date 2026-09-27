@@ -78,7 +78,7 @@ class TopologyService:
         results = await asyncio.gather(*(collect(d) for d in devices))
 
         nodes: dict[str, dict[str, Any]] = {}
-        edges: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+        edges: dict[tuple[str, str], dict[str, Any]] = {}
 
         def node_id(hostname: str) -> str:
             return hostname.lower()
