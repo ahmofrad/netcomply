@@ -26,7 +26,9 @@ def _hostname_mentioned(hostname: str, message: str) -> bool:
 
     pattern = _NAME_RE_CACHE.get(hostname)
     if pattern is None:
-        pattern = re.compile(rf"(?<![A-Za-z0-9\-]){re.escape(hostname)}(?![A-Za-z0-9\-])", re.IGNORECASE)
+        pattern = re.compile(
+            rf"(?<![A-Za-z0-9\-]){re.escape(hostname)}(?![A-Za-z0-9\-])", re.IGNORECASE
+        )
         _NAME_RE_CACHE[hostname] = pattern
     return pattern.search(message) is not None
 
