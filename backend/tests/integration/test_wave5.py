@@ -137,9 +137,7 @@ async def _run_write(
 
 @pytest.mark.asyncio
 async def test_wave5_reads(client):
-    device_id = await _device(
-        client, f"SW-W5-{uuid.uuid4().hex[:4]}", f"10.91.{next(_ips)}.1"
-    )
+    device_id = await _device(client, f"SW-W5-{uuid.uuid4().hex[:4]}", f"10.91.{next(_ips)}.1")
     for capability, key in [("vtp.get", "vtp"), ("etherchannel.list", "bundles")]:
         data = await _run_read(client, device_id, capability)
         assert key in data, f"{capability} missing {key}"
@@ -147,9 +145,7 @@ async def test_wave5_reads(client):
 
 @pytest.mark.asyncio
 async def test_set_voice_vlan_set_and_remove(client):
-    device_id = await _device(
-        client, f"SW-W5-{uuid.uuid4().hex[:4]}", f"10.91.{next(_ips)}.2"
-    )
+    device_id = await _device(client, f"SW-W5-{uuid.uuid4().hex[:4]}", f"10.91.{next(_ips)}.2")
     final, plan = await _run_write(
         client, device_id, "interface.set_voice_vlan", {"interface": "Gi1/0/15", "vlan_id": 120}
     )
@@ -167,9 +163,7 @@ async def test_set_voice_vlan_set_and_remove(client):
 
 @pytest.mark.asyncio
 async def test_set_mode_full_path(client):
-    device_id = await _device(
-        client, f"SW-W5-{uuid.uuid4().hex[:4]}", f"10.91.{next(_ips)}.3"
-    )
+    device_id = await _device(client, f"SW-W5-{uuid.uuid4().hex[:4]}", f"10.91.{next(_ips)}.3")
     final, plan = await _run_write(
         client, device_id, "interface.set_mode", {"interface": "Gi1/0/15", "mode": "trunk"}
     )
@@ -180,9 +174,7 @@ async def test_set_mode_full_path(client):
 
 @pytest.mark.asyncio
 async def test_set_mode_blocked_on_uplink(client):
-    device_id = await _device(
-        client, f"SW-W5-{uuid.uuid4().hex[:4]}", f"10.91.{next(_ips)}.4"
-    )
+    device_id = await _device(client, f"SW-W5-{uuid.uuid4().hex[:4]}", f"10.91.{next(_ips)}.4")
     task = (
         await client.post(
             "/api/v1/tasks",
@@ -206,9 +198,7 @@ async def test_set_mode_blocked_on_uplink(client):
 
 @pytest.mark.asyncio
 async def test_portfast_full_path_and_trunk_block(client):
-    device_id = await _device(
-        client, f"SW-W5-{uuid.uuid4().hex[:4]}", f"10.91.{next(_ips)}.5"
-    )
+    device_id = await _device(client, f"SW-W5-{uuid.uuid4().hex[:4]}", f"10.91.{next(_ips)}.5")
     final, plan = await _run_write(
         client, device_id, "spanningtree.portfast", {"interface": "Gi1/0/15", "enabled": True}
     )
@@ -240,9 +230,7 @@ async def test_portfast_full_path_and_trunk_block(client):
 
 @pytest.mark.asyncio
 async def test_storm_control_set_and_remove(client):
-    device_id = await _device(
-        client, f"SW-W5-{uuid.uuid4().hex[:4]}", f"10.91.{next(_ips)}.6"
-    )
+    device_id = await _device(client, f"SW-W5-{uuid.uuid4().hex[:4]}", f"10.91.{next(_ips)}.6")
     final, plan = await _run_write(
         client, device_id, "storm_control.set", {"interface": "Gi1/0/15", "broadcast": "5.00"}
     )
@@ -260,9 +248,7 @@ async def test_storm_control_set_and_remove(client):
 
 @pytest.mark.asyncio
 async def test_banner_set_full_path(client):
-    device_id = await _device(
-        client, f"SW-W5-{uuid.uuid4().hex[:4]}", f"10.91.{next(_ips)}.7"
-    )
+    device_id = await _device(client, f"SW-W5-{uuid.uuid4().hex[:4]}", f"10.91.{next(_ips)}.7")
     final, plan = await _run_write(
         client, device_id, "banner.set", {"text": "Authorized access only."}
     )
@@ -273,9 +259,7 @@ async def test_banner_set_full_path(client):
 
 @pytest.mark.asyncio
 async def test_task_executions_listing(client):
-    device_id = await _device(
-        client, f"SW-W5-{uuid.uuid4().hex[:4]}", f"10.91.{next(_ips)}.9"
-    )
+    device_id = await _device(client, f"SW-W5-{uuid.uuid4().hex[:4]}", f"10.91.{next(_ips)}.9")
     task = (
         await client.post(
             "/api/v1/tasks",
@@ -308,9 +292,7 @@ async def test_task_executions_listing(client):
 
 @pytest.mark.asyncio
 async def test_banner_rejects_delimiter_char(client):
-    device_id = await _device(
-        client, f"SW-W5-{uuid.uuid4().hex[:4]}", f"10.91.{next(_ips)}.8"
-    )
+    device_id = await _device(client, f"SW-W5-{uuid.uuid4().hex[:4]}", f"10.91.{next(_ips)}.8")
     resp = await client.post(
         "/api/v1/tasks",
         json={

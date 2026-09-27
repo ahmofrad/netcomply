@@ -121,9 +121,7 @@ async def test_services_parser_from_running_config():
 
 @pytest.mark.asyncio
 async def test_wave3_reads(client):
-    device_id = await _device(
-        client, f"SW-W3-{uuid.uuid4().hex[:4]}", f"10.96.{next(_ips)}.1"
-    )
+    device_id = await _device(client, f"SW-W3-{uuid.uuid4().hex[:4]}", f"10.96.{next(_ips)}.1")
     for capability, key in [
         ("ntp.get", "services"),
         ("dns.get", "services"),
@@ -138,18 +136,14 @@ async def test_wave3_reads(client):
 
 @pytest.mark.asyncio
 async def test_snmp_communities_masked_in_read(client):
-    device_id = await _device(
-        client, f"SW-W3-{uuid.uuid4().hex[:4]}", f"10.96.{next(_ips)}.2"
-    )
+    device_id = await _device(client, f"SW-W3-{uuid.uuid4().hex[:4]}", f"10.96.{next(_ips)}.2")
     data = await _run_read(client, device_id, "snmp.get_community")
     assert all(c["community"] == "[REDACTED]" for c in data["services"]["snmp_communities"])
 
 
 @pytest.mark.asyncio
 async def test_ntp_set_servers_full_path(client):
-    device_id = await _device(
-        client, f"SW-W3-{uuid.uuid4().hex[:4]}", f"10.96.{next(_ips)}.3"
-    )
+    device_id = await _device(client, f"SW-W3-{uuid.uuid4().hex[:4]}", f"10.96.{next(_ips)}.3")
     final, plan = await _run_write(client, device_id, "ntp.set_servers", {"servers": ["10.10.0.5"]})
     item = plan["items"][0] if plan.get("items") else {}
     assert final["status"] == "SUCCESS", (
@@ -161,9 +155,7 @@ async def test_ntp_set_servers_full_path(client):
 
 @pytest.mark.asyncio
 async def test_errdisable_recovery_full_path(client):
-    device_id = await _device(
-        client, f"SW-W3-{uuid.uuid4().hex[:4]}", f"10.96.{next(_ips)}.4"
-    )
+    device_id = await _device(client, f"SW-W3-{uuid.uuid4().hex[:4]}", f"10.96.{next(_ips)}.4")
     final, plan = await _run_write(
         client, device_id, "interface.errdisable_recovery", {"interface": "Gi1/0/22"}
     )
@@ -174,9 +166,7 @@ async def test_errdisable_recovery_full_path(client):
 
 @pytest.mark.asyncio
 async def test_port_security_set_max_full_path(client):
-    device_id = await _device(
-        client, f"SW-W3-{uuid.uuid4().hex[:4]}", f"10.96.{next(_ips)}.5"
-    )
+    device_id = await _device(client, f"SW-W3-{uuid.uuid4().hex[:4]}", f"10.96.{next(_ips)}.5")
     final, plan = await _run_write(
         client, device_id, "port_security.set_max", {"interface": "Gi1/0/15", "maximum": 2}
     )

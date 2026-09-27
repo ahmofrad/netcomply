@@ -62,8 +62,7 @@ async def test_concurrent_reads_across_devices_all_succeed(client):
     """10 concurrent OBSERVE tasks across 5 devices: bounded, all succeed."""
     suffix = uuid.uuid4().hex[:4]
     device_ids = [
-        await _device(client, f"SW-LS-{suffix}-{i}", f"10.89.{next(_ips)}.{i}")
-        for i in range(5)
+        await _device(client, f"SW-LS-{suffix}-{i}", f"10.89.{next(_ips)}.{i}") for i in range(5)
     ]
 
     async def run_read(device_id: str) -> dict:

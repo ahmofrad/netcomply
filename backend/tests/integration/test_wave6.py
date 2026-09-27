@@ -175,9 +175,7 @@ async def _run_write(
 
 @pytest.mark.asyncio
 async def test_wave6_reads(client):
-    device_id = await _device(
-        client, f"SW-W6-{uuid.uuid4().hex[:4]}", f"10.85.{next(_ips)}.1"
-    )
+    device_id = await _device(client, f"SW-W6-{uuid.uuid4().hex[:4]}", f"10.85.{next(_ips)}.1")
     for capability, key in [("acl.list", "acls"), ("vrf.list", "vrfs"), ("license.get", "license")]:
         data = await _run_read(client, device_id, capability)
         assert key in data, f"{capability} missing {key}"
@@ -185,9 +183,7 @@ async def test_wave6_reads(client):
 
 @pytest.mark.asyncio
 async def test_set_trunk_vlans_full_path(client):
-    device_id = await _device(
-        client, f"SW-W6-{uuid.uuid4().hex[:4]}", f"10.85.{next(_ips)}.2"
-    )
+    device_id = await _device(client, f"SW-W6-{uuid.uuid4().hex[:4]}", f"10.85.{next(_ips)}.2")
     # Gi1/0/48 is the fake trunk.
     final, plan = await _run_write(
         client,
@@ -211,9 +207,7 @@ async def test_set_trunk_vlans_full_path(client):
 
 @pytest.mark.asyncio
 async def test_set_trunk_vlans_blocked_on_access_port(client):
-    device_id = await _device(
-        client, f"SW-W6-{uuid.uuid4().hex[:4]}", f"10.85.{next(_ips)}.3"
-    )
+    device_id = await _device(client, f"SW-W6-{uuid.uuid4().hex[:4]}", f"10.85.{next(_ips)}.3")
     task = (
         await client.post(
             "/api/v1/tasks",
@@ -238,9 +232,7 @@ async def test_set_trunk_vlans_blocked_on_access_port(client):
 
 @pytest.mark.asyncio
 async def test_cdp_and_lldp_full_path(client):
-    device_id = await _device(
-        client, f"SW-W6-{uuid.uuid4().hex[:4]}", f"10.85.{next(_ips)}.4"
-    )
+    device_id = await _device(client, f"SW-W6-{uuid.uuid4().hex[:4]}", f"10.85.{next(_ips)}.4")
     final, plan = await _run_write(
         client, device_id, "cdp.set", {"interface": "Gi1/0/15", "enabled": False}
     )

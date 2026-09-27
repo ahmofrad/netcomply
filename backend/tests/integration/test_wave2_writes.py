@@ -69,9 +69,7 @@ async def _run_write(
 
 
 async def test_vlan_create_verify(client):
-    device_id = await _device(
-        client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{next(_ips)}.1"
-    )
+    device_id = await _device(client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{next(_ips)}.1")
     final, plan = await _run_write(
         client, device_id, "vlan.create", {"vlan_id": 300, "name": "TESTNET"}
     )
@@ -80,17 +78,13 @@ async def test_vlan_create_verify(client):
 
 
 async def test_vlan_create_idempotent(client):
-    device_id = await _device(
-        client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{next(_ips)}.2"
-    )
+    device_id = await _device(client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{next(_ips)}.2")
     final, _ = await _run_write(client, device_id, "vlan.create", {"vlan_id": 100, "name": "DATA"})
     assert final["status"] == "SUCCESS"  # NO_CHANGE path
 
 
 async def test_vlan_delete_verify(client):
-    device_id = await _device(
-        client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{next(_ips)}.3"
-    )
+    device_id = await _device(client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{next(_ips)}.3")
     # 120 has no member ports in the fake driver; 100 does (after set_vlan below it's same)
     final, plan = await _run_write(client, device_id, "vlan.delete", {"vlan_id": 120})
     assert final["status"] == "SUCCESS"
@@ -98,17 +92,13 @@ async def test_vlan_delete_verify(client):
 
 
 async def test_vlan_delete_nonexistent_is_no_change(client):
-    device_id = await _device(
-        client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{next(_ips)}.4"
-    )
+    device_id = await _device(client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{next(_ips)}.4")
     final, _ = await _run_write(client, device_id, "vlan.delete", {"vlan_id": 999})
     assert final["status"] == "SUCCESS"
 
 
 async def test_set_vlan_verify(client):
-    device_id = await _device(
-        client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{next(_ips)}.5"
-    )
+    device_id = await _device(client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{next(_ips)}.5")
     final, plan = await _run_write(
         client, device_id, "interface.set_vlan", {"interface": "Gi1/0/15", "vlan_id": 120}
     )
@@ -117,9 +107,7 @@ async def test_set_vlan_verify(client):
 
 
 async def test_set_vlan_blocked_on_trunk(client):
-    device_id = await _device(
-        client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{next(_ips)}.6"
-    )
+    device_id = await _device(client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{next(_ips)}.6")
     task = (
         await client.post(
             "/api/v1/tasks",
@@ -142,17 +130,13 @@ async def test_set_vlan_blocked_on_trunk(client):
 
 
 async def test_config_save_no_change_when_clean(client):
-    device_id = await _device(
-        client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{next(_ips)}.7"
-    )
+    device_id = await _device(client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{next(_ips)}.7")
     final, _ = await _run_write(client, device_id, "config.save", {})
     assert final["status"] == "SUCCESS"  # fake driver: no unsaved changes → NO_CHANGE
 
 
 async def test_reload_scheduled(client):
-    device_id = await _device(
-        client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{next(_ips)}.8"
-    )
+    device_id = await _device(client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{next(_ips)}.8")
     final, plan = await _run_write(client, device_id, "device.reload", {"in_minutes": 10})
     assert final["status"] == "SUCCESS"
     assert plan["items"][0]["status"] == "VERIFIED"

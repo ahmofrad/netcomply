@@ -83,9 +83,7 @@ async def _run_read(
     ],
 )
 async def test_wave1_reads_return_normalized_data(client, capability, result_key):
-    device_id = await _device(
-        client, f"SW-W1-{uuid.uuid4().hex[:4]}", f"10.98.{next(_ips)}.1"
-    )
+    device_id = await _device(client, f"SW-W1-{uuid.uuid4().hex[:4]}", f"10.98.{next(_ips)}.1")
     data = await _run_read(client, device_id, capability)
     value = data[result_key]
     assert isinstance(value, list) or isinstance(value, dict), f"missing {result_key}"
@@ -94,26 +92,20 @@ async def test_wave1_reads_return_normalized_data(client, capability, result_key
 
 
 async def test_config_diff_reports_clean(client):
-    device_id = await _device(
-        client, f"SW-W1-{uuid.uuid4().hex[:4]}", f"10.98.{next(_ips)}.5"
-    )
+    device_id = await _device(client, f"SW-W1-{uuid.uuid4().hex[:4]}", f"10.98.{next(_ips)}.5")
     data = await _run_read(client, device_id, "config.diff")
     assert data["has_unsaved_changes"] is False
     assert data["changed_lines"] == 0
 
 
 async def test_routing_neighbors_protocol_param(client):
-    device_id = await _device(
-        client, f"SW-W1-{uuid.uuid4().hex[:4]}", f"10.98.{next(_ips)}.6"
-    )
+    device_id = await _device(client, f"SW-W1-{uuid.uuid4().hex[:4]}", f"10.98.{next(_ips)}.6")
     data = await _run_read(client, device_id, "routing.get_neighbors", {"protocol": "ospf"})
     assert data["neighbors"][0]["protocol"] == "ospf"
 
 
 async def test_mac_list_filter(client):
-    device_id = await _device(
-        client, f"SW-W1-{uuid.uuid4().hex[:4]}", f"10.98.{next(_ips)}.7"
-    )
+    device_id = await _device(client, f"SW-W1-{uuid.uuid4().hex[:4]}", f"10.98.{next(_ips)}.7")
     data = await _run_read(client, device_id, "mac.list", {"vlan": 100})
     assert all(e["vlan_id"] == 100 for e in data["mac_entries"])
     data_none = await _run_read(client, device_id, "mac.list", {"vlan": 999})
