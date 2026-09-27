@@ -15,11 +15,15 @@ from __future__ import annotations
 
 import asyncio
 import time
+import itertools
 import uuid
 
 import pytest
 
 pytestmark = pytest.mark.integration
+
+# Deterministic per-file IP allocation (session DB persists across tests).
+_ips = itertools.count(1)
 
 
 async def _device(client, hostname: str, ip: str) -> str:
@@ -58,7 +62,7 @@ async def test_concurrent_reads_across_devices_all_succeed(client):
     """10 concurrent OBSERVE tasks across 5 devices: bounded, all succeed."""
     suffix = uuid.uuid4().hex[:4]
     device_ids = [
-        await _device(client, f"SW-LS-{suffix}-{i}", f"10.89.{uuid.uuid4().int % 200 + 1}.{i}")
+        await _device(client, f"SW-LS-{suffix}-{i}", f"10.89.{next(_ips)}.{i}")
         for i in range(5)
     ]
 
@@ -91,7 +95,7 @@ async def test_concurrent_writes_same_device_serialize_cleanly(client):
     lock); both reach a terminal state with per-item results — the lock
     never produces a crash or a half-recorded run."""
     suffix = uuid.uuid4().hex[:4]
-    device_id = await _device(client, f"SW-LS-{suffix}-W", f"10.89.{uuid.uuid4().int % 200 + 1}.9")
+    device_id = await _device(client, f"SW-LS-{suffix}-W", f"10.89.{next(_ips)}.9")
 
     async def run_write(interface: str) -> dict:
         task = (
@@ -145,7 +149,7 @@ async def test_latency_smoke_bounds(client):
     assert time.monotonic() - started < 5.0
 
     suffix = uuid.uuid4().hex[:4]
-    device_id = await _device(client, f"SW-LS-{suffix}-P", f"10.89.{uuid.uuid4().int % 200 + 1}.20")
+    device_id = await _device(client, f"SW-LS-{suffix}-P", f"10.89.{next(_ips)}.20")
     started = time.monotonic()
     task = await client.post(
         "/api/v1/tasks",

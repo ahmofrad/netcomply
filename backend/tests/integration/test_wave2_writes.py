@@ -4,11 +4,15 @@ config.save, device.reload — full plan→approve→execute→verify path."""
 from __future__ import annotations
 
 import asyncio
+import itertools
 import uuid
 
 import pytest
 
 pytestmark = pytest.mark.integration
+
+# Deterministic per-file IP allocation (session DB persists across tests).
+_ips = itertools.count(1)
 
 
 async def _device(client, hostname: str, ip: str, **over) -> str:
@@ -66,7 +70,7 @@ async def _run_write(
 
 async def test_vlan_create_verify(client):
     device_id = await _device(
-        client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{uuid.uuid4().int % 200 + 1}.1"
+        client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{next(_ips)}.1"
     )
     final, plan = await _run_write(
         client, device_id, "vlan.create", {"vlan_id": 300, "name": "TESTNET"}
@@ -77,7 +81,7 @@ async def test_vlan_create_verify(client):
 
 async def test_vlan_create_idempotent(client):
     device_id = await _device(
-        client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{uuid.uuid4().int % 200 + 1}.2"
+        client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{next(_ips)}.2"
     )
     final, _ = await _run_write(client, device_id, "vlan.create", {"vlan_id": 100, "name": "DATA"})
     assert final["status"] == "SUCCESS"  # NO_CHANGE path
@@ -85,7 +89,7 @@ async def test_vlan_create_idempotent(client):
 
 async def test_vlan_delete_verify(client):
     device_id = await _device(
-        client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{uuid.uuid4().int % 200 + 1}.3"
+        client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{next(_ips)}.3"
     )
     # 120 has no member ports in the fake driver; 100 does (after set_vlan below it's same)
     final, plan = await _run_write(client, device_id, "vlan.delete", {"vlan_id": 120})
@@ -95,7 +99,7 @@ async def test_vlan_delete_verify(client):
 
 async def test_vlan_delete_nonexistent_is_no_change(client):
     device_id = await _device(
-        client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{uuid.uuid4().int % 200 + 1}.4"
+        client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{next(_ips)}.4"
     )
     final, _ = await _run_write(client, device_id, "vlan.delete", {"vlan_id": 999})
     assert final["status"] == "SUCCESS"
@@ -103,7 +107,7 @@ async def test_vlan_delete_nonexistent_is_no_change(client):
 
 async def test_set_vlan_verify(client):
     device_id = await _device(
-        client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{uuid.uuid4().int % 200 + 1}.5"
+        client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{next(_ips)}.5"
     )
     final, plan = await _run_write(
         client, device_id, "interface.set_vlan", {"interface": "Gi1/0/15", "vlan_id": 120}
@@ -114,7 +118,7 @@ async def test_set_vlan_verify(client):
 
 async def test_set_vlan_blocked_on_trunk(client):
     device_id = await _device(
-        client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{uuid.uuid4().int % 200 + 1}.6"
+        client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{next(_ips)}.6"
     )
     task = (
         await client.post(
@@ -139,7 +143,7 @@ async def test_set_vlan_blocked_on_trunk(client):
 
 async def test_config_save_no_change_when_clean(client):
     device_id = await _device(
-        client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{uuid.uuid4().int % 200 + 1}.7"
+        client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{next(_ips)}.7"
     )
     final, _ = await _run_write(client, device_id, "config.save", {})
     assert final["status"] == "SUCCESS"  # fake driver: no unsaved changes → NO_CHANGE
@@ -147,7 +151,7 @@ async def test_config_save_no_change_when_clean(client):
 
 async def test_reload_scheduled(client):
     device_id = await _device(
-        client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{uuid.uuid4().int % 200 + 1}.8"
+        client, f"SW-W2-{uuid.uuid4().hex[:4]}", f"10.97.{next(_ips)}.8"
     )
     final, plan = await _run_write(client, device_id, "device.reload", {"in_minutes": 10})
     assert final["status"] == "SUCCESS"
@@ -159,7 +163,7 @@ async def test_reload_blocked_on_protected_device(client):
     device_id = await _device(
         client,
         f"SW-W2-{uuid.uuid4().hex[:4]}",
-        f"10.97.{uuid.uuid4().int % 200 + 1}.9",
+        f"10.97.{next(_ips)}.9",
         protected=True,
         protected_reason="core",
     )

@@ -7,11 +7,15 @@ capability permission enforcement.
 
 from __future__ import annotations
 
+import itertools
 import uuid
 
 import pytest
 
 pytestmark = pytest.mark.integration
+
+# Deterministic per-file IP allocation (session DB persists across tests).
+_ips = itertools.count(1)
 
 
 async def _login(client, username: str, password: str) -> str:
@@ -101,7 +105,7 @@ async def test_operator_denied_cli_show_capability(client):
         "/api/v1/devices",
         json={
             "hostname": f"SW-CLI-{uuid.uuid4().hex[:4]}",
-            "management_ip": f"10.77.2.{uuid.uuid4().int % 200 + 1}",
+            "management_ip": f"10.77.2.{next(_ips)}",
             "vendor": "fake",
             "platform": "fake",
             "credential_profile_id": profile.json()["id"],

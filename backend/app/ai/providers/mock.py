@@ -129,6 +129,12 @@ class MockAIProvider:
             return _observe("vtp.get", {}, targets, reason)
         if "etherchannel" in lower or "port-channel" in lower or "port channel" in lower:
             return _observe("etherchannel.list", {}, targets, reason)
+        if "access list" in lower or "access-list" in lower or re.search(r"\bacl\b", lower):
+            return _observe("acl.list", {}, targets, reason)
+        if re.search(r"\bvrf\b", lower):
+            return _observe("vrf.list", {}, targets, reason)
+        if "license" in lower or "licence" in lower or "smart licensing" in lower:
+            return _observe("license.get", {}, targets, reason)
 
         # Wave-1 read patterns (checked in rough order of specificity)
         if "neighbor" in lower or "connected to" in lower or "cdp" in lower or "lldp" in lower:

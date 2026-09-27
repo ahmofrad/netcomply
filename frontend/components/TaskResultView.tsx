@@ -86,9 +86,65 @@ export default function TaskResultView({ item }: { item: TaskResultItem }) {
       return <VtpCard vtp={(item.data.vtp as AnyRow) ?? {}} />;
     case "bundles":
       return <BundlesTable rows={(item.data.bundles as AnyRow[]) ?? []} />;
+    case "acls":
+      return <AclsView acls={(item.data.acls as AnyRow[]) ?? []} />;
+    case "vrfs":
+      return <GenericTable rows={item.data.vrfs} columns={VRF_COLUMNS} />;
+    case "license":
+      return <LicenseCard license={(item.data.license as AnyRow) ?? {}} />;
     default:
       return null;
   }
+}
+
+function AclsView({ acls }: { acls: AnyRow[] }) {
+  if (acls.length === 0) {
+    return <p className="small muted" style={{ marginTop: 8 }}>No access lists.</p>;
+  }
+  return (
+    <div style={{ marginTop: 8 }}>
+      {acls.map((acl) => (
+        <div key={String(acl.name)} style={{ marginBottom: 12 }}>
+          <p className="small" style={{ margin: "0 0 4px" }}>
+            <b>{String(acl.name)}</b>{" "}
+            <span className="muted">({String(acl.acl_type)})</span>
+          </p>
+          <GenericTable
+            rows={(acl.entries as AnyRow[]) ?? []}
+            columns={ACL_ENTRY_COLUMNS}
+            mono
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function LicenseCard({ license }: { license: AnyRow }) {
+  const fields: [string, keyof AnyRow | string][] = [
+    ["Smart Licensing", "smart_licensing_enabled"],
+    ["Registration", "registration_status"],
+    ["Authorization", "authorization_status"],
+    ["Smart Account", "smart_account"],
+    ["Virtual Account", "virtual_account"],
+    ["Transport", "transport_type"],
+  ];
+  return (
+    <div style={{ marginTop: 8 }}>
+      {fields.map(([label, key]) =>
+        license[key] !== undefined && license[key] !== null ? (
+          <p className="small" key={String(key)} style={{ margin: "0 0 4px" }}>
+            <b>{label}:</b>{" "}
+            {typeof license[key] === "boolean"
+              ? license[key]
+                ? "Enabled"
+                : "Disabled"
+              : String(license[key])}
+          </p>
+        ) : null
+      )}
+    </div>
+  );
 }
 
 function VtpCard({ vtp }: { vtp: AnyRow }) {
@@ -506,6 +562,21 @@ const TRANSCEIVER_COLUMNS: Column[] = [
   { key: "current_ma", label: "Current (mA)" },
   { key: "tx_power_dbm", label: "Tx (dBm)" },
   { key: "rx_power_dbm", label: "Rx (dBm)" },
+];
+const VRF_COLUMNS: Column[] = [
+  { key: "name", label: "VRF" },
+  { key: "default_rd", label: "RD", mono: true },
+  { key: "protocols", label: "Protocols" },
+  { key: "interfaces", label: "Interfaces" },
+];
+const ACL_ENTRY_COLUMNS: Column[] = [
+  { key: "line", label: "Seq" },
+  { key: "action", label: "Action" },
+  { key: "protocol", label: "Proto" },
+  { key: "source", label: "Source" },
+  { key: "destination", label: "Destination" },
+  { key: "log", label: "Log" },
+  { key: "matches", label: "Matches" },
 ];
 const POWER_COLUMNS: Column[] = [
   { key: "interface", label: "Port" },

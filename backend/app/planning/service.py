@@ -138,6 +138,9 @@ class PlanningService:
             "interface.set_mode",
             "spanningtree.portfast",
             "storm_control.set",
+            "interface.set_trunk_vlans",
+            "cdp.set",
+            "lldp.set",
         }:
             return await self._plan_interface_change(plan, task, device, action)
         if action.capability_name in {"span.add", "span.remove"}:
@@ -487,6 +490,26 @@ class PlanningService:
             evaluation = evaluate_interface_shutdown(device, interface)
         else:
             evaluation = self._evaluate_non_shutdown(device, interface)
+
+        # set_trunk_vlans inverts the usual matrix: it REQUIRES a trunk.
+        if (
+            capability == "interface.set_trunk_vlans"
+            and interface is not None
+            and interface.mode != "trunk"
+        ):
+            evaluation = type(evaluation)(
+                blocked=True,
+                block_reasons=evaluation.block_reasons + ("Interface is not a trunk.",),
+                prechecks=evaluation.prechecks
+                + ({"name": "interface_is_trunk", "status": "FAIL"},),
+            )
+        elif capability == "interface.set_trunk_vlans":
+            evaluation = type(evaluation)(
+                blocked=evaluation.blocked,
+                block_reasons=evaluation.block_reasons,
+                prechecks=evaluation.prechecks
+                + ({"name": "interface_is_trunk", "status": "PASS"},),
+            )
         item_risk = assess_shutdown_item(device, interface)
 
         proposed = self._proposed_state(capability, action.parameters_json)
@@ -590,6 +613,12 @@ class PlanningService:
             return {"portfast": parameters.get("enabled", True)}
         if capability == "storm_control.set":
             return {"broadcast": parameters.get("broadcast")}
+        if capability == "interface.set_trunk_vlans":
+            return {"allowed_vlans": sorted(parameters.get("vlans", []))}
+        if capability == "cdp.set":
+            return {"cdp": parameters.get("enabled", True)}
+        if capability == "lldp.set":
+            return {"lldp": parameters.get("enabled", True)}
         return {}
 
     @staticmethod

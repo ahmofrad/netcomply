@@ -7,12 +7,16 @@ locks are released, and the audit trail records the reconciliation.
 
 from __future__ import annotations
 
+import itertools
 import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 pytestmark = pytest.mark.integration
+
+# Deterministic per-file IP allocation (session DB persists across tests).
+_ips = itertools.count(1)
 
 
 @pytest.mark.asyncio
@@ -35,7 +39,7 @@ async def test_startup_reconciliation_after_worker_crash(client):
         "/api/v1/devices",
         json={
             "hostname": f"SW-CH-{uuid.uuid4().hex[:4]}",
-            "management_ip": f"10.87.{uuid.uuid4().int % 200 + 1}.1",
+            "management_ip": f"10.87.{next(_ips)}.1",
             "vendor": "fake",
             "platform": "fake",
             "device_type": "switch",

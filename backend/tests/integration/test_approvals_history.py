@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import uuid
 
 import pytest
 
 pytestmark = pytest.mark.integration
+
+# Deterministic per-file IP allocation (session DB persists across tests).
+_ips = itertools.count(1)
 
 
 async def test_approvals_history_includes_approver(client):
@@ -19,7 +23,7 @@ async def test_approvals_history_includes_approver(client):
         "/api/v1/devices",
         json={
             "hostname": f"SW-AH-{uuid.uuid4().hex[:4]}",
-            "management_ip": f"10.95.{uuid.uuid4().int % 200 + 1}.1",
+            "management_ip": f"10.95.{next(_ips)}.1",
             "vendor": "fake",
             "platform": "fake",
             "device_type": "switch",

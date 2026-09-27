@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import uuid
 
 import pytest
@@ -10,6 +11,9 @@ from app.core.errors import NetcomplyError
 from app.core.ratelimit import check_rate_limit, reset_rate_limits
 
 pytestmark = pytest.mark.integration
+
+# Deterministic per-file IP allocation (session DB persists across tests).
+_ips = itertools.count(1)
 
 
 def test_rate_limiter_allows_then_blocks():
@@ -34,7 +38,7 @@ def test_rate_limiter_scopes_are_independent():
 async def test_idempotency_key_replays_device_creation(client):
     body = {
         "hostname": f"SW-IDEM-{uuid.uuid4().hex[:6]}",
-        "management_ip": f"10.66.{uuid.uuid4().int % 200 + 1}.1",
+        "management_ip": f"10.66.{next(_ips)}.1",
         "vendor": "fake",
         "platform": "fake",
     }

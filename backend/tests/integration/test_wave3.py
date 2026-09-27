@@ -4,6 +4,7 @@ and the write path for service setters + errdisable recovery + port-security."""
 from __future__ import annotations
 
 import asyncio
+import itertools
 import uuid
 
 import pytest
@@ -11,6 +12,9 @@ import pytest
 from app.devices.cisco_ios.services import get_network_services
 
 pytestmark = pytest.mark.integration
+
+# Deterministic per-file IP allocation (session DB persists across tests).
+_ips = itertools.count(1)
 
 
 async def _device(client, hostname: str, ip: str, **over) -> str:
@@ -118,7 +122,7 @@ async def test_services_parser_from_running_config():
 @pytest.mark.asyncio
 async def test_wave3_reads(client):
     device_id = await _device(
-        client, f"SW-W3-{uuid.uuid4().hex[:4]}", f"10.96.{uuid.uuid4().int % 200 + 1}.1"
+        client, f"SW-W3-{uuid.uuid4().hex[:4]}", f"10.96.{next(_ips)}.1"
     )
     for capability, key in [
         ("ntp.get", "services"),
@@ -135,7 +139,7 @@ async def test_wave3_reads(client):
 @pytest.mark.asyncio
 async def test_snmp_communities_masked_in_read(client):
     device_id = await _device(
-        client, f"SW-W3-{uuid.uuid4().hex[:4]}", f"10.96.{uuid.uuid4().int % 200 + 1}.2"
+        client, f"SW-W3-{uuid.uuid4().hex[:4]}", f"10.96.{next(_ips)}.2"
     )
     data = await _run_read(client, device_id, "snmp.get_community")
     assert all(c["community"] == "[REDACTED]" for c in data["services"]["snmp_communities"])
@@ -144,7 +148,7 @@ async def test_snmp_communities_masked_in_read(client):
 @pytest.mark.asyncio
 async def test_ntp_set_servers_full_path(client):
     device_id = await _device(
-        client, f"SW-W3-{uuid.uuid4().hex[:4]}", f"10.96.{uuid.uuid4().int % 200 + 1}.3"
+        client, f"SW-W3-{uuid.uuid4().hex[:4]}", f"10.96.{next(_ips)}.3"
     )
     final, plan = await _run_write(client, device_id, "ntp.set_servers", {"servers": ["10.10.0.5"]})
     item = plan["items"][0] if plan.get("items") else {}
@@ -158,7 +162,7 @@ async def test_ntp_set_servers_full_path(client):
 @pytest.mark.asyncio
 async def test_errdisable_recovery_full_path(client):
     device_id = await _device(
-        client, f"SW-W3-{uuid.uuid4().hex[:4]}", f"10.96.{uuid.uuid4().int % 200 + 1}.4"
+        client, f"SW-W3-{uuid.uuid4().hex[:4]}", f"10.96.{next(_ips)}.4"
     )
     final, plan = await _run_write(
         client, device_id, "interface.errdisable_recovery", {"interface": "Gi1/0/22"}
@@ -171,7 +175,7 @@ async def test_errdisable_recovery_full_path(client):
 @pytest.mark.asyncio
 async def test_port_security_set_max_full_path(client):
     device_id = await _device(
-        client, f"SW-W3-{uuid.uuid4().hex[:4]}", f"10.96.{uuid.uuid4().int % 200 + 1}.5"
+        client, f"SW-W3-{uuid.uuid4().hex[:4]}", f"10.96.{next(_ips)}.5"
     )
     final, plan = await _run_write(
         client, device_id, "port_security.set_max", {"interface": "Gi1/0/15", "maximum": 2}
@@ -188,7 +192,7 @@ async def test_snmp_set_community_blocked_on_protected(client):
     device_id = await _device(
         client,
         f"SW-W3-{uuid.uuid4().hex[:4]}",
-        f"10.96.{uuid.uuid4().int % 200 + 1}.6",
+        f"10.96.{next(_ips)}.6",
         protected=True,
         protected_reason="core",
     )

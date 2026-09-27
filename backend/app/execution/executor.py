@@ -242,6 +242,9 @@ _WAVE1_DISPATCH: dict[str, str] = {
     "interface.get_transceiver": "get_transceivers",
     "vtp.get": "get_vtp_status",
     "etherchannel.list": "list_etherchannels",
+    "acl.list": "get_acls",
+    "vrf.list": "list_vrfs",
+    "license.get": "get_license_status",
 }
 
 _RESULT_KEYS: dict[str, str] = {
@@ -273,6 +276,9 @@ _RESULT_KEYS: dict[str, str] = {
     "interface.get_transceiver": "transceivers",
     "vtp.get": "vtp",
     "etherchannel.list": "bundles",
+    "acl.list": "acls",
+    "vrf.list": "vrfs",
+    "license.get": "license",
 }
 
 
@@ -316,6 +322,7 @@ async def _dispatch_read(
 
 def _call_kwargs(capability_name: str, params: BaseModel) -> dict:
     from app.capabilities.registry import (
+        AclListParams,
         ArpListParams,
         LogsParams,
         MacListParams,
@@ -334,6 +341,8 @@ def _call_kwargs(capability_name: str, params: BaseModel) -> dict:
         return {"protocol": params.protocol}
     if isinstance(params, LogsParams):
         return {"count": params.count, "severity": params.severity}
+    if isinstance(params, AclListParams):
+        return {"name": params.name}
     return {}
 
 

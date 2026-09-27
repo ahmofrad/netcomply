@@ -211,6 +211,8 @@ class ExecutionEngine:
                 "interface.set_voice_vlan",
                 "spanningtree.portfast",
                 "storm_control.set",
+                "cdp.set",
+                "lldp.set",
             }:
                 current = await driver.get_interface(item.resource_id)
                 if current is not None:
@@ -218,6 +220,16 @@ class ExecutionEngine:
                     # are not carried by the normalized interface model.
                     lines = await driver.get_interface_config(current.name)
                     if self._ifconfig_matches(capability, lines, params):
+                        item.status = ChangeItemStatus.NO_CHANGE.value
+                        await self.session.flush()
+                        return "verified"
+            elif capability == "interface.set_trunk_vlans":
+                current = await driver.get_interface(item.resource_id)
+                if current is not None:
+                    current_vlans = await driver.get_trunk_allowed_vlans(current.name)
+                    # None = device default (all VLANs)
+                    effective = current_vlans if current_vlans is not None else set(range(1, 4095))
+                    if effective == set(params.get("allowed_vlans", [])):
                         item.status = ChangeItemStatus.NO_CHANGE.value
                         await self.session.flush()
                         return "verified"
@@ -322,10 +334,17 @@ class ExecutionEngine:
                 "interface.set_voice_vlan",
                 "spanningtree.portfast",
                 "storm_control.set",
+                "cdp.set",
+                "lldp.set",
             }:
                 after = await driver.get_interface(item.resource_id)
                 lines = await driver.get_interface_config(item.resource_id)
                 verified = after is not None and self._ifconfig_matches(capability, lines, params)
+            elif capability == "interface.set_trunk_vlans":
+                after = await driver.get_interface(item.resource_id)
+                current_vlans = await driver.get_trunk_allowed_vlans(item.resource_id)
+                effective = current_vlans if current_vlans is not None else set(range(1, 4095))
+                verified = after is not None and effective == set(params.get("allowed_vlans", []))
             else:
                 after = await driver.get_interface(item.resource_id)
                 verified = after is not None and self._desired_state_met(capability, after, params)
@@ -695,6 +714,14 @@ class ExecutionEngine:
             if broadcast is None:
                 return not any(line.startswith("storm-control broadcast") for line in lines)
             return f"storm-control broadcast level {broadcast}" in lines
+        if capability == "cdp.set":
+            disabled = any(line == "no cdp enable" for line in lines)
+            return disabled is (not bool(params.get("cdp", True)))
+        if capability == "lldp.set":
+            disabled = any(line == "no lldp transmit" for line in lines) and any(
+                line == "no lldp receive" for line in lines
+            )
+            return disabled is (not bool(params.get("lldp", True)))
         return False
 
     @staticmethod
@@ -750,6 +777,14 @@ class ExecutionEngine:
             await driver.set_portfast(name, bool(params.get("portfast", True)))
         elif capability == "storm_control.set":
             await driver.set_storm_control(name, params.get("broadcast"))
+        elif capability == "interface.set_trunk_vlans":
+            await driver.set_trunk_allowed_vlans(
+                name, [int(v) for v in params.get("allowed_vlans", [])]
+            )
+        elif capability == "cdp.set":
+            await driver.set_cdp(name, bool(params.get("cdp", True)))
+        elif capability == "lldp.set":
+            await driver.set_lldp(name, bool(params.get("lldp", True)))
         else:
             raise NetcomplyError(
                 f"No executor for capability {capability}.",

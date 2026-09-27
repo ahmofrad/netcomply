@@ -63,6 +63,8 @@ _DIGEST_LIST_TYPES = {
     "dot1x_sessions",
     "transceivers",
     "bundles",
+    "acls",
+    "vrfs",
 }
 
 
@@ -126,6 +128,7 @@ class TaskRunner:
                     task_id=str(task_id),
                     execution_id=str(execution_id) if execution_id else None,
                     error=str(exc),
+                    exc_info=True,
                 )
                 # Never leave the task stuck at EXECUTING (REL-006).
                 try:
@@ -501,6 +504,9 @@ class TaskRunner:
             "interface.get_transceiver": "transceivers",
             "vtp.get": "vtp",
             "etherchannel.list": "bundles",
+            "acl.list": "acls",
+            "vrf.list": "vrfs",
+            "license.get": "license",
         }.get(capability, "data")
 
     @staticmethod

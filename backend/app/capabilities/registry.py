@@ -242,6 +242,26 @@ class BannerSetParams(BaseModel):
     text: str = Field(min_length=1, max_length=500, pattern=r"^[^#]+$")
 
 
+class AclListParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, max_length=128)
+
+
+class SetTrunkVlansParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    interface: str = Field(min_length=1, max_length=64)
+    vlans: list[int] = Field(min_length=1, max_length=256)  # exact allowed set
+
+
+class DiscoveryProtoParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    interface: str = Field(min_length=1, max_length=64)
+    enabled: bool = True
+
+
 @dataclass(frozen=True)
 class Capability:
     name: str
@@ -874,6 +894,60 @@ _WAVE5_SPECS: list[_CapSpec] = [
 ]
 
 for _name, _desc, _access, _risk, _perm, _params in _WAVE5_SPECS:
+    register(
+        Capability(
+            name=_name,
+            version="1.0",
+            description=_desc,
+            operation_type="observe" if _access == "read" else "change",
+            access=_access,
+            risk=_risk,
+            permission=_perm,
+            parameters_model=_params,
+            approval_required=_access == "write",
+            supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+        )
+    )
+
+# Wave 6 (v0.9): compliance reads (ACL/VRF/license), trunk VLANs, CDP/LLDP.
+_WAVE6_SPECS: list[_CapSpec] = [
+    ("acl.list", "IP access lists with entries.", "read", RiskLevel.LOW, "acl.list", AclListParams),
+    ("vrf.list", "VRFs with interfaces.", "read", RiskLevel.LOW, "vrf.list", NoParams),
+    (
+        "license.get",
+        "Smart Licensing registration/authorization status.",
+        "read",
+        RiskLevel.LOW,
+        "license.get",
+        NoParams,
+    ),
+    (
+        "interface.set_trunk_vlans",
+        "Set the exact allowed VLAN list on a trunk port.",
+        "write",
+        RiskLevel.HIGH,
+        "interface.set_trunk_vlans",
+        SetTrunkVlansParams,
+    ),
+    (
+        "cdp.set",
+        "Enable/disable CDP on an interface.",
+        "write",
+        RiskLevel.LOW,
+        "cdp.set",
+        DiscoveryProtoParams,
+    ),
+    (
+        "lldp.set",
+        "Enable/disable LLDP (transmit and receive) on an interface.",
+        "write",
+        RiskLevel.LOW,
+        "lldp.set",
+        DiscoveryProtoParams,
+    ),
+]
+
+for _name, _desc, _access, _risk, _perm, _params in _WAVE6_SPECS:
     register(
         Capability(
             name=_name,

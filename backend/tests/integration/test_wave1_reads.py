@@ -4,11 +4,15 @@ normalized results through the fake driver."""
 from __future__ import annotations
 
 import asyncio
+import itertools
 import uuid
 
 import pytest
 
 pytestmark = pytest.mark.integration
+
+# Deterministic per-file IP allocation (session DB persists across tests).
+_ips = itertools.count(1)
 
 
 async def _device(client, hostname: str, ip: str) -> str:
@@ -80,7 +84,7 @@ async def _run_read(
 )
 async def test_wave1_reads_return_normalized_data(client, capability, result_key):
     device_id = await _device(
-        client, f"SW-W1-{uuid.uuid4().hex[:4]}", f"10.98.{uuid.uuid4().int % 200 + 1}.1"
+        client, f"SW-W1-{uuid.uuid4().hex[:4]}", f"10.98.{next(_ips)}.1"
     )
     data = await _run_read(client, device_id, capability)
     value = data[result_key]
@@ -91,7 +95,7 @@ async def test_wave1_reads_return_normalized_data(client, capability, result_key
 
 async def test_config_diff_reports_clean(client):
     device_id = await _device(
-        client, f"SW-W1-{uuid.uuid4().hex[:4]}", f"10.98.{uuid.uuid4().int % 200 + 1}.5"
+        client, f"SW-W1-{uuid.uuid4().hex[:4]}", f"10.98.{next(_ips)}.5"
     )
     data = await _run_read(client, device_id, "config.diff")
     assert data["has_unsaved_changes"] is False
@@ -100,7 +104,7 @@ async def test_config_diff_reports_clean(client):
 
 async def test_routing_neighbors_protocol_param(client):
     device_id = await _device(
-        client, f"SW-W1-{uuid.uuid4().hex[:4]}", f"10.98.{uuid.uuid4().int % 200 + 1}.6"
+        client, f"SW-W1-{uuid.uuid4().hex[:4]}", f"10.98.{next(_ips)}.6"
     )
     data = await _run_read(client, device_id, "routing.get_neighbors", {"protocol": "ospf"})
     assert data["neighbors"][0]["protocol"] == "ospf"
@@ -108,7 +112,7 @@ async def test_routing_neighbors_protocol_param(client):
 
 async def test_mac_list_filter(client):
     device_id = await _device(
-        client, f"SW-W1-{uuid.uuid4().hex[:4]}", f"10.98.{uuid.uuid4().int % 200 + 1}.7"
+        client, f"SW-W1-{uuid.uuid4().hex[:4]}", f"10.98.{next(_ips)}.7"
     )
     data = await _run_read(client, device_id, "mac.list", {"vlan": 100})
     assert all(e["vlan_id"] == 100 for e in data["mac_entries"])

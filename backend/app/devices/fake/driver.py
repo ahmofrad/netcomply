@@ -118,6 +118,12 @@ class FakeDriver:
         "spanningtree.portfast",
         "storm_control.set",
         "banner.set",
+        "acl.list",
+        "vrf.list",
+        "license.get",
+        "interface.set_trunk_vlans",
+        "cdp.set",
+        "lldp.set",
     }
 
     def __init__(self) -> None:
@@ -752,6 +758,91 @@ class FakeDriver:
         if self._target is None:
             return None
         return _BANNER.get(self._target.hostname)
+
+    # Wave 6.
+
+    async def get_acls(self, name: str | None = None):
+        from app.devices.cisco_ios.compliance import Acl, AclEntry
+
+        acls = [
+            Acl(
+                name="BLOCK-GUEST",
+                acl_type="Extended",
+                entries=(
+                    AclEntry(
+                        line=10,
+                        action="deny",
+                        protocol="ip",
+                        source="10.20.0.0 0.0.255.255",
+                        destination="any",
+                        log=False,
+                        matches=42,
+                    ),
+                    AclEntry(
+                        line=20,
+                        action="permit",
+                        protocol="ip",
+                        source="any",
+                        destination="any",
+                        log=False,
+                        matches=1234,
+                    ),
+                ),
+            )
+        ]
+        return [a for a in acls if name is None or a.name == name]
+
+    async def list_vrfs(self):
+        from app.devices.cisco_ios.compliance import Vrf
+
+        return [
+            Vrf(
+                name="Mgmt-vrf",
+                default_rd="<not set>",
+                protocols="ipv4,ipv6",
+                interfaces=("Gi0/0",),
+            )
+        ]
+
+    async def get_license_status(self):
+        from app.devices.cisco_ios.compliance import LicenseStatus
+
+        return LicenseStatus(
+            smart_licensing_enabled=True,
+            registration_status="REGISTERED",
+            authorization_status="AUTHORIZED",
+            smart_account="Example Corp",
+            virtual_account="Network",
+            transport_type="Smart",
+        )
+
+    async def get_trunk_allowed_vlans(self, name: str) -> set[int] | None:
+        from app.devices.cisco_ios.compliance import expand_vlan_spec
+
+        for line in await self.get_interface_config(name):
+            if line.startswith("switchport trunk allowed vlan"):
+                return expand_vlan_spec(line.removeprefix("switchport trunk allowed vlan").strip())
+        return None
+
+    async def set_trunk_allowed_vlans(self, name: str, vlans: list[int]) -> None:
+        if self._target is not None:
+            spec = ",".join(str(v) for v in sorted(set(vlans)))
+            self._set_iface_config_line(
+                name, "switchport trunk allowed vlan", f"switchport trunk allowed vlan {spec}"
+            )
+
+    async def set_cdp(self, name: str, enabled: bool) -> None:
+        if self._target is not None:
+            self._set_iface_config_line(name, "no cdp enable", None if enabled else "no cdp enable")
+
+    async def set_lldp(self, name: str, enabled: bool) -> None:
+        if self._target is not None:
+            self._set_iface_config_line(
+                name, "no lldp transmit", None if enabled else "no lldp transmit"
+            )
+            self._set_iface_config_line(
+                name, "no lldp receive", None if enabled else "no lldp receive"
+            )
 
     async def get_qos_policies(self):
         return [{"class_map": "class-default", "match": "any"}]

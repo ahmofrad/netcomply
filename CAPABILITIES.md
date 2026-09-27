@@ -638,6 +638,17 @@ writes `ntp.set_servers`, `dns.set_servers`, `syslog.set_servers` (MEDIUM),
 | `storm_control.set` | write | MEDIUM | Percent-level broadcast storm control; removal uses `no storm-control broadcast level` (bare form is rejected as incomplete). |
 | `banner.set` | write | LOW | MOTD banner via interactive exchange; `#` rejected in text (CLI delimiter). |
 
+**Wave 6 (v0.9):**
+
+| Capability | Access | Risk | Notes |
+|---|---|---|---|
+| `acl.list` | read | LOW | IP ACLs with normalized entries (matches counters, log flags). |
+| `vrf.list` | read | LOW | VRFs with RD, protocols, interfaces. |
+| `license.get` | read | LOW | Smart Licensing registration/authorization status. |
+| `interface.set_trunk_vlans` | write | HIGH | Exact allowed-VLAN set; REQUIRES a trunk port (access ports block). Verified via expanded-set config readback. |
+| `cdp.set` | write | LOW | Per-interface CDP enable/disable. |
+| `lldp.set` | write | LOW | Per-interface LLDP transmit+receive enable/disable. |
+
 Config-line-backed writes (voice VLAN, portfast, storm control) verify via
 `show running-config interface` readback because the normalized interface
 model does not carry those fields. Port-security writes verify via the verbose

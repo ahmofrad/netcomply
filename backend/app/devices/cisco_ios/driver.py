@@ -119,6 +119,12 @@ class CiscoIOSDriver:
         "spanningtree.portfast",
         "storm_control.set",
         "banner.set",
+        "acl.list",
+        "vrf.list",
+        "license.get",
+        "interface.set_trunk_vlans",
+        "cdp.set",
+        "lldp.set",
     }
 
     def __init__(self) -> None:
@@ -632,6 +638,52 @@ class CiscoIOSDriver:
         if not match:
             return None
         return match.group(1).strip("\n")
+
+    # Wave 6: compliance reads and trunk/CDP/LLDP writes.
+    async def get_acls(self, name: str | None = None):
+        from app.devices.cisco_ios.compliance import get_acls
+
+        return await get_acls(self._conn, name)
+
+    async def list_vrfs(self):
+        from app.devices.cisco_ios.compliance import list_vrfs
+
+        return await list_vrfs(self._conn)
+
+    async def get_license_status(self):
+        from app.devices.cisco_ios.compliance import get_license_status
+
+        return await get_license_status(self._conn)
+
+    async def get_trunk_allowed_vlans(self, name: str) -> set[int] | None:
+        """Expanded allowed-VLAN set for a trunk, or None when the port has no
+        explicit allowed list (device default: all VLANs)."""
+        from app.devices.cisco_ios.compliance import expand_vlan_spec
+
+        for line in await self.get_interface_config(name):
+            if line.startswith("switchport trunk allowed vlan"):
+                spec = line.removeprefix("switchport trunk allowed vlan").strip()
+                if spec == "all":
+                    return set(range(1, 4095))
+                if spec == "none":
+                    return set()
+                return expand_vlan_spec(spec)
+        return None
+
+    async def set_trunk_allowed_vlans(self, name: str, vlans: list[int]) -> None:
+        spec = ",".join(str(v) for v in sorted(set(vlans)))
+        await self._configure_interface(name, f"switchport trunk allowed vlan {spec}")
+
+    async def set_cdp(self, name: str, enabled: bool) -> None:
+        await self._configure_interface(name, "cdp enable" if enabled else "no cdp enable")
+
+    async def set_lldp(self, name: str, enabled: bool) -> None:
+        commands = (
+            ["lldp transmit", "lldp receive"]
+            if enabled
+            else ["no lldp transmit", "no lldp receive"]
+        )
+        await self._configure_interface_many(name, commands)
 
     async def get_users(self):
         """Normalized local user accounts (never credential material)."""
