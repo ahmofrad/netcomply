@@ -709,8 +709,9 @@ A capability is only usable when the target driver declares support.
 | interface.get | ✅ | ✅ | Later |
 | neighbor.list | ✅ | ✅ (LLDP) | Later |
 | vlan.list | ✅ | ✅ | Later |
-| interface.shutdown | ✅ | ❌ (no writes in v0.2) | Later |
-| interface.set_description | ✅ | ❌ | Later |
+| interface.shutdown / no_shutdown | ✅ | ✅ | Later |
+| interface.set_description | ✅ | ✅ | Later |
+| address.create / address.delete | ❌ | ✅ (firewall address objects) | Later |
 | cli.show | ✅ | ❌ (no SSH transport) | Later |
 | all other capabilities | ✅ | ❌ | Later |
 

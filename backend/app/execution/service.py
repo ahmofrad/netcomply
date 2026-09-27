@@ -555,6 +555,63 @@ class ExecutionEngine:
                         "Banner does not match the requested text after set.",
                     )
                     return "failed"
+            elif capability == "address.create":
+                existing = await driver.get_address(str(item.resource_id))
+                if existing is not None:
+                    item.status = ChangeItemStatus.NO_CHANGE.value
+                    await self.session.flush()
+                    return "verified"
+                await self._snapshot(
+                    task, execution, device, item, "PRE_CHANGE", {"existing": None}
+                )
+                await driver.create_address(
+                    str(item.resource_id),
+                    str(params.get("subnet", "")),
+                    params.get("comment"),
+                )
+                await self._step(
+                    execution,
+                    device.id,
+                    item.id,
+                    ExecutionStepStage.EXECUTION,
+                    ExecutionStepStatus.SUCCESS,
+                )
+                created = await driver.get_address(str(item.resource_id))
+                if created is None:
+                    await self._fail_item(
+                        task,
+                        execution,
+                        item,
+                        "VERIFICATION_FAILED",
+                        "Address object not present after create.",
+                    )
+                    return "failed"
+            elif capability == "address.delete":
+                existing = await driver.get_address(str(item.resource_id))
+                if existing is None:
+                    item.status = ChangeItemStatus.NO_CHANGE.value
+                    await self.session.flush()
+                    return "verified"
+                await self._snapshot(
+                    task, execution, device, item, "PRE_CHANGE", {"existing": existing}
+                )
+                await driver.delete_address(str(item.resource_id))
+                await self._step(
+                    execution,
+                    device.id,
+                    item.id,
+                    ExecutionStepStage.EXECUTION,
+                    ExecutionStepStatus.SUCCESS,
+                )
+                if await driver.get_address(str(item.resource_id)) is not None:
+                    await self._fail_item(
+                        task,
+                        execution,
+                        item,
+                        "VERIFICATION_FAILED",
+                        "Address object still exists after delete.",
+                    )
+                    return "failed"
             elif capability in {"span.add", "span.remove"}:
                 session_id = int(params.get("session", item.resource_id))
                 existing = await driver.get_span_sessions()

@@ -658,8 +658,18 @@ Reads (normalized):
 
 Validated against a FortiGate-1800F running FortiOS 7.2.13 (lab: FW-HQ-01).
 
-Not supported in v0.2: writes, cli.show, device.get_config, device.get_users
-(no SSH transport; raw CLI via SSH may arrive as a separate transport later).
+Writes (added after live read validation):
+  interface.shutdown / no_shutdown / set_description — CMDB PUT delta to
+    /api/v2/cmdb/system/interface/{name} (status/description fields)
+  address.create / address.delete — CMDB POST/DELETE on firewall/address
+    (type ipmask; CIDR params are normalized to FortiOS "ip netmask" form).
+    Both verified by re-reading the object.
+  All writes flow through the standard plan → approval → fresh pre-check →
+  execute → verify path; idempotency via CMDB readback.
+
+Not supported yet: cli.show, device.get_config, device.get_users, and any
+firewall policy/route changes (no SSH transport; policy writes need their own
+risk design).
 
 Security notes:
 - TOFU host-key enrollment is SSH-only; REST connections skip it

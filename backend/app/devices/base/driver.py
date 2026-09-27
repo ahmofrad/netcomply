@@ -74,6 +74,9 @@ class DeviceDriver(Protocol):
 
     async def get_config_diff(self) -> dict[str, Any]: ...
 
+    # FortiOS REST driver (device-scope address objects).
+    async def get_address(self, name: str) -> dict[str, Any] | None: ...
+
 
 class DriverRegistry:
     """Maps (vendor, platform) to a driver factory. No guessing on miss."""

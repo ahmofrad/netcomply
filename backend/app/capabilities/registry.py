@@ -262,6 +262,22 @@ class DiscoveryProtoParams(BaseModel):
     enabled: bool = True
 
 
+class AddressCreateParams(BaseModel):
+    """Firewall address object (FortiOS CMDB firewall/address, type ipmask)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=79, pattern=r"^[A-Za-z0-9_\-\. ]+$")
+    subnet: str = Field(pattern=r"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/\d{1,2}$")
+    comment: str | None = Field(default=None, max_length=255)
+
+
+class AddressDeleteParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=79)
+
+
 @dataclass(frozen=True)
 class Capability:
     name: str
@@ -557,7 +573,7 @@ register(
         permission="interface.shutdown",
         parameters_model=InterfaceShutdownParams,
         approval_required=True,
-        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios"}),
     )
 )
 
@@ -572,7 +588,7 @@ register(
         permission="interface.no_shutdown",
         parameters_model=InterfaceNoShutdownParams,
         approval_required=True,
-        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios"}),
     )
 )
 
@@ -587,7 +603,7 @@ register(
         permission="interface.set_description",
         parameters_model=InterfaceSetDescriptionParams,
         approval_required=True,
-        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios"}),
     )
 )
 
@@ -967,3 +983,33 @@ for _name, _desc, _access, _risk, _perm, _params in _WAVE6_SPECS:
             supported_platforms=frozenset({"iosxe", "ios", "fake"}),
         )
     )
+
+# v0.2 FortiOS writes (FortiGate REST CMDB) — firewall address objects.
+register(
+    Capability(
+        name="address.create",
+        version="1.0",
+        description="Create a firewall address object (ipmask).",
+        operation_type="change",
+        access="write",
+        risk=RiskLevel.MEDIUM,
+        permission="address.create",
+        parameters_model=AddressCreateParams,
+        approval_required=True,
+        supported_platforms=frozenset({"fortios"}),
+    )
+)
+register(
+    Capability(
+        name="address.delete",
+        version="1.0",
+        description="Delete a firewall address object.",
+        operation_type="change",
+        access="write",
+        risk=RiskLevel.HIGH,
+        permission="address.delete",
+        parameters_model=AddressDeleteParams,
+        approval_required=True,
+        supported_platforms=frozenset({"fortios"}),
+    )
+)

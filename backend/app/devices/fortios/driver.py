@@ -23,6 +23,7 @@ Response-shape notes, validated against a FortiGate-1800F on FortiOS 7.2:
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -49,6 +50,11 @@ class FortiOSDriver:
         "interface.get",
         "neighbor.list",
         "vlan.list",
+        "interface.shutdown",
+        "interface.no_shutdown",
+        "interface.set_description",
+        "address.create",
+        "address.delete",
     }
 
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
@@ -127,10 +133,10 @@ class FortiOSDriver:
     # ---------------------------------------------------------------- reads
 
     async def get_facts(self) -> DeviceFacts:
-        status, envelope = await self._get_envelope("/api/v2/monitor/system/status")
+        status, envelope = await self._request_envelope("GET", "/api/v2/monitor/system/status")
         hostname = status.get("hostname") if isinstance(status, dict) else None
         if not hostname:
-            global_cfg, _ = await self._get_envelope("/api/v2/cmdb/system/global")
+            global_cfg, _ = await self._request_envelope("GET", "/api/v2/cmdb/system/global")
             hostname = global_cfg.get("hostname", "") if isinstance(global_cfg, dict) else ""
         version = envelope.get("version") or ""
         build = envelope.get("build")
@@ -245,6 +251,51 @@ class FortiOSDriver:
             )
         return neighbors
 
+    # ---------------------------------------------------------------- writes
+
+    async def shutdown_interface(self, name: str) -> None:
+        await self._set_interface_fields(name, {"status": "down"})
+
+    async def no_shutdown_interface(self, name: str) -> None:
+        await self._set_interface_fields(name, {"status": "up"})
+
+    async def set_interface_description(self, name: str, description: str) -> None:
+        await self._set_interface_fields(name, {"description": description})
+
+    async def _set_interface_fields(self, name: str, fields: dict[str, Any]) -> None:
+        # CMDB PUT merges the delta into the interface object.
+        await self._request(
+            "PUT", f"/api/v2/cmdb/system/interface/{quote(name, safe='')}", json=fields
+        )
+
+    async def create_address(self, name: str, subnet: str, comment: str | None = None) -> None:
+        """Create a firewall address object (type ipmask). `subnet` is CIDR."""
+        import ipaddress
+
+        network = ipaddress.ip_network(subnet, strict=False)
+        body: dict[str, Any] = {
+            "name": name,
+            "type": "ipmask",
+            "subnet": f"{network.network_address} {network.netmask}",
+        }
+        if comment:
+            body["comment"] = comment
+        await self._request("POST", "/api/v2/cmdb/firewall/address", json=body)
+
+    async def delete_address(self, name: str) -> None:
+        await self._request("DELETE", f"/api/v2/cmdb/firewall/address/{quote(name, safe='')}")
+
+    async def get_address(self, name: str) -> dict[str, Any] | None:
+        try:
+            results = await self._get(f"/api/v2/cmdb/firewall/address/{quote(name, safe='')}")
+        except NetcomplyError as exc:
+            if exc.http_status == 502 and "404" in exc.message:
+                return None
+            raise
+        if isinstance(results, list) and results:
+            return results[0]
+        return results if isinstance(results, dict) and results else None
+
     # ---------------------------------------------------------------- http
 
     async def _get_monitor_interfaces(self) -> dict[str, dict[str, Any]]:
@@ -266,14 +317,19 @@ class FortiOSDriver:
                 out[name] = row
         return out
 
-    async def _get(self, path: str, *, _retried: bool = False) -> Any:
-        results, _ = await self._get_envelope(path, _retried=_retried)
+    async def _get(self, path: str) -> Any:
+        results, _ = await self._request_envelope("GET", path)
         return results
 
-    async def _get_envelope(self, path: str, *, _retried: bool = False) -> tuple[Any, dict]:
+    async def _request(self, method: str, path: str, json: dict[str, Any] | None = None) -> None:
+        await self._request_envelope(method, path, json=json)
+
+    async def _request_envelope(
+        self, method: str, path: str, json: dict[str, Any] | None = None, *, _retried: bool = False
+    ) -> tuple[Any, dict]:
         assert self._client is not None
         try:
-            response = await self._client.get(path)
+            response = await self._client.request(method, path, json=json)
         except httpx.ConnectError as exc:
             raise DeviceUnreachableError("The device is unreachable.") from exc
         except httpx.TimeoutException as exc:
@@ -282,14 +338,14 @@ class FortiOSDriver:
             if self._session_auth and not _retried and self._credentials is not None:
                 # GUI sessions expire; re-login once and retry.
                 await self._session_login(*self._credentials)
-                return await self._get_envelope(path, _retried=True)
+                return await self._request_envelope(method, path, json=json, _retried=True)
             raise AuthenticationFailedError(
                 "Authentication failed for the selected device.",
                 details={"hint": "FortiOS REST: username 'token' uses password as API token."},
             )
         if response.status_code >= 400:
             raise NetcomplyError(
-                f"FortiOS API rejected the request (HTTP {response.status_code}).",
+                f"FortiOS API rejected the request (HTTP {response.status_code} for {path}).",
                 code=ErrorCode.COMMAND_REJECTED,
                 http_status=502,
             )

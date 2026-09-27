@@ -147,6 +147,8 @@ class PlanningService:
             return await self._plan_span(plan, task, device, action)
         if action.capability_name == "banner.set":
             return await self._plan_service_set(plan, task, device, action)
+        if action.capability_name in {"address.create", "address.delete"}:
+            return await self._plan_address(plan, task, device, action)
         raise NetcomplyError(
             f"No planner for capability {action.capability_name}.",
             details={"capability": action.capability_name},
@@ -456,6 +458,90 @@ class PlanningService:
                     }
                 ],
                 risk="MEDIUM",
+            )
+        ]
+
+    async def _plan_address(
+        self, plan: ChangePlan, task: Task, device: Device, action: TaskAction
+    ) -> list[ChangeItem]:
+        """Firewall address objects are device-scope writes (like VLANs)."""
+        capability = action.capability_name
+        name = action.parameters_json.get("name", "")
+
+        existing: dict | None = None
+        collect_error: NetcomplyError | None = None
+        try:
+            driver, _ = await open_device_driver(self.session, device)
+            try:
+                existing = await driver.get_address(name)
+            finally:
+                await driver.close()
+        except NetcomplyError as exc:
+            collect_error = exc
+
+        blocked: list[str] = []
+        if collect_error is not None:
+            blocked.append(f"device_unreachable: {collect_error.code.value}")
+        if device.protected:
+            blocked.append(
+                f"Device '{device.hostname}' is protected"
+                + (f" ({device.protected_reason})." if device.protected_reason else ".")
+            )
+
+        if capability == "address.delete" and existing is None and collect_error is None:
+            return [
+                self._item(
+                    plan,
+                    task,
+                    device,
+                    action,
+                    "address",
+                    name,
+                    None,
+                    {"absent": True},
+                    ChangeItemStatus.NO_CHANGE.value,
+                    "Address object does not exist.",
+                    [],
+                )
+            ]
+        if capability == "address.create" and existing is not None:
+            return [
+                self._item(
+                    plan,
+                    task,
+                    device,
+                    action,
+                    "address",
+                    name,
+                    {"subnet": existing.get("subnet")},
+                    action.parameters_json,
+                    ChangeItemStatus.NO_CHANGE.value,
+                    "Address object already exists.",
+                    [],
+                )
+            ]
+
+        status = ChangeItemStatus.BLOCKED.value if blocked else ChangeItemStatus.PLANNED.value
+        proposed = action.parameters_json if capability == "address.create" else {"absent": True}
+        return [
+            self._item(
+                plan,
+                task,
+                device,
+                action,
+                "address",
+                name,
+                {"subnet": existing.get("subnet")} if existing else None,
+                proposed,
+                status,
+                " ".join(blocked) or (task.original_prompt or "Requested change"),
+                [
+                    {
+                        "name": "device_not_protected",
+                        "status": "FAIL" if device.protected else "PASS",
+                    }
+                ],
+                risk="HIGH" if capability == "address.delete" else "MEDIUM",
             )
         ]
 

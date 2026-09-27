@@ -304,3 +304,81 @@ def test_registered_in_registry():
     driver = registry.create(device)
     assert isinstance(driver, FortiOSDriver)
     assert "interface.list" in driver.supported_capabilities()
+
+
+# ------------------------------------------------------------ write paths
+
+
+@pytest.mark.asyncio
+async def test_shutdown_interface_puts_status_down():
+    calls: list[tuple[str, str, dict | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "PUT":
+            import json
+
+            body = json.loads(request.content) if request.content else None
+            calls.append((request.method, request.url.path, body))
+            return httpx.Response(200, json={"status": "success", "results": {}})
+        return httpx.Response(200, json=_STATUS)
+
+    driver = FortiOSDriver(transport=httpx.MockTransport(handler))
+    driver._client = httpx.AsyncClient(
+        base_url="https://192.0.2.10:443", transport=httpx.MockTransport(handler), verify=False
+    )
+    await driver.shutdown_interface("port40")
+    assert calls == [("PUT", "/api/v2/cmdb/system/interface/port40", {"status": "down"})]
+
+    await driver.no_shutdown_interface("port40")
+    assert calls[-1] == ("PUT", "/api/v2/cmdb/system/interface/port40", {"status": "up"})
+
+    await driver.set_interface_description("port40", "Unused uplink")
+    assert calls[-1][2] == {"description": "Unused uplink"}
+
+
+@pytest.mark.asyncio
+async def test_address_create_delete_roundtrip():
+    calls: list[tuple[str, str, dict | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method in {"POST", "DELETE"}:
+            import json
+
+            body = json.loads(request.content) if request.content else None
+            calls.append((request.method, request.url.path, body))
+            return httpx.Response(200, json={"status": "success", "results": {}})
+        return httpx.Response(200, json=_STATUS)
+
+    driver = FortiOSDriver(transport=httpx.MockTransport(handler))
+    driver._client = httpx.AsyncClient(
+        base_url="https://192.0.2.10:443", transport=httpx.MockTransport(handler), verify=False
+    )
+    await driver.create_address("NETCOMPLY-TEST", "10.199.99.0/24", comment="lab test")
+    assert calls[0][0] == "POST"
+    assert calls[0][1] == "/api/v2/cmdb/firewall/address"
+    assert calls[0][2] == {
+        "name": "NETCOMPLY-TEST",
+        "type": "ipmask",
+        "subnet": "10.199.99.0 255.255.255.0",
+        "comment": "lab test",
+    }
+
+    await driver.delete_address("NETCOMPLY-TEST")
+    assert calls[1] == ("DELETE", "/api/v2/cmdb/firewall/address/NETCOMPLY-TEST", None)
+
+
+@pytest.mark.asyncio
+async def test_get_address_404_returns_none():
+    driver = FortiOSDriver(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(404, json={"status": "error", **_ENVELOPE})
+        )
+    )
+    driver._client = httpx.AsyncClient(
+        base_url="https://192.0.2.10:443",
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(404, json={"status": "error", **_ENVELOPE})
+        ),
+        verify=False,
+    )
+    assert await driver.get_address("NOPE") is None
