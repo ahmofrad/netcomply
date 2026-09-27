@@ -14,8 +14,8 @@ Bounds are generous: these are safety/smoke proofs, not benchmarks.
 from __future__ import annotations
 
 import asyncio
-import time
 import itertools
+import time
 import uuid
 
 import pytest
