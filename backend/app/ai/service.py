@@ -84,9 +84,7 @@ class AIService:
         dropped. Messages naming nothing ("all switches") are untouched.
         """
         named = [
-            d["hostname"]
-            for d in inventory_digest
-            if _hostname_mentioned(d["hostname"], message)
+            d["hostname"] for d in inventory_digest if _hostname_mentioned(d["hostname"], message)
         ]
         if not named:
             return
