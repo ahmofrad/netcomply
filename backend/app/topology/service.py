@@ -81,7 +81,10 @@ class TopologyService:
         edges: dict[tuple[str, str], dict[str, Any]] = {}
 
         def node_id(hostname: str) -> str:
-            return hostname.lower()
+            # LLDP/CDP report FQDNs on some vendors and short names on others
+            # (e.g. 'R4-Core-LAN-SW.snapp.net' vs 'R4-Core-LAN-SW' — same box,
+            # two nodes). Normalize to the first DNS label, lowercased.
+            return hostname.split(".")[0].lower()
 
         for device in devices:
             nid = node_id(device.hostname)
@@ -105,7 +108,9 @@ class TopologyService:
                     managed = pid in managed_names
                     nodes[pid] = {
                         "id": pid,
-                        "hostname": peer_name,
+                        # Short name for unmanaged peers; managed devices keep
+                        # their canonical inventory hostname (set above).
+                        "hostname": peer_name.split(".")[0],
                         "type": "device" if managed else "host",
                         "managed": managed,
                         "platform": neighbor.platform,

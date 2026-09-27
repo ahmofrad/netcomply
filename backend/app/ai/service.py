@@ -16,6 +16,20 @@ from app.capabilities import registry as capability_registry
 from app.core.config import get_settings
 from app.core.enums import TaskType
 
+_NAME_RE_CACHE: dict[str, Any] = {}
+
+
+def _hostname_mentioned(hostname: str, message: str) -> bool:
+    """Case-insensitive mention with hostname-safe boundaries (hyphens are
+    part of names like FW-HQ-01, so word boundaries must exclude them)."""
+    import re
+
+    pattern = _NAME_RE_CACHE.get(hostname)
+    if pattern is None:
+        pattern = re.compile(rf"(?<![A-Za-z0-9\-]){re.escape(hostname)}(?![A-Za-z0-9\-])", re.IGNORECASE)
+        _NAME_RE_CACHE[hostname] = pattern
+    return pattern.search(message) is not None
+
 
 def get_provider() -> AIProvider:
     """Provider selection via environment (PRD §44 decision 1)."""
@@ -52,7 +66,44 @@ class AIService:
         intent = parse_intent(raw)  # raises INTENT_SCHEMA_INVALID on bad shape
         self.validate_capabilities(intent)  # AI-003: allow-list + parameters
         self._normalize(intent)  # canonical enums after validation
+        self._prune_unnamed_targets(intent, message, inventory_digest)
         return intent
+
+    @staticmethod
+    def _prune_unnamed_targets(
+        intent: Intent, message: str, inventory_digest: list[dict[str, Any]]
+    ) -> None:
+        """Deterministic target-scope guard (ARCHITECTURE.md §3 invariants).
+
+        LLMs sometimes widen scope — e.g. "empty ports on FW-HQ-01" returning
+        targets for every device in the digest. When the message explicitly
+        names inventory hostnames, the intent's explicit target list may
+        contain ONLY those names; model-added devices and grouping filters are
+        dropped. Messages naming nothing ("all switches") are untouched.
+        """
+        named = [
+            d["hostname"]
+            for d in inventory_digest
+            if _hostname_mentioned(d["hostname"], message)
+        ]
+        if not named:
+            return
+        named_lower = {n.lower() for n in named}
+        kept = [d for d in intent.targets.devices if d.lower() in named_lower]
+        if not kept:
+            # Model named nothing usable — the message did. Scope to exactly
+            # the named devices (filters dropped: they would widen scope).
+            kept = named
+        dropped = set(intent.targets.devices) - set(kept)
+        if dropped or intent.targets.device_filters or kept != intent.targets.devices:
+            intent.targets.devices = kept
+            intent.targets.device_filters = None
+            intent.reason += (
+                " [backend: scope restricted to "
+                + ", ".join(kept)
+                + (f"; dropped: {', '.join(sorted(dropped))}" if dropped else "")
+                + "]"
+            )
 
     @staticmethod
     def _normalize(intent: Intent) -> None:

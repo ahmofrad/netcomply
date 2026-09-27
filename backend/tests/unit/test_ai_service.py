@@ -11,6 +11,11 @@ INVENTORY = [
     {"hostname": "SW-BR-01", "site": "Branch", "role": "access", "platform": "fake", "tags": []},
 ]
 
+FW_INVENTORY = [
+    {"hostname": "FW-HQ-01", "site": "HQ", "role": "core", "platform": "fortios", "tags": []},
+    {"hostname": "SW-LAB-01", "site": "HQ", "role": "access", "platform": "iosxe", "tags": []},
+]
+
 
 @pytest.mark.asyncio
 async def test_mock_parses_down_interfaces_request():
@@ -44,6 +49,64 @@ async def test_mock_parses_cli_show():
     assert intent.actions[0].capability == "cli.show"
     # The target clause belongs to targets, never to the command string.
     assert intent.actions[0].parameters["command"] == "show spanning-tree vlan 200"
+
+
+class _WideningProvider(MockAIProvider):
+    """Simulates the LLM failure mode: named device + scope inflation."""
+
+    async def interpret(self, message, *, context, inventory_digest):
+        return {
+            "intent_version": "1.0",
+            "operation": "observe",
+            # Model named the right device AND an extra one from the digest.
+            "targets": {"devices": ["FW-HQ-01", "SW-LAB-01"]},
+            "actions": [{"capability": "interface.list", "parameters": {"oper_status": "down"}}],
+            "reason": "widened",
+        }
+
+
+@pytest.mark.asyncio
+async def test_named_device_prunes_llm_scope_inflation():
+    """'empty ports on FW-HQ-01' must never also query the switch."""
+    service = AIService(provider=_WideningProvider())
+    intent = await service.interpret(
+        "How many empty ports does FW-HQ-01 has?", context=[], inventory_digest=FW_INVENTORY
+    )
+    assert intent.targets.devices == ["FW-HQ-01"]
+    assert "dropped: SW-LAB-01" in intent.reason
+
+
+class _FilterOnlyProvider(MockAIProvider):
+    """Model names nothing but adds a widening site filter."""
+
+    async def interpret(self, message, *, context, inventory_digest):
+        return {
+            "intent_version": "1.0",
+            "operation": "observe",
+            "targets": {"devices": [], "device_filters": {"site": "HQ"}},
+            "actions": [{"capability": "interface.list", "parameters": {}}],
+            "reason": "filter only",
+        }
+
+
+@pytest.mark.asyncio
+async def test_named_device_overrides_widening_filters():
+    service = AIService(provider=_FilterOnlyProvider())
+    intent = await service.interpret(
+        "Empty ports on FW-HQ-01 please", context=[], inventory_digest=FW_INVENTORY
+    )
+    assert intent.targets.devices == ["FW-HQ-01"]
+    assert intent.targets.device_filters is None
+
+
+@pytest.mark.asyncio
+async def test_unnamed_message_keeps_model_scope():
+    """'all switches' names nothing — model scope stands (all devices)."""
+    service = AIService(provider=_FilterOnlyProvider())
+    intent = await service.interpret(
+        "Show me empty ports on all switches", context=[], inventory_digest=FW_INVENTORY
+    )
+    assert intent.targets.device_filters is not None  # untouched
 
 
 @pytest.mark.asyncio
