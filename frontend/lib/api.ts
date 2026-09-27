@@ -298,13 +298,13 @@ export interface HostKey {
 export interface DeviceCreatePayload {
   hostname: string;
   management_ip: string;
-  vendor: "cisco" | "fake";
+  vendor: "cisco" | "fortinet" | "fake";
   platform: string;
-  device_type: "switch";
+  device_type: "switch" | "firewall";
   role: string | null;
   site: string | null;
   tags: string[];
-  transport: { type: "ssh"; port: number };
+  transport: { type: "ssh" | "https"; port: number };
   credential_profile_id: string | null;
   enabled: boolean;
   protected: boolean;

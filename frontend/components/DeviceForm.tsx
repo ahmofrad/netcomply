@@ -96,15 +96,23 @@ export default function DeviceForm({
           <select
             className="select"
             value={form.platform}
-            onChange={(e) => setForm({ ...form, platform: e.target.value })}
+            onChange={(e) => {
+              const platform = e.target.value;
+              setForm({
+                ...form,
+                platform,
+                ssh_port: platform === "fortios" ? 443 : form.ssh_port === 443 ? 22 : form.ssh_port,
+              });
+            }}
           >
             <option value="iosxe">Cisco IOS-XE</option>
             <option value="ios">Cisco IOS</option>
+            <option value="fortios">FortiGate (FortiOS, REST)</option>
             <option value="fake">Fake (development)</option>
           </select>
         </label>
         <label className="field">
-          SSH port
+          {form.platform === "fortios" ? "HTTPS port" : "SSH port"}
           <input
             className="input"
             type="number"

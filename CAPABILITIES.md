@@ -702,15 +702,17 @@ No write capability should bypass planning and verification.
 
 A capability is only usable when the target driver declares support.
 
-Example:
-
-| Capability | Cisco IOS/IOS-XE | FortiGate | Junos |
+| Capability | Cisco IOS/IOS-XE | FortiGate (FortiOS REST, v0.2) | Junos |
 |---|---:|---:|---:|
-| device.get_facts | ✅ | Later | Later |
-| interface.list | ✅ | Later | Later |
-| interface.shutdown | ✅ | N/A/variant | Later |
-| interface.set_description | ✅ | Later | Later |
-| cli.show | ✅ | Later | Later |
+| device.get_facts | ✅ | ✅ | Later |
+| interface.list | ✅ | ✅ | Later |
+| interface.get | ✅ | ✅ | Later |
+| neighbor.list | ✅ | ✅ (LLDP) | Later |
+| vlan.list | ✅ | ✅ | Later |
+| interface.shutdown | ✅ | ❌ (no writes in v0.2) | Later |
+| interface.set_description | ✅ | ❌ | Later |
+| cli.show | ✅ | ❌ (no SSH transport) | Later |
+| all other capabilities | ✅ | ❌ | Later |
 
 If unsupported, the canonical capability result status `UNSUPPORTED` (STATES.md §9, error code `UNSUPPORTED_CAPABILITY`) must be returned instead of falling back to guessed behavior.
 

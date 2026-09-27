@@ -325,7 +325,7 @@ register(
         permission="device.get_facts",
         parameters_model=GetFactsParams,
         approval_required=False,
-        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios"}),
     )
 )
 
@@ -344,7 +344,7 @@ register(
         permission="interface.list",
         parameters_model=InterfaceListParams,
         approval_required=False,
-        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios"}),
     )
 )
 
@@ -359,7 +359,7 @@ register(
         permission="interface.get",
         parameters_model=InterfaceGetParams,
         approval_required=False,
-        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios"}),
     )
 )
 
@@ -434,6 +434,11 @@ register(
 # Wave 1 read capabilities (v0.5): normalized operational reads for Cisco
 # switches. All parse via ntc-templates or hand-rolled fixture-tested parsers.
 _READ_PLATFORMS = frozenset({"iosxe", "ios", "fake"})
+# neighbor.list and vlan.list are also implemented by the FortiOS driver.
+_READ_PLATFORM_OVERRIDES: dict[str, frozenset[str]] = {
+    "neighbor.list": frozenset({"iosxe", "ios", "fake", "fortios"}),
+    "vlan.list": frozenset({"iosxe", "ios", "fake", "fortios"}),
+}
 
 _READ_SPECS: list[tuple[str, str, str, type[BaseModel]]] = [
     ("neighbor.list", "Discovered neighbors (CDP/LLDP), normalized.", "neighbor.list", NoParams),
@@ -497,7 +502,7 @@ for _name, _desc, _perm, _params in _READ_SPECS:
             permission=_perm,
             parameters_model=_params,
             approval_required=False,
-            supported_platforms=_READ_PLATFORMS,
+            supported_platforms=_READ_PLATFORM_OVERRIDES.get(_name, _READ_PLATFORMS),
         )
     )
 

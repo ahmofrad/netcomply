@@ -151,6 +151,35 @@ async def test_connectivity_test_on_disabled_device_rejected(client):
     assert resp.status_code == 422
 
 
+async def test_fortios_device_accepted_and_fails_cleanly(client):
+    """FortiGate onboarding: schema accepts fortinet/fortios/https; the
+    unreachable TEST-NET address fails with a clean error, never a crash."""
+    profile_id = await _create_profile(client)
+    resp = await client.post(
+        "/api/v1/devices",
+        json={
+            "hostname": "FW-TEST-01",
+            "management_ip": "192.0.2.10",  # TEST-NET-1, unroutable
+            "vendor": "fortinet",
+            "platform": "fortios",
+            "device_type": "firewall",
+            "transport": {"type": "https", "port": 443},
+            "credential_profile_id": profile_id,
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    device = resp.json()
+    assert device["vendor"] == "fortinet"
+    assert device["transport"]["type"] == "https"
+
+    test_resp = await client.post(f"/api/v1/devices/{device['id']}/test")
+    assert test_resp.status_code == 202, test_resp.text
+    assert test_resp.json()["status"] == "FAILED"
+
+    detail = await client.get(f"/api/v1/devices/{device['id']}")
+    assert detail.json()["connectivity_status"] in {"UNREACHABLE", "AUTH_FAILED", "UNKNOWN"}
+
+
 async def test_host_key_reset(client):
     profile_id = await _create_profile(client)
     created_resp = await _create_device(client, profile_id, hostname="SW-KEY-01", ip="10.99.7.1")

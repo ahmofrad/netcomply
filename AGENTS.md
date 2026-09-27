@@ -99,7 +99,7 @@ Canonical scope is defined in PRD §3 and §4. Summary:
 
 **In scope:** Cisco IOS/IOS-XE switches; SSH; username/password credentials via a secret-provider abstraction; inventory; chat; one-time tasks; read-only inspection; deterministic change plans; approval before all writes; fresh pre-checks; device-level write locks; execution + verification; history; audit logging; basic RBAC; responsive web UI per `designs/mockups/`.
 
-**Out of scope (do not build without an explicit PRD change):** FortiGate/Juniper/Palo Alto; NETCONF/RESTCONF; schedulers; automatic remediation; persistent policies; topology graphing; change windows; production Vault; multi-region workers; SSH jump hosts/bastions.
+**Out of scope (do not build without an explicit PRD change):** Juniper/Palo Alto; NETCONF/RESTCONF; schedulers; automatic remediation; persistent policies; topology graphing; change windows; production Vault; multi-region workers; SSH jump hosts/bastions. (FortiGate **read-only** support landed in v0.2 via the REST monitor API — see DEVICE_DRIVERS.md §25; FortiGate writes remain out of scope.)
 
 Keep extension points; do not overbuild.
 

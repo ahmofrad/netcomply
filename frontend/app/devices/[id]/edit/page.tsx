@@ -49,7 +49,10 @@ export default function EditDevicePage({ params }: { params: Promise<{ id: strin
         role: values.role || null,
         site: values.site || null,
         tags: values.tags ? values.tags.split(",").map((t) => t.trim()).filter(Boolean) : [],
-        transport: { type: "ssh", port: values.ssh_port },
+        transport: {
+          type: values.platform === "fortios" ? "https" : "ssh",
+          port: values.ssh_port,
+        },
         protected: values.protected,
         protected_reason: values.protected_reason || null,
       });

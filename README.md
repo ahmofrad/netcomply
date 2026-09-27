@@ -121,7 +121,7 @@ The first release intentionally supports a narrow platform set.
 | Policies | No |
 | Scheduler | No |
 | Automatic remediation | No |
-| FortiGate | Later |
+| FortiGate | Read-only (REST monitor API, v0.2) |
 | NETCONF / RESTCONF | Later |
 | Topology graph | Later |
 

@@ -622,26 +622,42 @@ Checklist:
 
 ---
 
-## 25. Future FortiGate Driver
+## 25. FortiGate Driver (implemented in v0.2)
 
-A future FortiGate driver may use REST API rather than SSH.
-
-This should not require core architecture changes.
-
-Example:
+FortiGate uses the **REST monitor API** rather than SSH — the JSON responses
+are structured, so parsing is deterministic and no TextFSM templates are
+needed. The task, planning, approval, execution, and audit layers are
+unchanged.
 
 ```text
-Capability:
-firewall.address.list
+Driver:    FortiOSDriver (app/devices/fortios/)
+Transport: HTTPS, device-configured port (443 default)
 
-Driver:
-FortiGateDriver
+Auth mapping (credential profile):
+  username "token"  → password is the FortiOS REST API token (Bearer)
+  any other username → HTTP Basic auth (username + password)
 
-Transport:
-RESTTransport
+Reads (normalized):
+  device.get_facts   GET /api/v2/monitor/system/status (+ cmdb/system/global
+                     fallback for hostname)
+  interface.list     CMDB /api/v2/cmdb/system/interface merged with the
+                     monitor table for link state (logical interfaces follow
+                     admin state — they have no physical link)
+  interface.get      same, filtered
+  vlan.list          CMDB interfaces of type vlan
+  neighbor.list      GET /api/v2/monitor/lldp/neighbors (LLDP only)
+
+Not supported in v0.2: writes, cli.show, device.get_config, device.get_users
+(no SSH transport; raw CLI via SSH may arrive as a separate transport later).
+
+Security notes:
+- TOFU host-key enrollment is SSH-only; REST connections skip it
+  (get_host_key returns None). FortiGates commonly use self-signed TLS
+  certificates, so certificate verification is disabled — certificate pinning
+  is a documented follow-up. Deploy accordingly (trusted management network).
+- API tokens/credentials are read from the credential profile like any other
+  secret; they are never logged or returned by the API.
 ```
-
-The Netcomply task, planning, approval, execution, and audit layers remain unchanged.
 
 ---
 

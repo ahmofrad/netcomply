@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 class TransportSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    type: Literal["ssh"] = "ssh"
+    type: Literal["ssh", "https"] = "ssh"
     port: int = Field(default=22, ge=1, le=65535)
 
 
@@ -20,9 +20,9 @@ class DeviceCreate(BaseModel):
 
     hostname: str = Field(min_length=1, max_length=253)
     management_ip: str
-    vendor: Literal["cisco", "fake"]
-    platform: str = Field(pattern="^(ios|iosxe|fake)$")
-    device_type: Literal["switch"] = "switch"
+    vendor: Literal["cisco", "fortinet", "fake"]
+    platform: str = Field(pattern="^(ios|iosxe|fortios|fake)$")
+    device_type: Literal["switch", "firewall"] = "switch"
     role: str | None = None
     site: str | None = None
     location: str | None = None
@@ -44,9 +44,9 @@ class DeviceUpdate(BaseModel):
 
     hostname: str | None = None
     management_ip: str | None = None
-    vendor: Literal["cisco", "fake"] | None = None
-    platform: str | None = Field(default=None, pattern="^(ios|iosxe|fake)$")
-    device_type: Literal["switch"] | None = None
+    vendor: Literal["cisco", "fortinet", "fake"] | None = None
+    platform: str | None = Field(default=None, pattern="^(ios|iosxe|fortios|fake)$")
+    device_type: Literal["switch", "firewall"] | None = None
     role: str | None = None
     site: str | None = None
     location: str | None = None

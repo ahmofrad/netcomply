@@ -29,8 +29,13 @@ def test_registry_case_insensitive():
 
 def test_registry_unknown_platform_rejected():
     with pytest.raises(NetcomplyError) as excinfo:
-        registry.create(_device("fortinet", "fortios"))
+        registry.create(_device("juniper", "junos"))
     assert excinfo.value.code == ErrorCode.UNSUPPORTED_CAPABILITY
+
+
+def test_registry_fortios_registered():
+    driver = registry.create(_device("fortinet", "fortios"))
+    assert "device.get_facts" in driver.supported_capabilities()
 
 
 def test_registry_fake_driver_registered():
