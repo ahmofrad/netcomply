@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 class TransportSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    type: Literal["ssh", "https"] = "ssh"
+    type: Literal["ssh", "https", "netconf"] = "ssh"
     port: int = Field(default=22, ge=1, le=65535)
 
 

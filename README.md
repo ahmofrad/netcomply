@@ -108,7 +108,7 @@ The first release intentionally supports a narrow platform set.
 | Vendor | Cisco |
 | Platforms | IOS / IOS-XE |
 | Primary device type | Switch |
-| Transport | SSH |
+| Transport | SSH; NETCONF for IOS-XE (read-only, v0.3); HTTPS for FortiGate |
 | Authentication | Username/password initially |
 | Inventory | Yes |
 | Natural-language chat | Yes |
@@ -122,7 +122,7 @@ The first release intentionally supports a narrow platform set.
 | Scheduler | Yes (policy evaluation; interface state collection) |
 | Automatic remediation | No (remediation tasks always require approval) |
 | FortiGate | Reads + interface/address-object writes (REST monitor API, v0.2) |
-| NETCONF / RESTCONF | Later |
+| NETCONF / RESTCONF | NETCONF for IOS-XE (read-only, v0.3); RESTCONF later |
 | Topology graph | Yes (CDP/LLDP-derived) |
 
 The first end-to-end milestone is:

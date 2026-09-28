@@ -25,7 +25,7 @@ export default function AddDevicePage() {
         role: values.role || null,
         site: values.site || null,
         tags: values.tags ? values.tags.split(",").map((t) => t.trim()).filter(Boolean) : [],
-        transport: { type: isFortios ? "https" : "ssh", port: values.ssh_port },
+        transport: { type: values.transport, port: values.ssh_port },
         credential_profile_id: values.credential_profile_id || null,
         enabled: true,
         protected: values.protected,

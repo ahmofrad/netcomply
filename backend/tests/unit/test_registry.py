@@ -38,6 +38,25 @@ def test_registry_fortios_registered():
     assert "device.get_facts" in driver.supported_capabilities()
 
 
+def test_registry_transport_selects_netconf_driver():
+    from app.devices.cisco_ios.netconf_driver import NetconfIOSXEDriver
+
+    device = _device("cisco", "iosxe")
+    device.transport_type = "netconf"
+    device.transport_port = 830
+    driver = registry.create(device)
+    assert isinstance(driver, NetconfIOSXEDriver)
+    assert "interface.list" in driver.supported_capabilities()
+
+
+def test_registry_ssh_default_unchanged():
+    from app.devices.cisco_ios.driver import CiscoIOSDriver
+
+    device = _device("cisco", "iosxe")
+    device.transport_type = "ssh"
+    assert isinstance(registry.create(device), CiscoIOSDriver)
+
+
 def test_registry_fake_driver_registered():
     driver = registry.create(_device("fake", "fake"))
     assert "device.get_facts" in driver.supported_capabilities()

@@ -11,6 +11,7 @@ function toFormValues(d: Device): DeviceFormValues {
     hostname: d.hostname,
     management_ip: d.management_ip,
     platform: d.platform,
+    transport: d.transport.type as "ssh" | "https" | "netconf",
     role: d.role ?? "",
     site: d.site ?? "",
     tags: d.tags.join(", "),
@@ -50,7 +51,7 @@ export default function EditDevicePage({ params }: { params: Promise<{ id: strin
         site: values.site || null,
         tags: values.tags ? values.tags.split(",").map((t) => t.trim()).filter(Boolean) : [],
         transport: {
-          type: values.platform === "fortios" ? "https" : "ssh",
+          type: values.transport,
           port: values.ssh_port,
         },
         protected: values.protected,

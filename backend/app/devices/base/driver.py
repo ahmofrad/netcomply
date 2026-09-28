@@ -79,27 +79,34 @@ class DeviceDriver(Protocol):
 
 
 class DriverRegistry:
-    """Maps (vendor, platform) to a driver factory. No guessing on miss."""
+    """Maps (vendor, platform, transport) to a driver factory. No guessing on
+    miss; a bare (vendor, platform) registration is the SSH-era default and
+    acts as the fallback for any transport without a specific driver."""
 
     def __init__(self) -> None:
-        self._factories: dict[tuple[str, str], type] = {}
+        self._factories: dict[tuple[str, str, str], type] = {}
 
-    def register(self, vendor: str, platform: str, driver_cls: type) -> None:
-        self._factories[(vendor.lower(), platform.lower())] = driver_cls
+    def register(
+        self, vendor: str, platform: str, driver_cls: type, transport: str = "ssh"
+    ) -> None:
+        self._factories[(vendor.lower(), platform.lower(), transport.lower())] = driver_cls
 
     def create(self, device: Device) -> DeviceDriver:
-        key = (device.vendor.lower(), device.platform.lower())
-        try:
-            return self._factories[key]()
-        except KeyError as exc:
+        vendor, platform = device.vendor.lower(), device.platform.lower()
+        transport = (getattr(device, "transport_type", None) or "ssh").lower()
+        driver_cls = self._factories.get((vendor, platform, transport)) or self._factories.get(
+            (vendor, platform, "ssh")
+        )
+        if driver_cls is None:
             from app.core.errors import ErrorCode, NetcomplyError
 
             raise NetcomplyError(
-                f"No driver registered for {device.vendor}/{device.platform}.",
+                f"No driver registered for {device.vendor}/{device.platform} over {transport}.",
                 code=ErrorCode.UNSUPPORTED_CAPABILITY,
                 http_status=422,
-                details={"vendor": device.vendor, "platform": device.platform},
-            ) from exc
+                details={"vendor": vendor, "platform": platform, "transport": transport},
+            )
+        return driver_cls()
 
 
 registry = DriverRegistry()

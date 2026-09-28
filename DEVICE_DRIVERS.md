@@ -693,6 +693,35 @@ Security notes:
 
 ---
 
+## 25b. NETCONF transport for Cisco IOS-XE (v0.3)
+
+The driver registry is transport-aware: `(vendor, platform, transport)` picks
+the driver, with the SSH-era bare registration as the fallback. IOS-XE devices
+can be managed over NETCONF (YANG over the SSH subsystem, port 830) by setting
+the device transport to `netconf`.
+
+```text
+Driver:    NetconfIOSXEDriver (app/devices/cisco_ios/netconf_driver.py)
+Transport: NETCONF over SSH, port 830 (scrapli-netconf + asyncssh)
+Reads:     device.get_facts (Cisco-IOS-XE-native hostname/version),
+           interface.list / interface.get (ietf-interfaces state merged with
+           the native interface config: description, switchport mode, access
+           VLAN, native VLAN, port-channel membership)
+
+Notes:
+- TOFU host-key enrollment applies unchanged (NETCONF rides SSH; the same
+  server identity is verified).
+- Parsing is pure functions on XML (defusedxml — NETCONF payloads are
+  network-originated, so entity expansion is blocked at the parser).
+- duplex is not carried by ietf-interfaces state; it stays null over NETCONF.
+- Writes are not implemented over NETCONF in v0.3; SSH remains the write path.
+- Validated against a C9200L on IOS-XE 17.15.3 (netconf-yang on port 830).
+  The device needs `netconf-yang` + `netconf ssh` configured, and port 830
+  reachable (control-plane ACLs can silently block it).
+```
+
+---
+
 ## 26. UI Relationship
 
 The device inventory and task views represented in:
