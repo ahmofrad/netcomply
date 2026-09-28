@@ -664,12 +664,23 @@ Writes (added after live read validation):
   address.create / address.delete — CMDB POST/DELETE on firewall/address
     (type ipmask; CIDR params are normalized to FortiOS "ip netmask" form).
     Both verified by re-reading the object.
+  firewall.policy.create / delete / set_status — CMDB on firewall/policy.
+    Risk design (validated on the lab 1800F):
+    * CMDB-created policies land at the END of the rule list (before the
+      implicit deny) — they cannot shadow existing rules until an operator
+      reorders them. Reordering (action=move) is intentionally unsupported.
+    * New policies default to status=disable; enabling is a separate,
+      explicitly approved action.
+    * The planner blocks any policy naming the management interface (the one
+      holding the device's management IP) in srcintf/dstintf.
+    * Names are the identity: same name + same fields = NO_CHANGE; same name
+      with different fields = BLOCKED (POLICY_CONFLICT); delete/set_status
+      with multiple same-name matches = BLOCKED (ambiguous).
   All writes flow through the standard plan → approval → fresh pre-check →
   execute → verify path; idempotency via CMDB readback.
 
-Not supported yet: cli.show, device.get_config, device.get_users, and any
-firewall policy/route changes (no SSH transport; policy writes need their own
-risk design).
+Not supported yet: cli.show, device.get_users, firewall policy REORDERING,
+policy edits in place (create+delete only), and route changes.
 
 Security notes:
 - TOFU host-key enrollment is SSH-only; REST connections skip it

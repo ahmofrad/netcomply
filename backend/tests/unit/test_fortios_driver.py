@@ -450,3 +450,108 @@ async def test_get_config_returns_backup_text():
     config = await driver.get_config("running")
     assert config.startswith("#config-version=FG180F-7.2.13")
     assert "config system global" in config
+
+
+# ------------------------------------------------------------ policy writes
+
+
+def _policy_row(**over) -> dict:
+    row = {
+        "policyid": 42,
+        "name": "NETCOMPLY-TEST",
+        "status": "disable",
+        "action": "deny",
+        "srcintf": [{"name": "port40"}],
+        "dstintf": [{"name": "port39"}],
+        "srcaddr": [{"name": "all"}],
+        "dstaddr": [{"name": "all"}],
+        "service": [{"name": "ALL"}],
+        "schedule": "always",
+        "nat": "disable",
+        "logtraffic": "disable",
+    }
+    row.update(over)
+    return row
+
+
+@pytest.mark.asyncio
+async def test_create_policy_posts_normalized_body():
+    calls: list[tuple[str, str, dict | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json as _json
+
+        if request.method == "POST" and request.url.path == "/api/v2/cmdb/firewall/policy":
+            calls.append(("POST", request.url.path, _json.loads(request.content)))
+            return httpx.Response(200, json={"status": "success", "results": {}})
+        if request.url.path == "/api/v2/cmdb/firewall/policy":
+            return httpx.Response(200, json={"status": "success", "results": [_policy_row()]})
+        return httpx.Response(200, json=_STATUS)
+
+    driver = FortiOSDriver(transport=httpx.MockTransport(handler))
+    driver._client = httpx.AsyncClient(
+        base_url="https://192.0.2.10:443", transport=httpx.MockTransport(handler), verify=False
+    )
+    policy_id = await driver.create_firewall_policy(
+        {
+            "name": "NETCOMPLY-TEST",
+            "action": "deny",
+            "status": "disable",
+            "src_interfaces": ["port40"],
+            "dst_interfaces": ["port39"],
+            "src_addresses": ["all"],
+            "dst_addresses": ["all"],
+            "services": ["ALL"],
+        }
+    )
+    assert policy_id == 42
+    body = calls[0][2]
+    assert body is not None
+    assert body["status"] == "disable"  # disabled by default
+    assert body["srcintf"] == [{"name": "port40"}]
+    assert body["service"] == [{"name": "ALL"}]
+    assert "policyid" not in body  # assigned by the device
+
+
+@pytest.mark.asyncio
+async def test_policy_delete_and_set_status():
+    calls: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path))
+        return httpx.Response(200, json={"status": "success", "results": {}})
+
+    driver = FortiOSDriver(transport=httpx.MockTransport(handler))
+    driver._client = httpx.AsyncClient(
+        base_url="https://192.0.2.10:443", transport=httpx.MockTransport(handler), verify=False
+    )
+    await driver.delete_firewall_policy(42)
+    await driver.set_firewall_policy_status(42, True)
+    assert calls[0] == ("DELETE", "/api/v2/cmdb/firewall/policy/42")
+    assert calls[1] == ("PUT", "/api/v2/cmdb/firewall/policy/42")
+
+
+def test_policy_core_compare_is_order_insensitive():
+    a = _policy_row()
+    b = _policy_row()
+    b["srcaddr"] = [{"name": "all"}]
+    assert FortiOSDriver._policy_core(a) == FortiOSDriver._policy_core(b)
+    b["action"] = "accept"
+    assert FortiOSDriver._policy_core(a) != FortiOSDriver._policy_core(b)
+
+
+@pytest.mark.asyncio
+async def test_find_interface_by_ip():
+    driver = await _open(
+        {
+            "/api/v2/cmdb/system/interface": {
+                "status": "success",
+                "results": [
+                    {"name": "wan1", "ip": "172.31.1.1 255.255.255.0"},
+                    {"name": "port40", "ip": "0.0.0.0 0.0.0.0"},
+                ],
+            }
+        }
+    )
+    assert await driver.find_interface_by_ip("172.31.1.1") == "wan1"
+    assert await driver.find_interface_by_ip("10.0.0.9") is None

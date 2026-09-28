@@ -612,6 +612,96 @@ class ExecutionEngine:
                         "Address object still exists after delete.",
                     )
                     return "failed"
+            elif capability in {
+                "firewall.policy.create",
+                "firewall.policy.delete",
+                "firewall.policy.set_status",
+            }:
+                from app.devices.fortios.driver import FortiOSDriver
+
+                name = str(item.resource_id)
+                policies = (
+                    await driver.get_firewall_policies()
+                    if hasattr(driver, "get_firewall_policies")
+                    else []
+                )
+                matches = [p for p in policies if p.get("name") == name]
+                if capability == "firewall.policy.create":
+                    if matches and FortiOSDriver._policy_core(matches[0]) == (
+                        FortiOSDriver._policy_core(
+                            {
+                                "action": params.get("action"),
+                                "src_interfaces": params.get("src_interfaces", []),
+                                "dst_interfaces": params.get("dst_interfaces", []),
+                                "src_addresses": params.get("src_addresses", []),
+                                "dst_addresses": params.get("dst_addresses", []),
+                                "services": params.get("services", []),
+                            }
+                        )
+                    ):
+                        item.status = ChangeItemStatus.NO_CHANGE.value
+                        await self.session.flush()
+                        return "verified"
+                    await self._snapshot(
+                        task, execution, device, item, "PRE_CHANGE", {"existing": None}
+                    )
+                    await driver.create_firewall_policy(params)
+                    await self._step(
+                        execution,
+                        device.id,
+                        item.id,
+                        ExecutionStepStage.EXECUTION,
+                        ExecutionStepStatus.SUCCESS,
+                    )
+                    after = await driver.get_firewall_policies()
+                    if not any(p.get("name") == name for p in after):
+                        await self._fail_item(
+                            task,
+                            execution,
+                            item,
+                            "VERIFICATION_FAILED",
+                            "Policy not present after create.",
+                        )
+                        return "failed"
+                else:
+                    if not matches:
+                        item.status = ChangeItemStatus.NO_CHANGE.value
+                        await self.session.flush()
+                        return "verified"
+                    target = matches[0]
+                    await self._snapshot(
+                        task, execution, device, item, "PRE_CHANGE", {"existing": target}
+                    )
+                    if capability == "firewall.policy.delete":
+                        await driver.delete_firewall_policy(int(target["policy_id"]))
+                    else:  # set_status
+                        await driver.set_firewall_policy_status(
+                            int(target["policy_id"]), params.get("status") == "enable"
+                        )
+                    await self._step(
+                        execution,
+                        device.id,
+                        item.id,
+                        ExecutionStepStage.EXECUTION,
+                        ExecutionStepStatus.SUCCESS,
+                    )
+                    after = await driver.get_firewall_policies()
+                    after_match = next((p for p in after if p.get("name") == name), None)
+                    ok = (
+                        after_match is None
+                        if capability == "firewall.policy.delete"
+                        else after_match is not None
+                        and after_match.get("status") == params.get("status")
+                    )
+                    if not ok:
+                        await self._fail_item(
+                            task,
+                            execution,
+                            item,
+                            "VERIFICATION_FAILED",
+                            "Policy state does not match the requested change.",
+                        )
+                        return "failed"
             elif capability in {"span.add", "span.remove"}:
                 session_id = int(params.get("session", item.resource_id))
                 existing = await driver.get_span_sessions()

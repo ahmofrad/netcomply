@@ -278,6 +278,39 @@ class AddressDeleteParams(BaseModel):
     name: str = Field(min_length=1, max_length=79)
 
 
+class FirewallPolicyCreateParams(BaseModel):
+    """New policies land at the END of the rule list (before implicit deny)
+    and are disabled unless explicitly enabled — they cannot shadow or disrupt
+    existing traffic paths until an operator reorders/enables them."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=79, pattern=r"^[A-Za-z0-9_\-\. ]+$")
+    src_interfaces: list[str] = Field(min_length=1, max_length=16)
+    dst_interfaces: list[str] = Field(min_length=1, max_length=16)
+    src_addresses: list[str] = Field(min_length=1, max_length=64)
+    dst_addresses: list[str] = Field(min_length=1, max_length=64)
+    services: list[str] = Field(min_length=1, max_length=64)
+    action: Literal["accept", "deny"]
+    status: Literal["enable", "disable"] = "disable"  # safe default
+    nat: bool = False
+    log_traffic: Literal["disable", "all", "utm"] = "disable"
+    comment: str | None = Field(default=None, max_length=255)
+
+
+class FirewallPolicyNameParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=79)
+
+
+class FirewallPolicySetStatusParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=79)
+    status: Literal["enable", "disable"]
+
+
 @dataclass(frozen=True)
 class Capability:
     name: str
@@ -1027,3 +1060,44 @@ register(
         supported_platforms=frozenset({"fortios"}),
     )
 )
+
+# FortiOS firewall policy writes (v0.2). Risk design: CMDB-created policies
+# land at the END of the rule list (before the implicit deny) and default to
+# disabled, so they cannot shadow or disrupt existing traffic until an
+# operator reorders/enables them. Reordering is intentionally not supported.
+_FW_POLICY_SPECS: list[tuple[str, str, RiskLevel, type[BaseModel]]] = [
+    (
+        "firewall.policy.create",
+        "Create a firewall policy (bottom of the rule list, disabled by default).",
+        RiskLevel.HIGH,
+        FirewallPolicyCreateParams,
+    ),
+    (
+        "firewall.policy.delete",
+        "Delete a firewall policy by name.",
+        RiskLevel.HIGH,
+        FirewallPolicyNameParams,
+    ),
+    (
+        "firewall.policy.set_status",
+        "Enable or disable a firewall policy by name.",
+        RiskLevel.HIGH,
+        FirewallPolicySetStatusParams,
+    ),
+]
+
+for _name, _desc, _risk, _params in _FW_POLICY_SPECS:
+    register(
+        Capability(
+            name=_name,
+            version="1.0",
+            description=_desc,
+            operation_type="change",
+            access="write",
+            risk=_risk,
+            permission=_name,
+            parameters_model=_params,
+            approval_required=True,
+            supported_platforms=frozenset({"fortios"}),
+        )
+    )

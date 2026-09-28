@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.service import AuditService
+from app.capabilities.registry import get as registry_get
 from app.core.config import get_settings
 from app.core.enums import AuditEventType, ChangeItemStatus, ChangePlanStatus
 from app.core.errors import NetcomplyError
@@ -27,6 +29,18 @@ from app.safety.interface_safety import evaluate_interface_shutdown
 from app.safety.risk import assess_plan, assess_shutdown_item
 
 log = get_logger(__name__)
+
+
+def _policy_params_as_row(params: dict) -> dict:
+    """Shape create-params like a normalized policy row for _policy_core."""
+    return {
+        "action": params.get("action"),
+        "src_interfaces": params.get("src_interfaces", []),
+        "dst_interfaces": params.get("dst_interfaces", []),
+        "src_addresses": params.get("src_addresses", []),
+        "dst_addresses": params.get("dst_addresses", []),
+        "services": params.get("services", []),
+    }
 
 
 class PlanningService:
@@ -106,6 +120,32 @@ class PlanningService:
     async def _plan_action(
         self, plan: ChangePlan, task: Task, device: Device, action: TaskAction
     ) -> list[ChangeItem]:
+        # Platform gate (deterministic): a capability unsupported on this
+        # device platform plans as BLOCKED, never as a deferred execution error.
+        capability = registry_get(action.capability_name)
+        if device.platform.lower() not in capability.supported_platforms:
+            return [
+                self._item(
+                    plan,
+                    task,
+                    device,
+                    action,
+                    "device",
+                    device.hostname,
+                    None,
+                    action.parameters_json,
+                    ChangeItemStatus.BLOCKED.value,
+                    f"Capability {action.capability_name} is not supported on platform "
+                    f"{device.platform}.",
+                    [
+                        {
+                            "name": "platform_supported",
+                            "status": "FAIL",
+                        }
+                    ],
+                    risk=capability.risk.value,
+                )
+            ]
         if action.capability_name in {
             "interface.shutdown",
             "interface.no_shutdown",
@@ -149,6 +189,12 @@ class PlanningService:
             return await self._plan_service_set(plan, task, device, action)
         if action.capability_name in {"address.create", "address.delete"}:
             return await self._plan_address(plan, task, device, action)
+        if action.capability_name in {
+            "firewall.policy.create",
+            "firewall.policy.delete",
+            "firewall.policy.set_status",
+        }:
+            return await self._plan_firewall_policy(plan, task, device, action)
         raise NetcomplyError(
             f"No planner for capability {action.capability_name}.",
             details={"capability": action.capability_name},
@@ -542,6 +588,147 @@ class PlanningService:
                     }
                 ],
                 risk="HIGH" if capability == "address.delete" else "MEDIUM",
+            )
+        ]
+
+    async def _plan_firewall_policy(
+        self, plan: ChangePlan, task: Task, device: Device, action: TaskAction
+    ) -> list[ChangeItem]:
+        """FortiOS policy writes: device-scope, with two extra guards beyond
+        the standard protected check:
+        1. the policy must not name the interface carrying our management
+           session (srcintf/dstintf), and
+        2. name collisions must resolve to a deterministic outcome
+           (identical fields → NO_CHANGE; different fields → BLOCKED).
+        """
+        from app.devices.fortios.driver import FortiOSDriver
+
+        capability = action.capability_name
+        params = action.parameters_json
+        name = params.get("name", "")
+
+        existing: list[dict] = []
+        mgmt_interface: str | None = None
+        collect_error: NetcomplyError | None = None
+        try:
+            driver, _ = await open_device_driver(self.session, device)
+            try:
+                if isinstance(driver, FortiOSDriver):
+                    existing = await driver.find_policies_by_name(name)
+                    mgmt_interface = await driver.find_interface_by_ip(str(device.management_ip))
+            finally:
+                await driver.close()
+        except NetcomplyError as exc:
+            collect_error = exc
+
+        blocked: list[str] = []
+        prechecks: list[dict[str, Any]] = []
+        if collect_error is not None:
+            blocked.append(f"device_unreachable: {collect_error.code.value}")
+        if device.protected:
+            blocked.append(
+                f"Device '{device.hostname}' is protected"
+                + (f" ({device.protected_reason})." if device.protected_reason else ".")
+            )
+        prechecks.append(
+            {"name": "device_not_protected", "status": "FAIL" if device.protected else "PASS"}
+        )
+
+        # Management-plane guard: never let a policy reference the interface
+        # our own management session rides on.
+        named_interfaces = set(params.get("src_interfaces", [])) | set(
+            params.get("dst_interfaces", [])
+        )
+        if mgmt_interface and mgmt_interface in named_interfaces:
+            blocked.append(
+                f"Policy references the management interface '{mgmt_interface}' "
+                f"(holds {device.management_ip})."
+            )
+            prechecks.append({"name": "management_interface_untouched", "status": "FAIL"})
+        else:
+            prechecks.append({"name": "management_interface_untouched", "status": "PASS"})
+
+        if capability == "firewall.policy.create":
+            if len(existing) > 1:
+                blocked.append(f"Multiple policies named '{name}' exist (ambiguous).")
+            elif existing:
+                same = FortiOSDriver._policy_core(existing[0]) == FortiOSDriver._policy_core(
+                    _policy_params_as_row(params)
+                )
+                if same:
+                    return [
+                        self._item(
+                            plan,
+                            task,
+                            device,
+                            action,
+                            "firewall_policy",
+                            name,
+                            existing[0],
+                            params,
+                            ChangeItemStatus.NO_CHANGE.value,
+                            "An identical policy with this name already exists.",
+                            prechecks,
+                        )
+                    ]
+                blocked.append(
+                    f"A policy named '{name}' exists with different fields (POLICY_CONFLICT)."
+                )
+        else:  # delete / set_status
+            if not existing and collect_error is None:
+                return [
+                    self._item(
+                        plan,
+                        task,
+                        device,
+                        action,
+                        "firewall_policy",
+                        name,
+                        None,
+                        {"absent": True} if capability == "firewall.policy.delete" else params,
+                        ChangeItemStatus.NO_CHANGE.value,
+                        "No policy with this name exists.",
+                        prechecks,
+                    )
+                ]
+            if len(existing) > 1:
+                blocked.append(f"Multiple policies named '{name}' exist (ambiguous).")
+            elif existing and capability == "firewall.policy.set_status":
+                current_status = "enable" if existing[0].get("status") == "enable" else "disable"
+                if current_status == params.get("status"):
+                    return [
+                        self._item(
+                            plan,
+                            task,
+                            device,
+                            action,
+                            "firewall_policy",
+                            name,
+                            existing[0],
+                            params,
+                            ChangeItemStatus.NO_CHANGE.value,
+                            "Policy already has the requested status.",
+                            prechecks,
+                        )
+                    ]
+
+        status = ChangeItemStatus.BLOCKED.value if blocked else ChangeItemStatus.PLANNED.value
+        before = existing[0] if existing else None
+        proposed = params if capability != "firewall.policy.delete" else {"absent": True}
+        return [
+            self._item(
+                plan,
+                task,
+                device,
+                action,
+                "firewall_policy",
+                name,
+                before,
+                proposed,
+                status,
+                " ".join(blocked) or (task.original_prompt or "Requested change"),
+                prechecks,
+                risk="HIGH",
             )
         ]
 

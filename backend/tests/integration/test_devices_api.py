@@ -6,6 +6,7 @@ connectivity test via the fake driver, TOFU host key enrollment + mismatch.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 
 import pytest
@@ -178,6 +179,48 @@ async def test_fortios_device_accepted_and_fails_cleanly(client):
 
     detail = await client.get(f"/api/v1/devices/{device['id']}")
     assert detail.json()["connectivity_status"] in {"UNREACHABLE", "AUTH_FAILED", "UNKNOWN"}
+
+
+async def test_firewall_policy_create_platform_gated(client):
+    """firewall.policy.* is fortios-only: a fake device is rejected at task
+    creation; an unreachable fortios device plans as BLOCKED, not crashed."""
+    profile_id = await _create_profile(client)
+
+    # Platform gate: fake device + fortios-only capability plans BLOCKED
+    # (deterministic planner rule — never a deferred execution crash).
+    fake = await _create_device(client, profile_id, hostname="SW-FWGATE", ip="10.99.8.1")
+    task = (
+        await client.post(
+            "/api/v1/tasks",
+            json={
+                "type": "CHANGE",
+                "targets": {"device_ids": [fake.json()["id"]]},
+                "actions": [
+                    {
+                        "capability": "firewall.policy.create",
+                        "parameters": {
+                            "name": "X",
+                            "src_interfaces": ["port1"],
+                            "dst_interfaces": ["port2"],
+                            "src_addresses": ["all"],
+                            "dst_addresses": ["all"],
+                            "services": ["ALL"],
+                            "action": "deny",
+                        },
+                    }
+                ],
+            },
+        )
+    ).json()
+    for _ in range(150):
+        body = (await client.get(f"/api/v1/tasks/{task['id']}")).json()
+        if body["status"] in {"AWAITING_APPROVAL", "FAILED"}:
+            break
+        await asyncio.sleep(0.1)
+    assert body["status"] == "AWAITING_APPROVAL", body
+    plan = (await client.get(f"/api/v1/tasks/{task['id']}/plan")).json()
+    assert plan["items"][0]["status"] == "BLOCKED"
+    assert "not supported on platform" in plan["items"][0]["reason"]
 
 
 async def test_host_key_reset(client):

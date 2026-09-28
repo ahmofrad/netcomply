@@ -93,8 +93,10 @@ async def client(migrated_db, monkeypatch):
     from app.core.seed import run_seeds
     from app.execution.runner import get_runner, reset_runner
     from app.main import create_app
+    from app.topology.service import clear_topology_cache
 
     reset_rate_limits()  # in-memory limiter is per-process; isolate tests
+    clear_topology_cache()  # process-global graph cache must not leak across tests
     reset_runner()
     runner = get_runner()
     await runner.start()

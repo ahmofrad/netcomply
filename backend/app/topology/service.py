@@ -153,3 +153,9 @@ class TopologyService:
 
 
 _cache: dict[str, TopologyGraph] = {}
+
+
+def clear_topology_cache() -> None:
+    """Test hook: the cache is process-global; the client fixture resets it so
+    one test's graph cannot leak into another's."""
+    _cache.clear()

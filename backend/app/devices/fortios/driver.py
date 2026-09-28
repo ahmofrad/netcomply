@@ -53,6 +53,9 @@ class FortiOSDriver:
         "firewall.policy.list",
         "config.backup",
         "device.get_config",
+        "firewall.policy.create",
+        "firewall.policy.delete",
+        "firewall.policy.set_status",
         "interface.shutdown",
         "interface.no_shutdown",
         "interface.set_description",
@@ -342,6 +345,77 @@ class FortiOSDriver:
         if isinstance(results, list) and results:
             return results[0]
         return results if isinstance(results, dict) and results else None
+
+    # ------------------------------------------------- firewall policy writes
+
+    @staticmethod
+    def _policy_core(policy: dict[str, Any]) -> dict[str, Any]:
+        """The fields that define a policy's behavior (name-keyed compare)."""
+        return {
+            "action": policy.get("action"),
+            "src_interfaces": sorted(policy.get("src_interfaces", [])),
+            "dst_interfaces": sorted(policy.get("dst_interfaces", [])),
+            "src_addresses": sorted(policy.get("src_addresses", [])),
+            "dst_addresses": sorted(policy.get("dst_addresses", [])),
+            "services": sorted(policy.get("services", [])),
+        }
+
+    async def find_policies_by_name(self, name: str) -> list[dict[str, Any]]:
+        return [p for p in await self.get_firewall_policies() if p.get("name") == name]
+
+    async def get_policy_by_id(self, policy_id: int) -> dict[str, Any] | None:
+        for p in await self.get_firewall_policies():
+            if p.get("policy_id") == policy_id:
+                return p
+        return None
+
+    async def create_firewall_policy(self, params: dict[str, Any]) -> int:
+        """Create a policy. FortiOS appends CMDB-created policies at the END of
+        the rule list (before the implicit deny) — they cannot shadow existing
+        rules until an operator reorders them. Returns the new policyid."""
+
+        def objects(names: list[str]) -> list[dict[str, str]]:
+            return [{"name": n} for n in names]
+
+        body = {
+            "name": params["name"],
+            "status": params.get("status", "disable"),
+            "action": params["action"],
+            "srcintf": objects(params["src_interfaces"]),
+            "dstintf": objects(params["dst_interfaces"]),
+            "srcaddr": objects(params["src_addresses"]),
+            "dstaddr": objects(params["dst_addresses"]),
+            "service": objects(params["services"]),
+            "schedule": params.get("schedule", "always"),
+            "nat": "enable" if params.get("nat") else "disable",
+            "logtraffic": params.get("log_traffic", "disable"),
+        }
+        if params.get("comment"):
+            body["comments"] = params["comment"]
+        await self._request("POST", "/api/v2/cmdb/firewall/policy", json=body)
+        # policyid is assigned by the device; read it back via the name.
+        created = await self.find_policies_by_name(params["name"])
+        if not created:
+            raise ParsingFailedError("Firewall policy not present after create.")
+        return int(created[-1]["policy_id"])
+
+    async def delete_firewall_policy(self, policy_id: int) -> None:
+        await self._request("DELETE", f"/api/v2/cmdb/firewall/policy/{policy_id}")
+
+    async def set_firewall_policy_status(self, policy_id: int, enabled: bool) -> None:
+        await self._request(
+            "PUT",
+            f"/api/v2/cmdb/firewall/policy/{policy_id}",
+            json={"status": "enable" if enabled else "disable"},
+        )
+
+    async def find_interface_by_ip(self, ip: str) -> str | None:
+        """Name of the interface holding this management IP (mgmt-plane guard)."""
+        rows = await self._get("/api/v2/cmdb/system/interface")
+        for row in rows:
+            if str(row.get("ip", "")).split()[0] == ip:
+                return row.get("name")
+        return None
 
     # ---------------------------------------------------------------- http
 

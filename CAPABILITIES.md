@@ -712,6 +712,8 @@ A capability is only usable when the target driver declares support.
 | interface.shutdown / no_shutdown | ✅ | ✅ | Later |
 | interface.set_description | ✅ | ✅ | Later |
 | address.create / address.delete | ❌ | ✅ (firewall address objects) | Later |
+| firewall.policy.list | ❌ | ✅ | Later |
+| firewall.policy.create / delete / set_status | ❌ | ✅ (bottom-of-list, disabled-by-default, no reordering) | Later |
 | cli.show | ✅ | ❌ (no SSH transport) | Later |
 | all other capabilities | ✅ | ❌ | Later |
 
