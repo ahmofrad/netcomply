@@ -128,3 +128,75 @@ def test_parse_interfaces_without_config_still_works():
     interfaces = parse_restconf_interfaces(_STATE, {"Cisco-IOS-XE-native:interface": {}})
     assert len(interfaces) == 3
     assert interfaces[0].mode is None
+
+
+# ------------------------------------------------------------ HTTP layer
+
+import httpx  # noqa: E402
+
+from app.core.errors import (  # noqa: E402
+    AuthenticationFailedError,
+    DeviceUnreachableError,
+    ParsingFailedError,
+)
+from app.devices.base.driver import ConnectionTarget  # noqa: E402
+from app.devices.cisco_ios.restconf_driver import RestconfIOSXEDriver  # noqa: E402
+
+
+def _target() -> ConnectionTarget:
+    return ConnectionTarget(
+        host="192.0.2.20", port=443, platform="iosxe", device_id="d1", hostname="SW-X"
+    )
+
+
+def _secret() -> object:
+    from types import SimpleNamespace
+
+    return SimpleNamespace(username="alireza", password="lab", enable_secret=None)
+
+
+@pytest.mark.asyncio
+async def test_open_and_facts_over_mock():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/hostname"):
+            return httpx.Response(200, json={"Cisco-IOS-XE-native:hostname": "SW-X"})
+        if request.url.path.endswith("/version"):
+            return httpx.Response(200, json={"Cisco-IOS-XE-native:version": "17.15"})
+        return httpx.Response(404, json={})
+
+    driver = RestconfIOSXEDriver(transport=httpx.MockTransport(handler))
+    await driver.open(_target(), _secret())
+    facts = await driver.get_facts()
+    assert facts.hostname == "SW-X"
+    assert facts.os_version == "17.15"
+    await driver.close()
+
+
+@pytest.mark.asyncio
+async def test_401_maps_to_auth_failed():
+    driver = RestconfIOSXEDriver(
+        transport=httpx.MockTransport(lambda request: httpx.Response(401, json={}))
+    )
+    with pytest.raises(AuthenticationFailedError):
+        await driver.open(_target(), _secret())
+
+
+@pytest.mark.asyncio
+async def test_unreachable_maps_cleanly():
+    driver = RestconfIOSXEDriver(
+        transport=httpx.MockTransport(
+            lambda request: (_ for _ in ()).throw(httpx.ConnectError("x"))
+        )
+    )
+    with pytest.raises(DeviceUnreachableError):
+        await driver.open(_target(), _secret())
+
+
+@pytest.mark.asyncio
+async def test_non_json_maps_to_parse_error():
+    # A non-JSON reply fails the open() probe with ParsingFailedError.
+    driver = RestconfIOSXEDriver(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, text="<html>"))
+    )
+    with pytest.raises(ParsingFailedError):
+        await driver.open(_target(), _secret())
