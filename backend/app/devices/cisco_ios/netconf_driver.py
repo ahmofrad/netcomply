@@ -30,9 +30,7 @@ from app.devices.base.names import interfaces_equal
 _NATIVE = "http://cisco.com/ns/yang/Cisco-IOS-XE-native"
 _IETF_IF = "urn:ietf:params:xml:ns:yang:ietf-interfaces"
 
-_FACTS_FILTER = (
-    f"<native xmlns='{_NATIVE}'><hostname/><version/></native>"
-)
+_FACTS_FILTER = f"<native xmlns='{_NATIVE}'><hostname/><version/></native>"
 _IFACE_STATE_FILTER = (
     f"<interfaces-state xmlns='{_IETF_IF}'>"
     "<interface><name/><admin-status/><oper-status/><speed/></interface>"
@@ -164,9 +162,7 @@ def _parse_switchport(switchport_config: ET.Element, entry: dict[str, Any]) -> N
                     if _local(trunk_el.tag) == "native":
                         for native_el in trunk_el:
                             if _local(native_el.tag) == "vlan":
-                                entry["native_vlan"] = int(
-                                    (native_el.text or "0").strip() or 0
-                                )
+                                entry["native_vlan"] = int((native_el.text or "0").strip() or 0)
 
 
 class NetconfIOSXEDriver:
@@ -254,8 +250,9 @@ class NetconfIOSXEDriver:
         return parse_netconf_facts(await self._get(_FACTS_FILTER))
 
     async def list_interfaces(self, filters: dict[str, Any] | None = None) -> list[InterfaceState]:
-        state_xml, config_xml = await self._get(_IFACE_STATE_FILTER), await self._get(
-            _IFACE_CONFIG_FILTER
+        state_xml, config_xml = (
+            await self._get(_IFACE_STATE_FILTER),
+            await self._get(_IFACE_CONFIG_FILTER),
         )
         interfaces = parse_netconf_interfaces(state_xml, config_xml)
         if not filters:

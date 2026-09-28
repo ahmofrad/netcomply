@@ -105,7 +105,9 @@ def test_parse_facts_missing_hostname_raises():
     from app.core.errors import ParsingFailedError
 
     with pytest.raises(ParsingFailedError):
-        parse_netconf_facts('<rpc-reply><data><native xmlns="http://cisco.com/ns/yang/Cisco-IOS-XE-native"><version>17.15</version></native></data></rpc-reply>')
+        parse_netconf_facts(
+            '<rpc-reply><data><native xmlns="http://cisco.com/ns/yang/Cisco-IOS-XE-native"><version>17.15</version></native></data></rpc-reply>'
+        )
 
 
 def test_parse_interfaces_merges_state_and_config():
