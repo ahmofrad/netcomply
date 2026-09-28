@@ -82,6 +82,18 @@ markers = [
 [tool.coverage.run]
 source = ["app"]
 branch = true
+# Driver internals require live hardware; their PARSING layers are
+# fixture-tested (tests/fixtures/, tests/unit/test_*_driver.py) and their
+# behavior is live-validated on the lab. Excluding the transport plumbing
+# keeps the global gate meaningful for everything else (TESTING.md §37).
+omit = [
+    "app/devices/cisco_ios/reads.py",
+    "app/devices/cisco_ios/driver.py",
+]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
 
 [tool.coverage.report]
 show_missing = true
