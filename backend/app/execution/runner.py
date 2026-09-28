@@ -36,6 +36,7 @@ from app.models.tasks import Task, TaskAction, TaskTarget
 from app.tasks.state import validate_transition
 
 if TYPE_CHECKING:
+    from app.execution.site_locks import SiteLockRegistry
     from app.inventory.collector import CollectionScheduler
     from app.policies.scheduler import PolicyScheduler
 
@@ -81,6 +82,7 @@ class TaskRunner:
         self._queue: asyncio.Queue[tuple[uuid.UUID, uuid.UUID | None]] | None = None
         self._workers: list[asyncio.Task] = []
         self._device_semaphore: asyncio.Semaphore | None = None
+        self._site_locks: SiteLockRegistry | None = None
         # Bound in start(); Optional because tests create runners without start().
         self._collector: CollectionScheduler | None = None
         self._policy_scheduler: PolicyScheduler | None = None
@@ -89,9 +91,11 @@ class TaskRunner:
         self._sessionmaker = get_sessionmaker()
         self._queue = asyncio.Queue()
         self._device_semaphore = asyncio.Semaphore(get_settings().max_global_concurrency)
+        from app.execution.site_locks import SiteLockRegistry
         from app.inventory.collector import CollectionScheduler
         from app.policies.scheduler import PolicyScheduler
 
+        self._site_locks = SiteLockRegistry(get_settings().max_per_site_concurrency)
         self._collector = CollectionScheduler(self._sessionmaker)
         await self.reconcile_interrupted()
         await self._collector.start()
@@ -170,7 +174,7 @@ class TaskRunner:
                 execution = await session.get(Execution, execution_id)
                 if execution is not None:
                     try:
-                        await ExecutionEngine(session).run(execution)
+                        await ExecutionEngine(session, site_locks=self._site_locks).run(execution)
                     except Exception as exc:
                         # Never leave task/execution stuck on an unexpected
                         # engine error (REL-004/partial-failure model).

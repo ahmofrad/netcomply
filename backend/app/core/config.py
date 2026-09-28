@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = 60
 
     max_global_concurrency: int = 10
+    max_per_site_concurrency: int = 1  # write executions per site at a time
     write_plan_ttl_minutes: int = 30
     device_lock_ttl_seconds: int = 300
 

@@ -37,9 +37,19 @@ jobs:
       - name: Migrations from empty DB (integration env)
         # Integration tests run Alembic against a real PostgreSQL container
         # via testcontainers (TESTING.md §14-§15). Docker is available on
-        # ubuntu-latest runners.
-        run: python -m pytest tests -q
+        # ubuntu-latest runners. Coverage is measured here and gated at the
+        # current level (§37: no blind global chase — the safety core is at
+        # 100%; driver internals need hardware and are fixture-covered).
+        run: python -m pytest tests -q --cov=app --cov-report=term --cov-report=xml:coverage.xml --cov-fail-under=79
         timeout-minutes: 15
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage
+          path: backend/coverage.xml
+          if-no-files-found: ignore
 
   frontend:
     runs-on: ubuntu-latest

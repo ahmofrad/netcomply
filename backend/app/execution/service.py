@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.audit.service import AuditService
+from app.core.config import get_settings
 from app.core.enums import (
     AuditEventType,
     ChangeItemStatus,
@@ -43,10 +44,15 @@ log = get_logger(__name__)
 
 
 class ExecutionEngine:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, *, site_locks=None) -> None:
         self.session = session
         self.audit = AuditService(session)
         self.locks = DeviceLockService(session)
+        # Shared across executions in this process (None-safe default for
+        # tests constructing the engine directly).
+        from app.execution.site_locks import SiteLockRegistry
+
+        self._site_locks = site_locks or SiteLockRegistry(get_settings().max_per_site_concurrency)
         self._sequence = 0
 
     async def run(self, execution: Execution) -> None:
@@ -135,43 +141,47 @@ class ExecutionEngine:
             execution_id=execution.id,
             device_id=device_id,
         )
-        try:
+        # Per-site write concurrency (TESTING.md §31): serialize writers that
+        # share a failure domain across concurrent executions.
+        site_sem = self._site_locks.for_site(device.site)
+        async with site_sem:
             try:
-                log.info("execution_device_connect", device_id=str(device_id))
-                driver, _ = await open_device_driver(self.session, device)
-            except NetcomplyError as exc:
-                for item in items:
-                    await self._fail_item(task, execution, item, exc.code.value, exc.message)
-                    outcome["failed"] += 1
-                return outcome
+                try:
+                    log.info("execution_device_connect", device_id=str(device_id))
+                    driver, _ = await open_device_driver(self.session, device)
+                except NetcomplyError as exc:
+                    for item in items:
+                        await self._fail_item(task, execution, item, exc.code.value, exc.message)
+                        outcome["failed"] += 1
+                    return outcome
 
-            try:
-                await self._step(
-                    execution,
-                    device_id,
-                    None,
-                    ExecutionStepStage.CONNECT,
-                    ExecutionStepStatus.SUCCESS,
-                )
-                for item in items:
-                    if await self._cancel_requested(task):
-                        item.status = ChangeItemStatus.SKIPPED.value
-                        outcome["skipped"] += 1
-                        continue
-                    result = await self._run_item(task, execution, device, driver, item)
-                    outcome[result] += 1
-                    await self.session.commit()
+                try:
+                    await self._step(
+                        execution,
+                        device_id,
+                        None,
+                        ExecutionStepStage.CONNECT,
+                        ExecutionStepStatus.SUCCESS,
+                    )
+                    for item in items:
+                        if await self._cancel_requested(task):
+                            item.status = ChangeItemStatus.SKIPPED.value
+                            outcome["skipped"] += 1
+                            continue
+                        result = await self._run_item(task, execution, device, driver, item)
+                        outcome[result] += 1
+                        await self.session.commit()
+                finally:
+                    await driver.close()
+                    await self._step(
+                        execution,
+                        device_id,
+                        None,
+                        ExecutionStepStage.DISCONNECT,
+                        ExecutionStepStatus.SUCCESS,
+                    )
             finally:
-                await driver.close()
-                await self._step(
-                    execution,
-                    device_id,
-                    None,
-                    ExecutionStepStage.DISCONNECT,
-                    ExecutionStepStatus.SUCCESS,
-                )
-        finally:
-            await self.locks.release(device_id, execution.id)
+                await self.locks.release(device_id, execution.id)
 
         event = (
             AuditEventType.EXECUTION_DEVICE_SUCCEEDED

@@ -30,6 +30,7 @@ dev = [
     "ruff>=0.8",
     "mypy>=1.13",
     "bandit>=1.8",
+    "pytest-cov>=6",
     "types-passlib>=1.7",
     "testcontainers[postgres]>=4.8",
 ]
@@ -75,3 +76,14 @@ testpaths = ["tests"]
 markers = [
     "integration: tests requiring Docker/PostgreSQL (skipped when Docker is unavailable)",
 ]
+
+[tool.coverage.run]
+source = ["app"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+# Safety-critical floors (TESTING.md §37): these modules carry the write
+# pipeline; everything else is measured but not gated.
+# (Enforced in CI via --cov-fail-under only for the overall number.)

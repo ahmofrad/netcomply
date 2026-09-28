@@ -160,3 +160,60 @@ async def test_latency_smoke_bounds(client):
     )
     assert task.status_code == 201
     assert time.monotonic() - started < 5.0
+
+
+@pytest.mark.asyncio
+async def test_hundred_switch_read_batch(client):
+    """TESTING.md §30 batch shape: 100 switches, read-only interface
+    collection across all of them stays bounded and fully successful."""
+    # One profile for all 100 devices.
+    profile = await client.post(
+        "/api/v1/credential-profiles",
+        json={
+            "name": f"LS100 {uuid.uuid4().hex[:8]}",
+            "secret": {"username": "u", "password": "p"},
+        },
+    )
+    profile_id = profile.json()["id"]
+    suffix = uuid.uuid4().hex[:4]
+    device_ids = []
+    for i in range(100):
+        resp = await client.post(
+            "/api/v1/devices",
+            json={
+                "hostname": f"SW-B100-{suffix}-{i:03d}",
+                "management_ip": f"10.89.{next(_ips)}.{i % 250 + 1}",
+                "vendor": "fake",
+                "platform": "fake",
+                "device_type": "switch",
+                "site": "HQ",
+                "role": "access",
+                "credential_profile_id": profile_id,
+            },
+        )
+        assert resp.status_code == 201, resp.text
+        device_ids.append(resp.json()["id"])
+
+    started = time.monotonic()
+    task = (
+        await client.post(
+            "/api/v1/tasks",
+            json={
+                "type": "OBSERVE",
+                "targets": {"device_ids": device_ids},
+                "actions": [{"capability": "interface.list", "parameters": {}}],
+            },
+        )
+    ).json()
+    final = await _wait_task(
+        client, task["id"], {"SUCCESS", "PARTIAL", "FAILED"}, timeout_seconds=240
+    )
+    elapsed = time.monotonic() - started
+
+    assert final["status"] == "SUCCESS", final.get("error_message")
+    results = (await client.get(f"/api/v1/tasks/{task['id']}/results")).json()
+    assert results["summary"]["succeeded"] == 100
+    # Each fake device returns 48 interfaces → 4800 normalized rows through
+    # the pipeline. The bound is generous; it exists to catch pathological
+    # serialization, not to benchmark.
+    assert elapsed < 240.0, f"100-device read took {elapsed:.1f}s"
