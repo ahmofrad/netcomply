@@ -23,3 +23,8 @@ Thumbs.db
 *.egg-info/
 dist/
 build/
+
+# Coverage artifacts
+.coverage
+.coverage-report.json
+coverage.xml
