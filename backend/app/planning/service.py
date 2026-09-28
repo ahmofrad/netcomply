@@ -189,6 +189,8 @@ class PlanningService:
             return await self._plan_service_set(plan, task, device, action)
         if action.capability_name in {"address.create", "address.delete"}:
             return await self._plan_address(plan, task, device, action)
+        if action.capability_name in {"address_group.create", "address_group.delete"}:
+            return await self._plan_address_group(plan, task, device, action)
         if action.capability_name in {
             "firewall.policy.create",
             "firewall.policy.delete",
@@ -729,6 +731,123 @@ class PlanningService:
                 " ".join(blocked) or (task.original_prompt or "Requested change"),
                 prechecks,
                 risk="HIGH",
+            )
+        ]
+
+    async def _plan_address_group(
+        self, plan: ChangePlan, task: Task, device: Device, action: TaskAction
+    ) -> list[ChangeItem]:
+        """Address groups: device-scope; members must already exist."""
+        capability = action.capability_name
+        name = action.parameters_json.get("name", "")
+        members = [str(m) for m in action.parameters_json.get("members", [])]
+
+        existing: dict | None = None
+        missing_members: list[str] = []
+        collect_error: NetcomplyError | None = None
+        try:
+            driver, _ = await open_device_driver(self.session, device)
+            try:
+                existing = await driver.get_address_group(name)
+                if capability == "address_group.create":
+                    for member in members:
+                        if await driver.get_address(member) is None:
+                            missing_members.append(member)
+            finally:
+                await driver.close()
+        except NetcomplyError as exc:
+            collect_error = exc
+
+        blocked: list[str] = []
+        if collect_error is not None:
+            blocked.append(f"device_unreachable: {collect_error.code.value}")
+        if device.protected:
+            blocked.append(
+                f"Device '{device.hostname}' is protected"
+                + (f" ({device.protected_reason})." if device.protected_reason else ".")
+            )
+        if missing_members:
+            blocked.append(
+                "Address objects do not exist: " + ", ".join(sorted(missing_members)) + "."
+            )
+
+        if capability == "address_group.delete" and existing is None and collect_error is None:
+            return [
+                self._item(
+                    plan,
+                    task,
+                    device,
+                    action,
+                    "address_group",
+                    name,
+                    None,
+                    {"absent": True},
+                    ChangeItemStatus.NO_CHANGE.value,
+                    "Address group does not exist.",
+                    [],
+                )
+            ]
+        if capability == "address_group.create" and existing is not None:
+            current = sorted(
+                str(m.get("name")) for m in (existing.get("member") or []) if isinstance(m, dict)
+            )
+            if current == sorted(members):
+                return [
+                    self._item(
+                        plan,
+                        task,
+                        device,
+                        action,
+                        "address_group",
+                        name,
+                        {"members": current},
+                        action.parameters_json,
+                        ChangeItemStatus.NO_CHANGE.value,
+                        "Address group already exists with these members.",
+                        [],
+                    )
+                ]
+            blocked.append(f"Address group '{name}' exists with different members.")
+
+        status = ChangeItemStatus.BLOCKED.value if blocked else ChangeItemStatus.PLANNED.value
+        proposed = (
+            action.parameters_json if capability == "address_group.create" else {"absent": True}
+        )
+        return [
+            self._item(
+                plan,
+                task,
+                device,
+                action,
+                "address_group",
+                name,
+                (
+                    {
+                        "members": sorted(
+                            m.get("name")
+                            for m in (existing.get("member") or [])
+                            if isinstance(m, dict)
+                        )
+                    }
+                    if existing
+                    else None
+                ),
+                proposed,
+                status,
+                " ".join(blocked) or (task.original_prompt or "Requested change"),
+                [
+                    {
+                        "name": "device_not_protected",
+                        "status": "FAIL" if device.protected else "PASS",
+                    }
+                ]
+                + [
+                    {
+                        "name": "members_exist",
+                        "status": "FAIL" if missing_members else "PASS",
+                    }
+                ],
+                risk="HIGH" if capability == "address_group.delete" else "MEDIUM",
             )
         ]
 

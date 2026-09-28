@@ -555,3 +555,65 @@ async def test_find_interface_by_ip():
     )
     assert await driver.find_interface_by_ip("172.31.1.1") == "wan1"
     assert await driver.find_interface_by_ip("10.0.0.9") is None
+
+
+# -------------------------------------------------- address groups + TLS pin
+
+
+@pytest.mark.asyncio
+async def test_address_group_create_delete():
+    calls: list[tuple[str, str, dict | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json as _json
+
+        if request.method in {"POST", "DELETE"}:
+            body = _json.loads(request.content) if request.content else None
+            calls.append((request.method, request.url.path, body))
+            return httpx.Response(200, json={"status": "success", "results": {}})
+        return httpx.Response(200, json=_STATUS)
+
+    driver = FortiOSDriver(transport=httpx.MockTransport(handler))
+    driver._client = httpx.AsyncClient(
+        base_url="https://192.0.2.10:443", transport=httpx.MockTransport(handler), verify=False
+    )
+    await driver.create_address_group("TEST-GRP", ["NETCOMPLY-TEST", "OTHER"], comment="t")
+    assert calls[0][0] == "POST"
+    assert calls[0][1] == "/api/v2/cmdb/firewall/addrgrp"
+    assert calls[0][2] == {
+        "name": "TEST-GRP",
+        "member": [{"name": "NETCOMPLY-TEST"}, {"name": "OTHER"}],
+        "comment": "t",
+    }
+    await driver.delete_address_group("TEST-GRP")
+    assert calls[1] == ("DELETE", "/api/v2/cmdb/firewall/addrgrp/TEST-GRP", None)
+
+
+@pytest.mark.asyncio
+async def test_get_address_group_404_returns_none():
+    driver = FortiOSDriver(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(404, json={"status": "error", **_ENVELOPE})
+        )
+    )
+    driver._client = httpx.AsyncClient(
+        base_url="https://192.0.2.10:443",
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(404, json={"status": "error", **_ENVELOPE})
+        ),
+        verify=False,
+    )
+    assert await driver.get_address_group("NOPE") is None
+
+
+@pytest.mark.asyncio
+async def test_tls_fingerprint_returned_via_get_host_key():
+    """get_host_key returns the TLS peer cert fingerprint (TOFU pinning).
+    Against a MockTransport there's no TLS layer — assert None, not a crash."""
+    driver = FortiOSDriver(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, json=_STATUS))
+    )
+    await driver.open(_target(), _secret())
+    # MockTransport has no TLS peer cert → None (the caller treats as unknown).
+    assert await driver.get_host_key() is None
+    await driver.close()

@@ -77,6 +77,8 @@ class DeviceDriver(Protocol):
     # FortiOS REST driver (device-scope address objects).
     async def get_address(self, name: str) -> dict[str, Any] | None: ...
 
+    async def get_address_group(self, name: str) -> dict[str, Any] | None: ...
+
 
 class DriverRegistry:
     """Maps (vendor, platform, transport) to a driver factory. No guessing on

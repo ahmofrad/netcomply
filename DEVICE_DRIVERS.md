@@ -714,11 +714,20 @@ Notes:
 - Parsing is pure functions on XML (defusedxml — NETCONF payloads are
   network-originated, so entity expansion is blocked at the parser).
 - duplex is not carried by ietf-interfaces state; it stays null over NETCONF.
-- Writes are not implemented over NETCONF in v0.3; SSH remains the write path.
+- Writes (edit-config, running datastore, rollback-on-error advertised):
+  interface.shutdown / no_shutdown (NETCONF delete op) / set_description
+  (XML-escaped). Validated live on the C9200L (17.15.3) over port 830.
 - Validated against a C9200L on IOS-XE 17.15.3 (netconf-yang on port 830).
   The device needs `netconf-yang` + `netconf ssh` configured, and port 830
   reachable (control-plane ACLs can silently block it).
 ```
+
+RESTCONF (same section, v0.3): `RestconfIOSXEDriver` serves the same three
+reads over YANG-modeled JSON on HTTPS 443. The TLS peer certificate is
+fingerprinted and pinned through the existing TOFU host-key policy (same as
+the FortiOS driver). Device onboarding needs `restconf` +
+`ip http secure-server` configured and 443 reachable. Per-item keypaths are
+not served on 17.15 — reads use the collection URIs and filter locally.
 
 ---
 

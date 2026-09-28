@@ -7,7 +7,7 @@ export interface DeviceFormValues {
   hostname: string;
   management_ip: string;
   platform: string;
-  transport: "ssh" | "https" | "netconf";
+  transport: "ssh" | "https" | "netconf" | "restconf";
   role: string;
   site: string;
   tags: string;
@@ -122,7 +122,7 @@ export default function DeviceForm({
           </select>
         </label>
         <label className="field">
-          {form.platform === "fortios" ? "HTTPS port" : form.transport === "netconf" ? "NETCONF port" : "SSH port"}
+          {form.platform === "fortios" ? "HTTPS port" : form.transport === "netconf" ? "NETCONF port" : form.transport === "restconf" ? "RESTCONF port" : "SSH port"}
           <input
             className="input"
             type="number"
@@ -141,17 +141,22 @@ export default function DeviceForm({
             value={form.platform === "fortios" ? "https" : form.transport}
             disabled={form.platform === "fortios"}
             onChange={(e) => {
-              const transport = e.target.value as "ssh" | "https" | "netconf";
+              const transport = e.target.value as "ssh" | "https" | "netconf" | "restconf";
               setForm({
                 ...form,
                 transport,
                 ssh_port:
-                  transport === "netconf" ? 830 : transport === "https" ? 443 : form.ssh_port,
+                  transport === "netconf"
+                    ? 830
+                    : transport === "https" || transport === "restconf"
+                      ? 443
+                      : form.ssh_port,
               });
             }}
           >
             <option value="ssh">SSH (CLI)</option>
             <option value="netconf">NETCONF (YANG, 830)</option>
+            <option value="restconf">RESTCONF (YANG/JSON, 443)</option>
             {form.platform === "fortios" && <option value="https">HTTPS (REST)</option>}
           </select>
         </label>

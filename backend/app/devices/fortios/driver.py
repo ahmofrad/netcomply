@@ -22,6 +22,8 @@ Response-shape notes, validated against a FortiGate-1800F on FortiOS 7.2:
 
 from __future__ import annotations
 
+import asyncio
+import base64
 from typing import Any
 from urllib.parse import quote
 
@@ -36,7 +38,7 @@ from app.core.errors import (
     ParsingFailedError,
 )
 from app.devices.base.driver import ConnectionTarget
-from app.devices.base.models import DeviceFacts, InterfaceState, Neighbor, Vlan
+from app.devices.base.models import DeviceFacts, HostKeyInfo, InterfaceState, Neighbor, Vlan
 
 _DUPLEX = {0: "half", 1: "full"}
 
@@ -61,6 +63,8 @@ class FortiOSDriver:
         "interface.set_description",
         "address.create",
         "address.delete",
+        "address_group.create",
+        "address_group.delete",
     }
 
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
@@ -68,11 +72,13 @@ class FortiOSDriver:
         self._session_auth = False
         self._credentials: tuple[str, str] | None = None
         self._transport = transport  # tests inject httpx.MockTransport here
+        self._target: ConnectionTarget | None = None
 
     def supported_capabilities(self) -> set[str]:
         return set(self.SUPPORTED)
 
     async def open(self, target: ConnectionTarget, secret: Any) -> None:
+        self._target = target
         username = getattr(secret, "username", "")
         password = secret.password
         headers: dict[str, str] = {}
@@ -133,8 +139,35 @@ class FortiOSDriver:
             await self._client.aclose()
             self._client = None
 
-    async def get_host_key(self) -> None:
-        return None  # REST transport: no SSH host key (TLS pinning is future work)
+    async def get_host_key(self) -> HostKeyInfo | None:
+        """TLS pinning via the existing TOFU policy (SECURITY.md §10.1):
+        the peer certificate's SHA-256 fingerprint enrolls/verifies exactly
+        like an SSH host key. The HTTP session itself stays verify=False
+        (self-signed is the FortiGate norm) — trust comes from the pinned
+        fingerprint, not the PKI."""
+        import hashlib
+        import ssl
+
+        if self._target is None:
+            return None
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        try:
+            _reader, writer = await asyncio.open_connection(
+                self._target.host, self._target.port, ssl=ctx
+            )
+            cert = writer.get_extra_info("ssl_object").getpeercert(binary_form=True)
+            writer.close()
+            await writer.wait_closed()
+        except Exception:
+            return None  # no cert, no pin — the caller treats None as unknown
+        if cert is None:
+            return None
+        return HostKeyInfo(
+            key_type="tls-x509",
+            fingerprint="SHA256:" + base64.b64encode(hashlib.sha256(cert).digest()).decode(),
+        )
 
     # ---------------------------------------------------------------- reads
 
@@ -338,6 +371,31 @@ class FortiOSDriver:
     async def get_address(self, name: str) -> dict[str, Any] | None:
         try:
             results = await self._get(f"/api/v2/cmdb/firewall/address/{quote(name, safe='')}")
+        except NetcomplyError as exc:
+            if exc.http_status == 502 and "404" in exc.message:
+                return None
+            raise
+        if isinstance(results, list) and results:
+            return results[0]
+        return results if isinstance(results, dict) and results else None
+
+    async def create_address_group(
+        self, name: str, members: list[str], comment: str | None = None
+    ) -> None:
+        body: dict[str, Any] = {
+            "name": name,
+            "member": [{"name": m} for m in members],
+        }
+        if comment:
+            body["comment"] = comment
+        await self._request("POST", "/api/v2/cmdb/firewall/addrgrp", json=body)
+
+    async def delete_address_group(self, name: str) -> None:
+        await self._request("DELETE", f"/api/v2/cmdb/firewall/addrgrp/{quote(name, safe='')}")
+
+    async def get_address_group(self, name: str) -> dict[str, Any] | None:
+        try:
+            results = await self._get(f"/api/v2/cmdb/firewall/addrgrp/{quote(name, safe='')}")
         except NetcomplyError as exc:
             if exc.http_status == 502 and "404" in exc.message:
                 return None

@@ -144,3 +144,77 @@ def test_parse_interfaces_without_config_still_works():
     interfaces = parse_netconf_interfaces(_STATE_XML, empty_config)
     assert len(interfaces) == 3
     assert interfaces[0].mode is None
+
+
+# ------------------------------------------------------------ write shapes
+
+
+class _RecordingConn:
+    """Stands in for scrapli_netconf's driver: records edit-config payloads."""
+
+    def __init__(self) -> None:
+        self.configs: list[str] = []
+
+    async def edit_config(self, config: str, target: str = "running"):
+        self.configs.append(config)
+
+        class R:
+            failed = False
+            result = "<ok/>"
+
+        return R()
+
+
+def _driver_with_conn(conn: _RecordingConn):
+    from app.devices.cisco_ios.netconf_driver import NetconfIOSXEDriver
+
+    driver = NetconfIOSXEDriver()
+    driver._conn = conn
+    return driver
+
+
+@pytest.mark.asyncio
+async def test_shutdown_edit_config_shape():
+    conn = _RecordingConn()
+    driver = _driver_with_conn(conn)
+    await driver.shutdown_interface("Gi1/0/3")
+    config = conn.configs[0]
+    assert "<GigabitEthernet>" in config and "<name>1/0/3</name>" in config
+    assert "<shutdown/>" in config
+    assert 'xmlns:nc="urn:ietf:params:xml:ns:netconf:base:1.0"' in config
+
+
+@pytest.mark.asyncio
+async def test_no_shutdown_uses_netconf_delete_operation():
+    conn = _RecordingConn()
+    driver = _driver_with_conn(conn)
+    await driver.no_shutdown_interface("GigabitEthernet1/0/3")
+    assert '<shutdown nc:operation="delete"/>' in conn.configs[0]
+
+
+@pytest.mark.asyncio
+async def test_description_is_xml_escaped():
+    conn = _RecordingConn()
+    driver = _driver_with_conn(conn)
+    await driver.set_interface_description("Gi1/0/3", 'R&D <lab> "quoted"')
+    config = conn.configs[0]
+    # & and < must be escaped (XML text content); quotes are legal as-is.
+    assert "R&amp;D &lt;lab&gt;" in config
+    assert "<description>R&D" not in config
+
+
+@pytest.mark.asyncio
+async def test_edit_config_rejection_raises():
+    class FailingConn:
+        async def edit_config(self, config: str, target: str = "running"):
+            class R:
+                failed = True
+                result = "<rpc-error>access-denied</rpc-error>"
+
+            return R()
+
+    from app.core.errors import NetcomplyError
+
+    driver = _driver_with_conn(FailingConn())
+    with pytest.raises(NetcomplyError):
+        await driver.shutdown_interface("Gi1/0/3")

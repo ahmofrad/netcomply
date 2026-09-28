@@ -311,6 +311,23 @@ class FirewallPolicySetStatusParams(BaseModel):
     status: Literal["enable", "disable"]
 
 
+class AddressGroupCreateParams(BaseModel):
+    """Firewall address GROUP (firewall/addrgrp) — members must be existing
+    address objects (verified at planning)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=79, pattern=r"^[A-Za-z0-9_\-\. ]+$")
+    members: list[str] = Field(min_length=1, max_length=64)
+    comment: str | None = Field(default=None, max_length=255)
+
+
+class AddressGroupDeleteParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=79)
+
+
 @dataclass(frozen=True)
 class Capability:
     name: str
@@ -1060,6 +1077,39 @@ register(
         supported_platforms=frozenset({"fortios"}),
     )
 )
+
+# Address groups group existing address objects — same blast radius as
+# address objects (an empty member list would match nothing, not everything).
+_ADDRGRP_SPECS: list[tuple[str, str, RiskLevel, type[BaseModel]]] = [
+    (
+        "address_group.create",
+        "Create a firewall address group from existing address objects.",
+        RiskLevel.MEDIUM,
+        AddressGroupCreateParams,
+    ),
+    (
+        "address_group.delete",
+        "Delete a firewall address group.",
+        RiskLevel.HIGH,
+        AddressGroupDeleteParams,
+    ),
+]
+
+for _name, _desc, _risk, _params in _ADDRGRP_SPECS:
+    register(
+        Capability(
+            name=_name,
+            version="1.0",
+            description=_desc,
+            operation_type="change",
+            access="write",
+            risk=_risk,
+            permission=_name,
+            parameters_model=_params,
+            approval_required=True,
+            supported_platforms=frozenset({"fortios"}),
+        )
+    )
 
 # FortiOS firewall policy writes (v0.2). Risk design: CMDB-created policies
 # land at the END of the rule list (before the implicit deny) and default to

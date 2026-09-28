@@ -622,6 +622,52 @@ class ExecutionEngine:
                         "Address object still exists after delete.",
                     )
                     return "failed"
+            elif capability in {"address_group.create", "address_group.delete"}:
+                name = str(item.resource_id)
+                existing = await driver.get_address_group(name)
+                if capability == "address_group.create" and existing is not None:
+                    current = sorted(
+                        str(m.get("name"))
+                        for m in (existing.get("member") or [])
+                        if isinstance(m, dict)
+                    )
+                    if current == sorted(str(m) for m in params.get("members", [])):
+                        item.status = ChangeItemStatus.NO_CHANGE.value
+                        await self.session.flush()
+                        return "verified"
+                if capability == "address_group.delete" and existing is None:
+                    item.status = ChangeItemStatus.NO_CHANGE.value
+                    await self.session.flush()
+                    return "verified"
+                await self._snapshot(
+                    task, execution, device, item, "PRE_CHANGE", {"existing": existing}
+                )
+                if capability == "address_group.create":
+                    await driver.create_address_group(
+                        name,
+                        [str(m) for m in params.get("members", [])],
+                        params.get("comment"),
+                    )
+                else:
+                    await driver.delete_address_group(name)
+                await self._step(
+                    execution,
+                    device.id,
+                    item.id,
+                    ExecutionStepStage.EXECUTION,
+                    ExecutionStepStatus.SUCCESS,
+                )
+                after = await driver.get_address_group(name)
+                ok = after is not None if capability == "address_group.create" else after is None
+                if not ok:
+                    await self._fail_item(
+                        task,
+                        execution,
+                        item,
+                        "VERIFICATION_FAILED",
+                        "Address group state does not match the requested change.",
+                    )
+                    return "failed"
             elif capability in {
                 "firewall.policy.create",
                 "firewall.policy.delete",

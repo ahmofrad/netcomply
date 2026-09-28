@@ -21,6 +21,8 @@ from app.core.errors import (
     AuthenticationFailedError,
     CommandTimeoutError,
     DeviceUnreachableError,
+    ErrorCode,
+    NetcomplyError,
     ParsingFailedError,
 )
 from app.devices.base.driver import ConnectionTarget
@@ -29,6 +31,18 @@ from app.devices.base.names import interfaces_equal
 
 _NATIVE = "http://cisco.com/ns/yang/Cisco-IOS-XE-native"
 _IETF_IF = "urn:ietf:params:xml:ns:yang:ietf-interfaces"
+_NC_BASE = "urn:ietf:params:xml:ns:netconf:base:1.0"
+_IFACE_TYPE_TAGS = (
+    "TwentyFiveGigE",
+    "FortyGigabitEthernet",
+    "HundredGigE",
+    "TenGigabitEthernet",
+    "GigabitEthernet",
+    "FastEthernet",
+    "Port-channel",
+    "Loopback",
+    "Vlan",
+)
 
 _FACTS_FILTER = f"<native xmlns='{_NATIVE}'><hostname/><version/></native>"
 _IFACE_STATE_FILTER = (
@@ -172,6 +186,9 @@ class NetconfIOSXEDriver:
         "device.get_facts",
         "interface.list",
         "interface.get",
+        "interface.shutdown",
+        "interface.no_shutdown",
+        "interface.set_description",
     }
 
     def __init__(self) -> None:
@@ -276,3 +293,47 @@ class NetconfIOSXEDriver:
             if interfaces_equal(iface.name, name):
                 return iface
         return None
+
+    # ---------------------------------------------------------------- writes
+    # edit-config targets the running datastore; the server advertises
+    # rollback-on-error, so a failed edit leaves running-config untouched.
+
+    async def shutdown_interface(self, name: str) -> None:
+        await self._edit_interface(name, "<shutdown/>")
+
+    async def no_shutdown_interface(self, name: str) -> None:
+        await self._edit_interface(name, '<shutdown nc:operation="delete"/>')
+
+    async def set_interface_description(self, name: str, description: str) -> None:
+        # Description text is data (never markup): escape XML metacharacters.
+        from xml.sax.saxutils import escape  # noqa: S406  # nosec B406
+
+        await self._edit_interface(name, f"<description>{escape(description)}</description>")
+
+    async def _edit_interface(self, name: str, body_xml: str) -> None:
+        assert self._conn is not None
+        from app.devices.base.names import expand_interface_name
+
+        full = expand_interface_name(name)
+        type_tag = next((t for t in _IFACE_TYPE_TAGS if full.startswith(t)), None)
+        if type_tag is None:
+            raise NetcomplyError(
+                f"Unsupported interface name for NETCONF edit-config: {name}.",
+                code=ErrorCode.VALIDATION_FAILED,
+                http_status=422,
+            )
+        leaf = full[len(type_tag) :]
+        # The nc namespace is always declared so the delete operation works.
+        config = (
+            f'<config xmlns:nc="{_NC_BASE}">'
+            f'<native xmlns="{_NATIVE}"><interface>'
+            f"<{type_tag}><name>{leaf}</name>{body_xml}</{type_tag}>"
+            "</interface></native></config>"
+        )
+        response = await self._conn.edit_config(config=config, target="running")
+        if response.failed:
+            raise NetcomplyError(
+                f"NETCONF edit-config was rejected for {name}.",
+                code=ErrorCode.COMMAND_REJECTED,
+                http_status=502,
+            )

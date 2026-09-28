@@ -304,7 +304,7 @@ export interface DeviceCreatePayload {
   role: string | null;
   site: string | null;
   tags: string[];
-  transport: { type: "ssh" | "https" | "netconf"; port: number };
+  transport: { type: "ssh" | "https" | "netconf" | "restconf"; port: number };
   credential_profile_id: string | null;
   enabled: boolean;
   protected: boolean;
