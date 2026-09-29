@@ -1,8 +1,15 @@
-"""Cisco IOS-XE over RESTCONF (HTTPS 443, YANG-modeled JSON) — read-only v0.3.
+"""Cisco IOS-XE over RESTCONF (HTTPS 443, YANG-modeled JSON) — v0.3.
 
 Same normalized models as the SSH and NETCONF drivers; only the transport and
 wire format differ (JSON instead of XML). Parsing is pure functions over
 decoded JSON so fixtures test it without a device.
+
+Reads: device.get_facts, interface.list/get. Writes: interface.shutdown,
+interface.set_description, interface.set_vlan (PATCH on the /native root —
+per-item keypaths are not served on 17.15). interface.no_shutdown is NOT
+implementable here: 17.15 rejects every leaf-delete shape for interface
+lists (null PATCH, leaf DELETE, yang-patch all 404/400 on the lab) — use SSH
+or NETCONF to bring a port up.
 
 Validated against a C9200L on IOS-XE 17.15.3 (restconf + ip http secure-server
 on 443). Device onboarding needs `restconf` + `ip http secure-server` and 443
@@ -29,6 +36,17 @@ from app.devices.base.models import DeviceFacts, HostKeyInfo, InterfaceState
 from app.devices.base.names import interfaces_equal
 
 _NATIVE_PREFIX = "Cisco-IOS-XE-native"
+_IFACE_TYPE_TAGS = (
+    "TwentyFiveGigE",
+    "FortyGigabitEthernet",
+    "HundredGigE",
+    "TenGigabitEthernet",
+    "GigabitEthernet",
+    "FastEthernet",
+    "Port-channel",
+    "Loopback",
+    "Vlan",
+)
 
 
 def parse_restconf_facts(payload: dict[str, Any]) -> DeviceFacts:
@@ -141,6 +159,9 @@ class RestconfIOSXEDriver:
         "device.get_facts",
         "interface.list",
         "interface.get",
+        "interface.shutdown",
+        "interface.set_description",
+        "interface.set_vlan",
     }
 
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
@@ -255,3 +276,52 @@ class RestconfIOSXEDriver:
             if interfaces_equal(iface.name, name):
                 return iface
         return None
+
+    # ---------------------------------------------------------------- writes
+    # PATCH on the /native root with the interface wrapped in the full path
+    # (per-item keypaths are not served on 17.15 — verified on the lab).
+
+    async def shutdown_interface(self, name: str) -> None:
+        await self._patch_interface(name, {"shutdown": [None]})
+
+    async def set_interface_description(self, name: str, description: str) -> None:
+        await self._patch_interface(name, {"description": description})
+
+    async def set_interface_vlan(self, name: str, vlan_id: int) -> None:
+        await self._patch_interface(
+            name,
+            {"switchport": {"Cisco-IOS-XE-switch:access": {"vlan": {"vlan": vlan_id}}}},
+        )
+
+    async def _patch_interface(self, name: str, fields: dict[str, Any]) -> None:
+        assert self._client is not None
+        from app.devices.base.names import expand_interface_name
+
+        full = expand_interface_name(name)
+        type_tag = next((t for t in _IFACE_TYPE_TAGS if full.startswith(t)), None)
+        if type_tag is None:
+            raise NetcomplyError(
+                f"Unsupported interface name for RESTCONF write: {name}.",
+                code=ErrorCode.VALIDATION_FAILED,
+                http_status=422,
+            )
+        leaf = full[len(type_tag) :]
+        body = {f"{_NATIVE_PREFIX}:native": {"interface": {type_tag: [{"name": leaf, **fields}]}}}
+        try:
+            response = await self._client.patch(
+                f"/restconf/data/{_NATIVE_PREFIX}:native",
+                json=body,
+                headers={"Content-Type": "application/yang-data+json"},
+            )
+        except httpx.ConnectError as exc:
+            raise DeviceUnreachableError("The device is unreachable.") from exc
+        except httpx.TimeoutException as exc:
+            raise CommandTimeoutError("The device did not respond in time.") from exc
+        if response.status_code == 401:
+            raise AuthenticationFailedError("Authentication failed for the selected device.")
+        if response.status_code >= 400:
+            raise NetcomplyError(
+                f"RESTCONF write rejected (HTTP {response.status_code}).",
+                code=ErrorCode.COMMAND_REJECTED,
+                http_status=502,
+            )

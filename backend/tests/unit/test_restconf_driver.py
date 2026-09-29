@@ -1,6 +1,8 @@
 """RESTCONF IOS-XE driver parser tests (v0.3): JSON shapes captured from a
 C9200L on IOS-XE 17.15.3 via the live restconf server (port 443)."""
 
+# ruff: noqa: S501 - MockTransport never touches TLS in tests
+
 from __future__ import annotations
 
 import pytest
@@ -200,3 +202,65 @@ async def test_non_json_maps_to_parse_error():
     )
     with pytest.raises(ParsingFailedError):
         await driver.open(_target(), _secret())
+
+
+# ------------------------------------------------------------ write shapes
+
+
+def _recording_driver(calls: list[tuple[str, str, dict | None]]) -> RestconfIOSXEDriver:
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json as _json
+
+        if request.method == "PATCH":
+            calls.append(("PATCH", request.url.path, _json.loads(request.content)))
+            return httpx.Response(204)
+        return httpx.Response(200, json={"Cisco-IOS-XE-native:hostname": "SW-X"})
+
+    driver = RestconfIOSXEDriver(transport=httpx.MockTransport(handler))
+    driver._client = httpx.AsyncClient(
+        base_url="https://192.0.2.20:443",
+        transport=httpx.MockTransport(handler),
+        verify=False,
+    )
+    return driver
+
+
+@pytest.mark.asyncio
+async def test_restconf_shutdown_patch_shape():
+    calls: list[tuple[str, str, dict | None]] = []
+    driver = _recording_driver(calls)
+    await driver.shutdown_interface("Gi1/0/3")
+    method, path, body = calls[0]
+    assert method == "PATCH"
+    assert path == "/restconf/data/Cisco-IOS-XE-native:native"
+    row = body["Cisco-IOS-XE-native:native"]["interface"]["GigabitEthernet"][0]
+    assert row["name"] == "1/0/3"
+    assert row["shutdown"] == [None]
+
+
+@pytest.mark.asyncio
+async def test_restconf_set_vlan_shape():
+    calls: list[tuple[str, str, dict | None]] = []
+    driver = _recording_driver(calls)
+    await driver.set_interface_vlan("Gi1/0/15", 120)
+    row = calls[0][2]["Cisco-IOS-XE-native:native"]["interface"]["GigabitEthernet"][0]
+    assert row["switchport"]["Cisco-IOS-XE-switch:access"]["vlan"]["vlan"] == 120
+
+
+@pytest.mark.asyncio
+async def test_restconf_write_rejection_raises():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "PATCH":
+            return httpx.Response(400, json={"ietf-restconf:errors": {"error": []}})
+        return httpx.Response(200, json={"Cisco-IOS-XE-native:hostname": "SW-X"})
+
+    from app.core.errors import NetcomplyError
+
+    driver = RestconfIOSXEDriver(transport=httpx.MockTransport(handler))
+    driver._client = httpx.AsyncClient(
+        base_url="https://192.0.2.20:443",
+        transport=httpx.MockTransport(handler),
+        verify=False,
+    )
+    with pytest.raises(NetcomplyError):
+        await driver.set_interface_description("Gi1/0/3", "x")

@@ -189,6 +189,7 @@ class NetconfIOSXEDriver:
         "interface.shutdown",
         "interface.no_shutdown",
         "interface.set_description",
+        "interface.set_vlan",
     }
 
     def __init__(self) -> None:
@@ -306,9 +307,19 @@ class NetconfIOSXEDriver:
 
     async def set_interface_description(self, name: str, description: str) -> None:
         # Description text is data (never markup): escape XML metacharacters.
-        from xml.sax.saxutils import escape  # noqa: S406  # nosec B406
+        from xml.sax.saxutils import escape  # nosec B406
 
         await self._edit_interface(name, f"<description>{escape(description)}</description>")
+
+    async def set_interface_vlan(self, name: str, vlan_id: int) -> None:
+        # switchport access vlan via the plain <switchport> element (the path
+        # the 17.15 lab serves; switchport-config is the read-side shape).
+        body = (
+            '<switchport><access xmlns="http://cisco.com/ns/yang/Cisco-IOS-XE-switch">'
+            f"<vlan><vlan>{vlan_id}</vlan></vlan>"
+            "</access></switchport>"
+        )
+        await self._edit_interface(name, body)
 
     async def _edit_interface(self, name: str, body_xml: str) -> None:
         assert self._conn is not None

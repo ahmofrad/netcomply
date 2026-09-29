@@ -218,3 +218,15 @@ async def test_edit_config_rejection_raises():
     driver = _driver_with_conn(FailingConn())
     with pytest.raises(NetcomplyError):
         await driver.shutdown_interface("Gi1/0/3")
+
+
+@pytest.mark.asyncio
+async def test_set_vlan_switchport_shape():
+    conn = _RecordingConn()
+    driver = _driver_with_conn(conn)
+    await driver.set_interface_vlan("Gi1/0/15", 120)
+    config = conn.configs[0]
+    assert "<GigabitEthernet>" in config and "<name>1/0/15</name>" in config
+    assert "<switchport>" in config
+    assert 'xmlns="http://cisco.com/ns/yang/Cisco-IOS-XE-switch"' in config
+    assert "<vlan><vlan>120</vlan></vlan>" in config
