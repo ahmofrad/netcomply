@@ -81,7 +81,19 @@ async def get_ldap_config(
     current: CurrentUser = Depends(require("user.manage")),
 ):
     config = await LdapService(session).get_config()
-    return _config_out(config) if config else {"enabled": False, "bind_password_set": False}
+    if config is None:
+        return LdapConfigOut(
+            enabled=False,
+            server_uri="",
+            bind_dn="",
+            user_base_dn="",
+            group_base_dn="",
+            user_search_filter="(&(objectClass=person)(sAMAccountName={query}))",
+            group_search_filter="(&(objectClass=group)(cn={query}))",
+            member_of_attribute="memberOf",
+            bind_password_set=False,  # noqa: B105  # nosec B105
+        )
+    return _config_out(config)
 
 
 @router.put("", response_model=LdapConfigOut)
