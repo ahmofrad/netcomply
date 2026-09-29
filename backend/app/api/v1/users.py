@@ -36,6 +36,7 @@ class UserOut(BaseModel):
     display_name: str
     enabled: bool
     roles: list[str]
+    auth_provider: str = "local"
     created_at: str | None = None
 
 
@@ -46,6 +47,7 @@ def _serialize(user: User) -> UserOut:
         display_name=user.display_name,
         enabled=user.enabled,
         roles=[r.name for r in user.roles],
+        auth_provider=user.auth_provider,
         created_at=user.created_at.isoformat() if user.created_at else None,
     )
 

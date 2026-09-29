@@ -111,6 +111,9 @@ export default function SettingsPage() {
             <Link className="btn btn-secondary" href="/credentials">
               Credential profiles
             </Link>
+            <Link className="btn btn-secondary" href="/settings/identity">
+              Identity (LDAP)
+            </Link>
           </div>
         </section>
       )}

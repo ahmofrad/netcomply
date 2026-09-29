@@ -19,6 +19,7 @@ from app.api.v1 import (
     credentials,
     devices,
     executions,
+    identity,
     policies,
     runbooks,
     tasks,
@@ -111,6 +112,7 @@ def create_app() -> FastAPI:
     app.include_router(policies.router, prefix="/api/v1")
     app.include_router(capabilities.router, prefix="/api/v1")
     app.include_router(topology.router, prefix="/api/v1")
+    app.include_router(identity.router, prefix="/api/v1")
 
     @app.get("/api/health")
     async def health() -> dict:

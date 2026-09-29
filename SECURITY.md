@@ -176,6 +176,27 @@ Requirements:
 - session expiration,
 - optional MFA in future releases.
 
+### 5.1 LDAP / Active Directory (v0.4)
+
+Directory sign-in is implemented and optional (`NETCOMPLY_...`-independent,
+configured via the Identity API by admins only):
+
+- A single directory connection (`ldap_config` row): server URI, bind DN,
+  bind password (Fernet-encrypted at rest, write-only via the API — never
+  returned), user/group search base DNs, search filters.
+- Imported **users** (`auth_provider="ldap"`, external_subject = their DN)
+  sign in with their directory password via LDAP bind. Their Netcomply role
+  is assigned at import.
+- Imported **groups** map a group DN to a Netcomply role; any directory user
+  whose `memberOf` includes the group gets that role, and their account is
+  JIT-provisioned on first login (one record per username, reused after).
+- Local accounts never fall through to LDAP, and directory users are never
+  authenticated against a local hash — the two paths are exclusive.
+- Login failure shape is identical for both paths (no user enumeration).
+- LDAP user-supplied search values are RFC 4515-escaped before they enter a
+  filter (injection boundary).
+- OIDC/SAML remain future work.
+
 ---
 
 ## 6. Authorization and RBAC

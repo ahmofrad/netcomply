@@ -153,6 +153,7 @@ export default function UsersPage() {
                   <th>Username</th>
                   <th>Name</th>
                   <th>Roles</th>
+                  <th>Auth</th>
                   <th>Status</th>
                   <th></th>
                 </tr>
@@ -168,6 +169,11 @@ export default function UsersPage() {
                           {r}
                         </span>
                       ))}
+                    </td>
+                    <td>
+                      <span className={`status ${u.auth_provider === "ldap" ? "blue" : "grey"}`}>
+                        {u.auth_provider === "ldap" ? "LDAP" : "Local"}
+                      </span>
                     </td>
                     <td>
                       <span className={u.enabled ? "status green" : "status grey"}>

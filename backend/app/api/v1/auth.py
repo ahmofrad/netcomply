@@ -55,10 +55,26 @@ async def login(payload: LoginRequest, session: AsyncSession = Depends(get_db)):
     )
     user = result.scalar_one_or_none()
     audit = AuditService(session)
-    if (
-        user is None
-        or user.password_hash is None
-        or not verify_password(user.password_hash, payload.password)
+
+    if user is None:
+        # No local account: the directory may know them (LDAP bind + group
+        # mapping with JIT provisioning). Same 401 shape either way — the
+        # response never reveals which path failed.
+        from app.identity.ldap import LdapService
+
+        user = await LdapService(session).authenticate(payload.username, payload.password)
+    elif user.auth_provider == "ldap":
+        # Known directory user: authenticate against LDAP with their DN.
+        from app.identity.ldap import LdapService
+
+        ldap_user = await LdapService(session).authenticate(payload.username, payload.password)
+        user = ldap_user if ldap_user is not None and ldap_user.id == user.id else None
+
+    if user is None or (
+        user.auth_provider == "local"
+        and (
+            user.password_hash is None or not verify_password(user.password_hash, payload.password)
+        )
     ):
         await audit.record(
             AuditEventType.USER_LOGIN, metadata={"result": "failed", "username": payload.username}
@@ -75,7 +91,7 @@ async def login(payload: LoginRequest, session: AsyncSession = Depends(get_db)):
     await audit.record(
         AuditEventType.USER_LOGIN,
         actor_user_id=user.id,
-        metadata={"result": "success"},
+        metadata={"result": "success", "provider": user.auth_provider},
     )
     await session.commit()
     return LoginResponse(

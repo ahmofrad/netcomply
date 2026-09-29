@@ -7,6 +7,7 @@ from app.models.execution import DeviceLock, Execution, ExecutionStep, Snapshot
 from app.models.history import CollectionRun, InterfaceStateCurrent, InterfaceStateHistory
 from app.models.idempotency import IdempotencyKey
 from app.models.inventory import CredentialProfile, Device, DeviceHostKey, DeviceTag, Tag
+from app.models.ldap import LdapConfig, LdapGroupMapping
 from app.models.planning import Approval, ChangeItem, ChangePlan
 from app.models.policies import Finding, Policy, PolicyRun
 from app.models.rbac import Permission, Role, RolePermission, User, UserRole
@@ -33,6 +34,8 @@ __all__ = [
     "IdempotencyKey",
     "InterfaceStateCurrent",
     "InterfaceStateHistory",
+    "LdapConfig",
+    "LdapGroupMapping",
     "Snapshot",
     "Permission",
     "Policy",

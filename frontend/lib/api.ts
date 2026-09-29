@@ -177,6 +177,7 @@ export interface UserRecord {
   display_name: string;
   enabled: boolean;
   roles: string[];
+  auth_provider: string;
   created_at: string | null;
 }
 
@@ -321,6 +322,47 @@ export interface CredentialProfile {
   created_at: string | null;
 }
 
+// ---- LDAP identity (v0.4) ----
+
+export interface LdapConfigPayload {
+  enabled: boolean;
+  server_uri: string;
+  bind_dn: string;
+  bind_password?: string | null;
+  user_base_dn: string;
+  group_base_dn: string;
+  user_search_filter: string;
+  group_search_filter: string;
+  member_of_attribute: string;
+}
+
+export interface LdapConfigOut {
+  enabled: boolean;
+  server_uri: string;
+  bind_dn: string;
+  user_base_dn: string;
+  group_base_dn: string;
+  user_search_filter: string;
+  group_search_filter: string;
+  member_of_attribute: string;
+  bind_password_set: boolean;
+}
+
+export interface LdapEntry {
+  dn: string;
+  cn: string;
+  username: string;
+  display_name: string;
+}
+
+export interface LdapImportPayload {
+  dn: string;
+  cn: string;
+  username: string;
+  display_name: string;
+  role: string;
+}
+
 export const api = {
   login: (username: string, password: string) =>
     request<{ user: { id: string; username: string; display_name: string }; access_token: string }>(
@@ -345,6 +387,32 @@ export const api = {
     request<void>(`/api/v1/devices/${id}/host-keys/reset`, { method: "POST" }),
   listCredentialProfiles: () =>
     request<{ items: CredentialProfile[] }>(`/api/v1/credential-profiles`),
+  getLdapConfig: () => request<LdapConfigOut>(`/api/v1/identity/ldap`),
+  putLdapConfig: (payload: LdapConfigPayload) =>
+    request<LdapConfigOut>(`/api/v1/identity/ldap`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  testLdap: () => request<{ success: boolean; error?: string }>(`/api/v1/identity/ldap/test`, { method: "POST" }),
+  searchLdap: (kind: "users" | "groups", query: string) =>
+    request<{ items: LdapEntry[] }>(`/api/v1/identity/ldap/search`, {
+      method: "POST",
+      body: JSON.stringify({ kind, query }),
+    }),
+  importLdapUser: (payload: LdapImportPayload) =>
+    request<{ id: string; username: string }>(`/api/v1/identity/ldap/import-user`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  importLdapGroup: (payload: LdapImportPayload) =>
+    request<{ id: string; dn: string }>(`/api/v1/identity/ldap/import-group`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listLdapGroupMappings: () =>
+    request<{ items: { id: string; dn: string; cn: string; role_id: string }[] }>(
+      `/api/v1/identity/ldap/group-mappings`
+    ),
   createCredentialProfile: (payload: {
     name: string;
     secret: { username: string; password: string; enable_secret: string | null };

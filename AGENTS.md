@@ -273,6 +273,7 @@ Canonical policy: SECURITY §8, DATA_MODEL §12.
 ## 16.1 Authentication and authorization (implemented)
 
 - Local users with Argon2id hashes; API auth is Bearer JWT (`NETCOMPLY_JWT_SECRET` outside the DB).
+- LDAP/AD sign-in (v0.4): admin-managed directory config, bind-auth for imported users, group→role mapping with JIT provisioning (SECURITY.md §5.1). Local and LDAP paths are exclusive per account.
 - `NETCOMPLY_AUTH_REQUIRED=true` by default; the `false` dev mode exists only for local development.
 - Permissions are enforced server-side per endpoint and per capability (`require(...)` dependency); the frontend is never authoritative.
 - Default roles: viewer / operator / engineer / approver / admin. `cli.show` is **not** in viewer or operator defaults.
