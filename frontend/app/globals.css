@@ -238,7 +238,8 @@ label.field .hint{font-weight:400;color:var(--muted);font-size:12px}
 .session-row-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
 .session-row-actions{display:flex;gap:2px}
 .icon-btn{background:none;border:0;cursor:pointer;color:var(--muted);padding:2px}
-.link-btn{background:none;border:0;cursor:pointer;padding:0}
+.link{color:var(--blue);font-weight:600;cursor:pointer}
+.link-btn{background:none;border:0;cursor:pointer;padding:0;color:var(--blue)}
 .code-inline{background:var(--subtle);padding:1px 5px;border-radius:4px}
 .md-p{margin:4px 0}
 .md-list{margin:4px 0;padding-left:20px}

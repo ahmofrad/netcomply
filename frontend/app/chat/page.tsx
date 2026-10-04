@@ -100,7 +100,7 @@ export default function ChatPage() {
               api.getTask(m.task_id),
               api.getTaskResults(m.task_id).catch(() => null),
             ]);
-            return { ...m, taskStatus: task.status, taskResults: results, expanded: true };
+            return { ...m, taskStatus: task.status, taskResults: results, expanded: false };
           } catch {
             return m;
           }
@@ -140,11 +140,23 @@ export default function ChatPage() {
   }
 
   const pollTask = useCallback(async (taskId: string, messageId: string) => {
-    // Poll until terminal; backend is authoritative for state.
+    // Poll until terminal; backend is authoritative for state. Transient
+    // fetch errors must not abandon the poll — that strands the assistant
+    // message on "Task created…" until a manual reload.
+    let failures = 0;
     for (let i = 0; i < 90; i++) {
       await new Promise((r) => setTimeout(r, 1000));
+      let task: Task;
       try {
-        const task: Task = await api.getTask(taskId);
+        task = await api.getTask(taskId);
+        failures = 0;
+      } catch {
+        // Tolerate brief outages (backend restart, network blip); give up
+        // only after a sustained streak.
+        if (++failures >= 10) return;
+        continue;
+      }
+      try {
         if (TERMINAL.includes(task.status)) {
           let results: TaskResultsResponse | null = null;
           try {
@@ -152,25 +164,36 @@ export default function ChatPage() {
           } catch {
             results = null;
           }
-          // The backend writes an operator-facing summary into the assistant
-          // message once the task completes; refresh messages to pick it up.
-          try {
-            if (sessionIdRef.current) {
-              const fresh = await api.listChatMessages(sessionIdRef.current);
-              setMessages((prev) =>
-                prev.map((m) => {
-                  const updated = fresh.find((f) => f.id === m.id);
-                  return updated ? { ...m, content: updated.content } : m;
-                })
-              );
+          // The backend writes the operator-facing summary into the assistant
+          // message AFTER the task reaches a terminal state (the summarizer
+          // LLM call takes seconds), so a single fetch can race it and return
+          // the "Task … created" placeholder. Poll the message until the real
+          // summary lands, then stop.
+          const isPlaceholder = (c?: string) => !c || /^Task \S+ (created|failed)/.test(c);
+          for (let j = 0; j < 30; j++) {
+            try {
+              if (sessionIdRef.current) {
+                const fresh = await api.listChatMessages(sessionIdRef.current);
+                const updated = fresh.find((f) => f.id === messageId);
+                setMessages((prev) =>
+                  prev.map((m) => {
+                    const up = fresh.find((f) => f.id === m.id);
+                    return up ? { ...m, content: up.content } : m;
+                  })
+                );
+                if (!isPlaceholder(updated?.content)) break;
+              } else {
+                break;
+              }
+            } catch {
+              /* summary refresh is best-effort */
             }
-          } catch {
-            /* summary refresh is best-effort */
+            await new Promise((r) => setTimeout(r, 1000));
           }
           setMessages((prev) =>
             prev.map((m) =>
               m.id === messageId
-                ? { ...m, taskStatus: task.status, taskResults: results, expanded: true }
+                ? { ...m, taskStatus: task.status, taskResults: results, expanded: false }
                 : m
             )
           );
@@ -184,7 +207,7 @@ export default function ChatPage() {
           prev.map((m) => (m.id === messageId ? { ...m, taskStatus: task.status } : m))
         );
       } catch {
-        return;
+        /* state update failed; next tick retries */
       }
     }
   }, [loadSessions]);
@@ -204,7 +227,7 @@ export default function ChatPage() {
       const resp = await api.sendChatMessage(sid, content.trim());
       const next: DisplayMessage[] = [resp.message];
       if (resp.assistant_message) {
-        next.push({ ...resp.assistant_message, taskStatus: resp.task?.status, expanded: true });
+        next.push({ ...resp.assistant_message, taskStatus: resp.task?.status, expanded: false });
       }
       setMessages((prev) => [...prev, ...next]);
       setLastSent(content.trim());
@@ -379,14 +402,14 @@ export default function ChatPage() {
                       onClick={() =>
                         setMessages((prev) =>
                           prev.map((x) =>
-                            x.id === m.id ? { ...x, expanded: !(x.expanded ?? true) } : x
+                            x.id === m.id ? { ...x, expanded: !(x.expanded ?? false) } : x
                           )
                         )
                       }
                     >
-                      {(m.expanded ?? true) ? "Hide results ▾" : `${m.taskResults.items.length} result(s) ▸`}
+                      {(m.expanded ?? false) ? "Hide results ▾" : `${m.taskResults.items.length} result(s) ▸`}
                     </button>
-                    {(m.expanded ?? true) &&
+                    {(m.expanded ?? false) &&
                       m.taskResults.items.map((item) => <TaskResultView key={item.id} item={item} />)}
                   </div>
                 )}
