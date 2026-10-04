@@ -414,6 +414,13 @@ _POLICY_ROWS = {
             "schedule": "always",
             "nat": "enable",
             "logtraffic": "all",
+            # FortiOS 7.2 UTM: master switch on + Antivirus profile attached.
+            "utm-status": "enable",
+            "av-profile": "default",
+            "ips-sensor": "default",
+            "webfilter-profile": "",
+            "application-list": "",
+            "ssl-ssh-profile": "certificate-inspection",
         },
     ],
     **_ENVELOPE,
@@ -430,10 +437,20 @@ async def test_firewall_policies_normalized():
     assert deny["action"] == "deny"
     assert deny["src_interfaces"] == ["any"]
     assert deny["dst_addresses"] == ["Blocked_IPs"]
+    # UTM fields always present — missing on the device means empty, not absent,
+    # so "which policies lack Antivirus" is answerable from the normalized model.
+    assert deny["utm_status"] == ""
+    assert deny["av_profile"] == ""
     accept = policies[1]
     assert accept["name"] == "LAN to WAN"
     assert accept["services"] == ["HTTP", "HTTPS"]
     assert accept["nat"] == "enable"
+    assert accept["utm_status"] == "enable"
+    assert accept["av_profile"] == "default"
+    assert accept["ips_sensor"] == "default"
+    assert accept["webfilter_profile"] == ""
+    assert accept["application_list"] == ""
+    assert accept["ssl_ssh_profile"] == "certificate-inspection"
 
 
 @pytest.mark.asyncio

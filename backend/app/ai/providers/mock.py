@@ -282,6 +282,18 @@ class MockAIProvider:
                     # runner compacts; raw list for direct calls.
                     count = data.get("count") if isinstance(data, dict) else len(data)
                     parts.append(f"{count} matching interface(s) on {hostname}")
+                elif rtype == "firewall_policies":
+                    data = item.get("firewall_policies", {})
+                    if isinstance(data, dict) and "missing_av_profile" in data:
+                        missing = data["missing_av_profile"]
+                        total = data.get("count", 0)
+                        parts.append(
+                            f"{missing} of {total} firewall policies on {hostname} "
+                            "have no Antivirus profile attached"
+                        )
+                    else:
+                        rows = data if isinstance(data, list) else []
+                        parts.append(f"{len(rows)} firewall policies on {hostname}")
                 elif rtype == "users":
                     users = item.get("users", [])
                     parts.append(f"{len(users)} local account(s) on {hostname}")

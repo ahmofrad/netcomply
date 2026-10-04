@@ -119,6 +119,7 @@ function FirewallPoliciesTable({ rows }: { rows: AnyRow[] }) {
               <th>From → To</th>
               <th>Src → Dst</th>
               <th>Services</th>
+              <th>Security profiles</th>
               <th>Status</th>
             </tr>
           </thead>
@@ -139,6 +140,17 @@ function FirewallPoliciesTable({ rows }: { rows: AnyRow[] }) {
                   {join(p.src_addresses)} → {join(p.dst_addresses)}
                 </td>
                 <td className="mono">{join(p.services)}</td>
+                <td className="mono">
+                  {p.utm_status ? (
+                    p.av_profile ? (
+                      <span className="success-text">AV: {String(p.av_profile)}</span>
+                    ) : (
+                      <span className="danger-text">No AV profile</span>
+                    )
+                  ) : (
+                    <span className="muted">UTM off</span>
+                  )}
+                </td>
                 <td>{String(p.status)}</td>
               </tr>
             ))}

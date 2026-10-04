@@ -655,6 +655,18 @@ Reads (normalized):
                      /api/v2/monitor/lldp/neighbors fallback (7.4+). Local
                      port index maps to portN. Neighbor system_desc is
                      truncated to its first line for display.
+  firewall.policy.list  CMDB /api/v2/cmdb/firewall/policy. Normalized rows
+                     carry policy_id/name/status/action, src/dst interfaces
+                     and addresses, services, schedule, nat, log_traffic, and
+                     the UTM security-profile fields (utm_status master
+                     switch, av_profile, ips_sensor, webfilter_profile,
+                     application_list, ssl_ssh_profile). Profile fields are
+                     always present — empty means "not attached" — so "which
+                     policies lack Antivirus" is answerable deterministically;
+                     the chat summarizer digest adds exact aggregates
+                     (missing_av_profile, missing_av_policy_ids,
+                     by_utm_status, by_av_profile) computed over the full
+                     result.
 
 Validated against a FortiGate-1800F running FortiOS 7.2.13 (lab: FW-HQ-01).
 

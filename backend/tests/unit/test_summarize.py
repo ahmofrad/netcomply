@@ -65,6 +65,37 @@ async def test_mock_summary_empty():
 
 
 @pytest.mark.asyncio
+async def test_mock_summary_firewall_missing_av():
+    """Deterministic fallback answers the AV-coverage question exactly."""
+    summary = await MockAIProvider().summarize(
+        "which policies lack antivirus",
+        {
+            "devices": [
+                {
+                    "hostname": "FW-HQ-01",
+                    "results": [
+                        {
+                            "result_type": "firewall_policies",
+                            "status": "SUCCESS",
+                            "firewall_policies": {
+                                "count": 701,
+                                "by_utm_status": {"enable": 12},
+                                "by_av_profile": {"default": 10},
+                                "missing_av_profile": 691,
+                                "missing_av_policy_ids": [960, 958],
+                                "sample": [],
+                            },
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    assert "691 of 701 firewall policies on FW-HQ-01" in summary
+    assert "no Antivirus profile" in summary
+
+
+@pytest.mark.asyncio
 async def test_openai_summary_via_mock_transport(monkeypatch):
     monkeypatch.setenv("NETCOMPLY_AI_API_KEY", "test-key")
     monkeypatch.setenv("NETCOMPLY_AI_BASE_URL", "https://ai.test/v1")

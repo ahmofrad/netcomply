@@ -330,6 +330,15 @@ class FortiOSDriver:
                     "schedule": row.get("schedule") or "",
                     "nat": row.get("nat") or "",
                     "log_traffic": row.get("logtraffic") or "",
+                    # UTM/security profiles — always present (empty = not
+                    # attached) so "which policies lack profile X" is
+                    # answerable from the normalized model.
+                    "utm_status": row.get("utm-status") or "",
+                    "av_profile": row.get("av-profile") or "",
+                    "ips_sensor": row.get("ips-sensor") or "",
+                    "webfilter_profile": row.get("webfilter-profile") or "",
+                    "application_list": row.get("application-list") or "",
+                    "ssl_ssh_profile": row.get("ssl-ssh-profile") or "",
                 }
             )
         return policies

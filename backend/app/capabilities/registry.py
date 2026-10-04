@@ -1039,7 +1039,10 @@ register(
     Capability(
         name="firewall.policy.list",
         version="1.0",
-        description="Firewall policies with interfaces, addresses, services, action.",
+        description=(
+            "Firewall policies with interfaces, addresses, services, action, "
+            "and UTM security profiles."
+        ),
         operation_type="observe",
         access="read",
         risk=RiskLevel.LOW,

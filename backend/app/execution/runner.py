@@ -71,6 +71,106 @@ _DIGEST_LIST_TYPES = {
 }
 
 
+def _digest_result_item(result_type: str, status: str, payload: dict) -> dict:
+    """Compact one task-result payload for the chat summarizer.
+
+    Aggregates are computed over the FULL result (answers "how many"/"which
+    lack X" precisely); lists are then capped so the summarizer's input budget
+    holds. Pure function — unit-tested in tests/unit/test_result_digest.py.
+    """
+    item: dict = {"result_type": result_type, "status": status}
+    if result_type == "interface_errors":
+        interfaces = payload.get("interfaces") or []
+        item["interfaces"] = {
+            "count": len(interfaces),
+            "with_errors": sum(1 for i in interfaces if (i.get("total_errors") or 0) > 0),
+            # Sorted desc by total_errors already; top offenders fit the budget.
+            "top": interfaces[:10],
+        }
+    elif result_type == "interfaces":
+        interfaces = payload.get("interfaces") or []
+        by_oper: dict[str, int] = {}
+        by_admin: dict[str, int] = {}
+        for i in interfaces:
+            if i.get("oper_status"):
+                by_oper[i["oper_status"]] = by_oper.get(i["oper_status"], 0) + 1
+            if i.get("admin_status"):
+                by_admin[i["admin_status"]] = by_admin.get(i["admin_status"], 0) + 1
+        item["interfaces"] = {
+            "count": len(interfaces),
+            "by_oper_status": by_oper,
+            "by_admin_status": by_admin,
+            "sample": [
+                {
+                    "short_name": i.get("short_name"),
+                    "admin_status": i.get("admin_status"),
+                    "oper_status": i.get("oper_status"),
+                    "access_vlan": i.get("access_vlan"),
+                    "description": i.get("description"),
+                }
+                for i in interfaces[:15]
+            ],
+        }
+    elif result_type == "firewall_policies":
+        policies = payload.get("firewall_policies") or []
+        by_utm: dict[str, int] = {}
+        by_av: dict[str, int] = {}
+        missing_av: list[int] = []
+        for p in policies:
+            utm = p.get("utm_status") or ""
+            if utm:
+                by_utm[utm] = by_utm.get(utm, 0) + 1
+            av = p.get("av_profile") or ""
+            if av:
+                by_av[av] = by_av.get(av, 0) + 1
+            else:
+                pid = p.get("policy_id")
+                if pid is not None:
+                    missing_av.append(pid)
+        item["firewall_policies"] = {
+            "count": len(policies),
+            "by_utm_status": by_utm,
+            "by_av_profile": by_av,
+            # Exact: policies with NO Antivirus profile attached.
+            "missing_av_profile": len(missing_av),
+            "missing_av_policy_ids": missing_av,
+            "sample": [
+                {
+                    "policy_id": p.get("policy_id"),
+                    "name": p.get("name"),
+                    "action": p.get("action"),
+                    "status": p.get("status"),
+                    "utm_status": p.get("utm_status"),
+                    "av_profile": p.get("av_profile"),
+                    "ips_sensor": p.get("ips_sensor"),
+                    "webfilter_profile": p.get("webfilter_profile"),
+                }
+                for p in policies[:25]
+            ],
+        }
+    elif result_type == "users":
+        item["users"] = payload.get("users") or []
+    elif result_type == "facts":
+        item["facts"] = payload.get("facts") or {}
+    elif result_type in {"cli_output", "config"}:
+        key = "output" if result_type == "cli_output" else "config"
+        item[key] = str(payload.get(key, ""))[:800]
+    elif result_type == "backup":
+        item.update(payload)
+    elif result_type in _DIGEST_LIST_TYPES:
+        # Wave-1 reads: cap lists to 25 rows so the summarizer's input
+        # budget holds; counts always reflect the full result.
+        for key, value in payload.items():
+            if isinstance(value, list):
+                item[f"{key}_count"] = len(value)
+                item[key] = value[:25]
+            else:
+                item[key] = value
+    else:
+        item.update({k: v for k, v in payload.items() if k in {"error_code", "message"}})
+    return item
+
+
 class TaskRunner:
     def __init__(self) -> None:
         # Sessionmaker and asyncio primitives are bound in start(), never in
@@ -316,61 +416,7 @@ class TaskRunner:
                 {"hostname": device.hostname if device else "unknown", "results": []},
             )
             payload = row.result_json or {}
-            item: dict = {"result_type": row.result_type, "status": row.status}
-            if row.result_type == "interface_errors":
-                interfaces = payload.get("interfaces") or []
-                item["interfaces"] = {
-                    "count": len(interfaces),
-                    "with_errors": sum(1 for i in interfaces if (i.get("total_errors") or 0) > 0),
-                    # Sorted desc by total_errors already; top offenders fit the budget.
-                    "top": interfaces[:10],
-                }
-            elif row.result_type == "interfaces":
-                interfaces = payload.get("interfaces") or []
-                # Compact digest: aggregates from the FULL result (answers
-                # "how many" precisely) + small sample with key fields only.
-                by_oper: dict[str, int] = {}
-                by_admin: dict[str, int] = {}
-                for i in interfaces:
-                    if i.get("oper_status"):
-                        by_oper[i["oper_status"]] = by_oper.get(i["oper_status"], 0) + 1
-                    if i.get("admin_status"):
-                        by_admin[i["admin_status"]] = by_admin.get(i["admin_status"], 0) + 1
-                item["interfaces"] = {
-                    "count": len(interfaces),
-                    "by_oper_status": by_oper,
-                    "by_admin_status": by_admin,
-                    "sample": [
-                        {
-                            "short_name": i.get("short_name"),
-                            "admin_status": i.get("admin_status"),
-                            "oper_status": i.get("oper_status"),
-                            "access_vlan": i.get("access_vlan"),
-                            "description": i.get("description"),
-                        }
-                        for i in interfaces[:15]
-                    ],
-                }
-            elif row.result_type == "users":
-                item["users"] = payload.get("users") or []
-            elif row.result_type == "facts":
-                item["facts"] = payload.get("facts") or {}
-            elif row.result_type in {"cli_output", "config"}:
-                key = "output" if row.result_type == "cli_output" else "config"
-                item[key] = str(payload.get(key, ""))[:800]
-            elif row.result_type == "backup":
-                item.update(payload)
-            elif row.result_type in _DIGEST_LIST_TYPES:
-                # Wave-1 reads: cap lists to 25 rows so the summarizer's input
-                # budget holds; counts always reflect the full result.
-                for key, value in payload.items():
-                    if isinstance(value, list):
-                        item[f"{key}_count"] = len(value)
-                        item[key] = value[:25]
-                    else:
-                        item[key] = value
-            else:
-                item.update({k: v for k, v in payload.items() if k in {"error_code", "message"}})
+            item = _digest_result_item(row.result_type, row.status, payload)
             entry["results"].append(item)
             digest["devices"] = list(by_device.values())
 
