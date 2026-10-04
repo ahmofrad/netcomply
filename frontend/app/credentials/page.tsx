@@ -1,6 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import EmptyState from "@/components/EmptyState";
+import ErrorAlert from "@/components/ErrorAlert";
+import LoadingSkeleton from "@/components/LoadingSkeleton";
+import PageHeader from "@/components/PageHeader";
 import { api, type CredentialProfile } from "@/lib/api";
 
 interface FormState {
@@ -109,21 +113,17 @@ export default function CredentialsPage() {
 
   return (
     <>
-      <div className="topbar">
-        <div className="title">
-          <h1>Credential Profiles</h1>
-          <p>Secrets are encrypted at rest and never shown after creation.</p>
-        </div>
-        <button className="btn btn-primary" onClick={startCreate}>
-          + New Profile
-        </button>
-      </div>
+      <PageHeader
+        title="Credential Profiles"
+        subtitle="Secrets are encrypted at rest and never shown after creation."
+        actions={
+          <button className="btn btn-primary" onClick={startCreate}>
+            + New Profile
+          </button>
+        }
+      />
 
-      {error && (
-        <div className="errorbox" role="alert">
-          {error}
-        </div>
-      )}
+      {error && <ErrorAlert message={error} />}
       {notice && <div className="infobox">{notice}</div>}
 
       {showForm && (
@@ -191,16 +191,9 @@ export default function CredentialsPage() {
       )}
 
       <section className="card panel">
-        {profiles === null && (
-          <div className="loading-state" aria-busy="true">
-            <div className="skeleton" skl-row />
-          </div>
-        )}
+        {profiles === null && <LoadingSkeleton />}
         {profiles !== null && profiles.length === 0 && (
-          <div className="empty">
-            <h3>No credential profiles</h3>
-            <p>Create one before adding devices.</p>
-          </div>
+          <EmptyState title="No credential profiles" hint="Create one before adding devices." />
         )}
         {profiles !== null && profiles.length > 0 && (
           <div className="table-wrap">

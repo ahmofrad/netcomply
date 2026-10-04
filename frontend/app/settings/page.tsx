@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import ErrorAlert from "@/components/ErrorAlert";
+import PageHeader from "@/components/PageHeader";
 import { api, type CollectionStatus } from "@/lib/api";
 
 interface Me {
@@ -29,18 +31,9 @@ export default function SettingsPage() {
 
   return (
     <>
-      <div className="topbar">
-        <div className="title">
-          <h1>Settings</h1>
-          <p>System status and administration.</p>
-        </div>
-      </div>
+      <PageHeader title="Settings" subtitle="System status and administration." />
 
-      {error && (
-        <div className="errorbox" role="alert">
-          {error}
-        </div>
-      )}
+      {error && <ErrorAlert message={error} />}
 
       <div className="grid grid-2">
         <section className="card panel">

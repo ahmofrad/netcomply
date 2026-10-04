@@ -2,6 +2,10 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import EmptyState from "@/components/EmptyState";
+import ErrorAlert from "@/components/ErrorAlert";
+import LoadingSkeleton from "@/components/LoadingSkeleton";
+import PageHeader from "@/components/PageHeader";
 import { api, type ApprovalRecord, type Task } from "@/lib/api";
 
 export default function ApprovalsPage() {
@@ -21,18 +25,12 @@ export default function ApprovalsPage() {
 
   return (
     <>
-      <div className="topbar">
-        <div className="title">
-          <h1>Approvals</h1>
-          <p>Write changes require explicit approval bound to an exact plan version.</p>
-        </div>
-      </div>
+      <PageHeader
+        title="Approvals"
+        subtitle="Write changes require explicit approval bound to an exact plan version."
+      />
 
-      {error && (
-        <div className="errorbox" role="alert">
-          {error}
-        </div>
-      )}
+      {error && <ErrorAlert message={error} />}
 
       <div className="tabs mb-6">
         <span
@@ -55,16 +53,12 @@ export default function ApprovalsPage() {
 
       {tab === "pending" && (
         <section className="card panel">
-          {pending === null && (
-            <div className="loading-state" aria-busy="true">
-              <div className="skeleton" skl-row />
-            </div>
-          )}
+          {pending === null && <LoadingSkeleton variant="form" />}
           {pending !== null && pending.length === 0 && (
-            <div className="empty">
-              <h3>Nothing awaiting approval</h3>
-              <p>Change plans will appear here when write tasks are ready for review.</p>
-            </div>
+            <EmptyState
+              title="Nothing awaiting approval"
+              hint="Change plans will appear here when write tasks are ready for review."
+            />
           )}
           {pending !== null && pending.length > 0 && (
             <div className="table-wrap">
@@ -99,16 +93,9 @@ export default function ApprovalsPage() {
 
       {tab === "history" && (
         <section className="card panel">
-          {history === null && (
-            <div className="loading-state" aria-busy="true">
-              <div className="skeleton" skl-row />
-            </div>
-          )}
+          {history === null && <LoadingSkeleton variant="form" />}
           {history !== null && history.length === 0 && (
-            <div className="empty">
-              <h3>No decisions yet</h3>
-              <p>Approval and rejection records will appear here.</p>
-            </div>
+            <EmptyState title="No decisions yet" hint="Approval and rejection records will appear here." />
           )}
           {history !== null && history.length > 0 && (
             <div className="table-wrap">

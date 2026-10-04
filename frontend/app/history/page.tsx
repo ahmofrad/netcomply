@@ -2,6 +2,10 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import EmptyState from "@/components/EmptyState";
+import ErrorAlert from "@/components/ErrorAlert";
+import LoadingSkeleton from "@/components/LoadingSkeleton";
+import PageHeader from "@/components/PageHeader";
 import { api, type AuditEvent } from "@/lib/api";
 
 export default function HistoryPage() {
@@ -18,12 +22,7 @@ export default function HistoryPage() {
 
   return (
     <>
-      <div className="topbar">
-        <div className="title">
-          <h1>History</h1>
-          <p>Append-only audit trail of all activity in Netcomply.</p>
-        </div>
-      </div>
+      <PageHeader title="History" subtitle="Append-only audit trail of all activity in Netcomply." />
       <section className="card panel">
         <div className="toolbar grid-2">
           <select
@@ -47,21 +46,10 @@ export default function HistoryPage() {
           </select>
         </div>
 
-        {error && (
-          <div className="errorbox" role="alert">
-            {error}
-          </div>
-        )}
-        {events === null && !error && (
-          <div className="loading-state" aria-busy="true">
-            <div className="skeleton" skl-row />
-          </div>
-        )}
+        {error && <ErrorAlert message={error} />}
+        {events === null && !error && <LoadingSkeleton />}
         {events !== null && events.length === 0 && (
-          <div className="empty">
-            <h3>No events yet</h3>
-            <p>Actions across Netcomply will appear here.</p>
-          </div>
+          <EmptyState title="No events yet" hint="Actions across Netcomply will appear here." />
         )}
         {events !== null && events.length > 0 && (
           <div className="table-wrap mt-4">

@@ -2,6 +2,10 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import EmptyState from "@/components/EmptyState";
+import ErrorAlert from "@/components/ErrorAlert";
+import LoadingSkeleton from "@/components/LoadingSkeleton";
+import PageHeader from "@/components/PageHeader";
 import { api, type Task } from "@/lib/api";
 
 function statusBadge(status: string): string {
@@ -31,31 +35,16 @@ export default function TasksPage() {
 
   return (
     <>
-      <div className="topbar">
-        <div className="title">
-          <h1>Tasks</h1>
-          <p>Every request becomes an auditable task.</p>
-        </div>
-      </div>
+      <PageHeader title="Tasks" subtitle="Every request becomes an auditable task." />
       <section className="card panel">
-        {error && (
-          <div className="errorbox" role="alert">
-            {error}
-          </div>
-        )}
-        {tasks === null && !error && (
-          <div className="loading-state" aria-busy="true">
-            <div className="skeleton" skl-row />
-          </div>
-        )}
+        {error && <ErrorAlert message={error} />}
+        {tasks === null && !error && <LoadingSkeleton />}
         {tasks !== null && tasks.length === 0 && (
-          <div className="empty">
-            <h3>No tasks yet</h3>
-            <p>Ask something in Chat to create your first task.</p>
+          <EmptyState title="No tasks yet" hint="Ask something in Chat to create your first task.">
             <Link href="/chat" className="btn btn-primary">
               Open Chat
             </Link>
-          </div>
+          </EmptyState>
         )}
         {tasks !== null && tasks.length > 0 && (
           <div className="table-wrap">

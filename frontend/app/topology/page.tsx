@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import ErrorAlert from "@/components/ErrorAlert";
+import LoadingSkeleton from "@/components/LoadingSkeleton";
+import PageHeader from "@/components/PageHeader";
 import TopologyGraphView from "@/components/TopologyGraph";
 import { api, type TopologyGraph } from "@/lib/api";
 
@@ -30,30 +33,19 @@ export default function TopologyPage() {
 
   return (
     <>
-      <div className="topbar">
-        <div className="title">
-          <h1>Topology</h1>
-          <p>
-            Network graph from CDP/LLDP neighbors. Blue nodes are managed devices; gray are
-            unmanaged hosts.
-          </p>
-        </div>
-        <button className="btn btn-primary" onClick={refresh} disabled={refreshing}>
-          {refreshing ? "Sweeping…" : "Refresh from network"}
-        </button>
-      </div>
+      <PageHeader
+        title="Topology"
+        subtitle="Network graph from CDP/LLDP neighbors. Blue nodes are managed devices; gray are unmanaged hosts."
+        actions={
+          <button className="btn btn-primary" onClick={refresh} disabled={refreshing}>
+            {refreshing ? "Sweeping…" : "Refresh from network"}
+          </button>
+        }
+      />
 
-      {error && (
-        <div className="errorbox" role="alert">
-          {error}
-        </div>
-      )}
+      {error && <ErrorAlert message={error} />}
 
-      {graph === null && !error && (
-        <div className="loading-state" aria-busy="true">
-          <div className="skeleton" skl-graph />
-        </div>
-      )}
+      {graph === null && !error && <LoadingSkeleton variant="graph" />}
 
       {graph !== null && (
         <>

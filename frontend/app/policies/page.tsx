@@ -1,6 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import EmptyState from "@/components/EmptyState";
+import ErrorAlert from "@/components/ErrorAlert";
+import LoadingSkeleton from "@/components/LoadingSkeleton";
+import PageHeader from "@/components/PageHeader";
 import { api, type Finding, type Policy } from "@/lib/api";
 import { statusBadge } from "@/lib/status";
 
@@ -63,33 +67,20 @@ export default function PoliciesPage() {
 
   return (
     <>
-      <div className="topbar">
-        <div className="title">
-          <h1>Policies</h1>
-          <p>Persistent desired state. Findings remediate through approval-gated tasks.</p>
-        </div>
-      </div>
+      <PageHeader
+        title="Policies"
+        subtitle="Persistent desired state. Findings remediate through approval-gated tasks."
+      />
 
-      {error && (
-        <div className="errorbox" role="alert">
-          {error}
-        </div>
-      )}
+      {error && <ErrorAlert message={error} />}
 
       <section className="card panel">
-        {policies === null && (
-          <div className="loading-state" aria-busy="true">
-            <div className="skeleton" skl-row />
-          </div>
-        )}
+        {policies === null && <LoadingSkeleton />}
         {policies !== null && policies.length === 0 && (
-          <div className="empty">
-            <h3>No policies yet</h3>
-            <p>
-              Create one to enforce desired state — for example, &ldquo;unused access ports must be
-              shut after 30 days.&rdquo;
-            </p>
-          </div>
+          <EmptyState
+            title="No policies yet"
+            hint='Create one to enforce desired state — for example, "unused access ports must be shut after 30 days."'
+          />
         )}
         {policies !== null && policies.length > 0 && (
           <div className="table-wrap">

@@ -2,6 +2,10 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import EmptyState from "@/components/EmptyState";
+import ErrorAlert from "@/components/ErrorAlert";
+import LoadingSkeleton from "@/components/LoadingSkeleton";
+import PageHeader from "@/components/PageHeader";
 import { api, type Runbook } from "@/lib/api";
 
 const WRITE_CAPS = new Set(["interface.shutdown", "interface.no_shutdown", "interface.set_description"]);
@@ -34,12 +38,10 @@ export default function RunbooksPage() {
 
   return (
     <>
-      <div className="topbar">
-        <div className="title">
-          <h1>Runbooks</h1>
-          <p>Saved task templates. Launching creates a task through the same pipeline.</p>
-        </div>
-      </div>
+      <PageHeader
+        title="Runbooks"
+        subtitle="Saved task templates. Launching creates a task through the same pipeline."
+      />
 
       {launchedTask && (
         <div className="infobox">
@@ -49,23 +51,15 @@ export default function RunbooksPage() {
           </Link>
         </div>
       )}
-      {error && (
-        <div className="errorbox" role="alert">
-          {error}
-        </div>
-      )}
+      {error && <ErrorAlert message={error} />}
 
       <section className="card panel">
-        {runbooks === null && (
-          <div className="loading-state" aria-busy="true">
-            <div className="skeleton" skl-row />
-          </div>
-        )}
+        {runbooks === null && <LoadingSkeleton />}
         {runbooks !== null && runbooks.length === 0 && (
-          <div className="empty">
-            <h3>No runbooks yet</h3>
-            <p>Save a task as a runbook from any task detail page, or create one here.</p>
-          </div>
+          <EmptyState
+            title="No runbooks yet"
+            hint="Save a task as a runbook from any task detail page, or create one here."
+          />
         )}
         {runbooks !== null && runbooks.length > 0 && (
           <div className="table-wrap">

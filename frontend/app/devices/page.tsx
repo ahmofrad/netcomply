@@ -2,6 +2,10 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import EmptyState from "@/components/EmptyState";
+import ErrorAlert from "@/components/ErrorAlert";
+import LoadingSkeleton from "@/components/LoadingSkeleton";
+import PageHeader from "@/components/PageHeader";
 import { api, type Device } from "@/lib/api";
 
 function statusClass(status: Device["connectivity_status"]): string {
@@ -51,15 +55,15 @@ export default function DevicesPage() {
 
   return (
     <>
-      <div className="topbar">
-        <div className="title">
-          <h1>Devices</h1>
-          <p>Manage your network inventory.</p>
-        </div>
-        <Link href="/devices/new" className="btn btn-primary">
-          + Add Device
-        </Link>
-      </div>
+      <PageHeader
+        title="Devices"
+        subtitle="Manage your network inventory."
+        actions={
+          <Link href="/devices/new" className="btn btn-primary">
+            + Add Device
+          </Link>
+        }
+      />
       <section className="card panel">
         <div className="toolbar">
           <input
@@ -71,24 +75,12 @@ export default function DevicesPage() {
           />
         </div>
 
-        {error && (
-          <div className="errorbox" role="alert">
-            <b>Could not load devices.</b> {error}
-          </div>
-        )}
+        {error && <ErrorAlert lead="Could not load devices." message={error} />}
 
-        {devices === null && !error && (
-          <div className="loading-state" aria-busy="true">
-            <div className="skeleton" skl-row />
-            <div className="skeleton" skl-row-sm skl-w-65 />
-          </div>
-        )}
+        {devices === null && !error && <LoadingSkeleton />}
 
         {devices !== null && devices.length === 0 && (
-          <div className="empty">
-            <h3>No devices found</h3>
-            <p>Add your first Cisco switch to start running tasks.</p>
-          </div>
+          <EmptyState title="No devices found" hint="Add your first Cisco switch to start running tasks." />
         )}
 
         {devices !== null && devices.length > 0 && (

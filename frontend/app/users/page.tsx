@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import ErrorAlert from "@/components/ErrorAlert";
+import LoadingSkeleton from "@/components/LoadingSkeleton";
+import PageHeader from "@/components/PageHeader";
 import { api, type UserRecord } from "@/lib/api";
 
 const ROLES = ["viewer", "operator", "engineer", "approver", "admin"];
@@ -58,21 +61,17 @@ export default function UsersPage() {
 
   return (
     <>
-      <div className="topbar">
-        <div className="title">
-          <h1>Users</h1>
-          <p>Accounts and roles. Passwords are Argon2id-hashed; tokens die with the account.</p>
-        </div>
-        <button className="btn btn-primary" onClick={() => setShowCreate(!showCreate)}>
-          {showCreate ? "Cancel" : "+ Add User"}
-        </button>
-      </div>
+      <PageHeader
+        title="Users"
+        subtitle="Accounts and roles. Passwords are Argon2id-hashed; tokens die with the account."
+        actions={
+          <button className="btn btn-primary" onClick={() => setShowCreate(!showCreate)}>
+            {showCreate ? "Cancel" : "+ Add User"}
+          </button>
+        }
+      />
 
-      {error && (
-        <div className="errorbox" role="alert">
-          {error}
-        </div>
-      )}
+      {error && <ErrorAlert message={error} />}
 
       {showCreate && (
         <section className="card panel mb-6 narrow">
@@ -140,11 +139,7 @@ export default function UsersPage() {
       )}
 
       <section className="card panel">
-        {users === null && (
-          <div className="loading-state" aria-busy="true">
-            <div className="skeleton" skl-row />
-          </div>
-        )}
+        {users === null && <LoadingSkeleton />}
         {users !== null && (
           <div className="table-wrap">
             <table className="table">
