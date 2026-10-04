@@ -127,8 +127,8 @@ export default function CredentialsPage() {
       {notice && <div className="infobox">{notice}</div>}
 
       {showForm && (
-        <section className="card panel" style={{ marginBottom: 18, maxWidth: 560 }}>
-          <h2 style={{ marginTop: 0, fontSize: 18 }}>
+        <section className="card panel mb-6 narrow">
+          <h2 className="card-title">
             {editing ? `Edit: ${editing.name}` : "New credential profile"}
           </h2>
           <form onSubmit={submit}>
@@ -193,7 +193,7 @@ export default function CredentialsPage() {
       <section className="card panel">
         {profiles === null && (
           <div className="loading-state" aria-busy="true">
-            <div className="skeleton" style={{ height: 18, width: "40%", margin: "0 auto 10px" }} />
+            <div className="skeleton" skl-row />
           </div>
         )}
         {profiles !== null && profiles.length === 0 && (
@@ -227,7 +227,7 @@ export default function CredentialsPage() {
                         {p.enabled ? "Active" : "Disabled"}
                       </span>
                     </td>
-                    <td style={{ whiteSpace: "nowrap" }}>
+                    <td className="nowrap">
                       <button className="btn btn-secondary" onClick={() => startEdit(p)}>
                         Edit
                       </button>{" "}

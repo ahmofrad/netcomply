@@ -34,7 +34,7 @@ export default function ApprovalsPage() {
         </div>
       )}
 
-      <div className="tabs" style={{ marginBottom: 18 }}>
+      <div className="tabs mb-6">
         <span
           className={`tab ${tab === "pending" ? "active" : ""}`}
           onClick={() => setTab("pending")}
@@ -57,7 +57,7 @@ export default function ApprovalsPage() {
         <section className="card panel">
           {pending === null && (
             <div className="loading-state" aria-busy="true">
-              <div className="skeleton" style={{ height: 18, width: "40%", margin: "0 auto 10px" }} />
+              <div className="skeleton" skl-row />
             </div>
           )}
           {pending !== null && pending.length === 0 && (
@@ -101,7 +101,7 @@ export default function ApprovalsPage() {
         <section className="card panel">
           {history === null && (
             <div className="loading-state" aria-busy="true">
-              <div className="skeleton" style={{ height: 18, width: "40%", margin: "0 auto 10px" }} />
+              <div className="skeleton" skl-row />
             </div>
           )}
           {history !== null && history.length === 0 && (

@@ -79,7 +79,7 @@ export default function PoliciesPage() {
       <section className="card panel">
         {policies === null && (
           <div className="loading-state" aria-busy="true">
-            <div className="skeleton" style={{ height: 18, width: "40%", margin: "0 auto 10px" }} />
+            <div className="skeleton" skl-row />
           </div>
         )}
         {policies !== null && policies.length === 0 && (
@@ -123,7 +123,7 @@ export default function PoliciesPage() {
                         {p.enabled ? "Enabled" : "Disabled"}
                       </span>
                     </td>
-                    <td style={{ whiteSpace: "nowrap" }}>
+                    <td className="nowrap">
                       <button className="btn btn-secondary" onClick={() => showFindings(p)}>
                         Findings
                       </button>{" "}
@@ -147,8 +147,8 @@ export default function PoliciesPage() {
       </section>
 
       {selected && (
-        <section className="card panel" style={{ marginTop: 18 }}>
-          <div className="section-title" style={{ marginTop: 0 }}>
+        <section className="card panel mt-6">
+          <div className="section-title mt-0">
             <h2>Findings: {selected.name}</h2>
           </div>
           {findings.length === 0 ? (

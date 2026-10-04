@@ -127,7 +127,7 @@ export default function TaskDetailPage({
       <Link href="/tasks" className="small muted">
         &larr; Back to Tasks
       </Link>
-      <div className="topbar" style={{ marginTop: 10 }}>
+      <div className="topbar mt-4">
         <div className="title">
           <h1>
             Task {id?.slice(0, 8)}{" "}
@@ -227,8 +227,8 @@ export default function TaskDetailPage({
       )}
 
       {execution && (
-        <section className="card panel" style={{ marginBottom: 18 }}>
-          <div className="section-title" style={{ marginTop: 0 }}>
+        <section className="card panel mb-6">
+          <div className="section-title mt-0">
             <h2>Execution #{execution.attempt_number}</h2>
             <span className={statusBadge(execution.status)}>{execution.status}</span>
           </div>
@@ -260,7 +260,7 @@ export default function TaskDetailPage({
 
       {changeItems.length > 0 && (
         <section className="card panel">
-          <div className="section-title" style={{ marginTop: 0 }}>
+          <div className="section-title mt-0">
             <h2>Change Results</h2>
             <b>
               {verified} verified &middot; {failedItems} failed
@@ -298,16 +298,16 @@ export default function TaskDetailPage({
       )}
 
       {results && results.items.length > 0 && (
-        <section className="card panel" style={{ marginTop: 18 }}>
-          <div className="section-title" style={{ marginTop: 0 }}>
+        <section className="card panel mt-6">
+          <div className="section-title mt-0">
             <h2>Read Results</h2>
             <b>
               {results.summary.succeeded} succeeded &middot; {results.summary.failed} failed
             </b>
           </div>
           {results.items.map((item) => (
-            <div key={item.id} style={{ marginBottom: 12 }}>
-              <p className="small muted" style={{ margin: "0 0 2px" }}>
+            <div key={item.id} className="mb-3">
+              <p className="small muted mb-05">
                 {item.result_type} &middot;{" "}
                 <span className={statusBadge(item.status)}>{item.status}</span>
               </p>

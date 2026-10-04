@@ -58,11 +58,11 @@ export default function LoginPage() {
               onChange={(e) => setPassword(e.target.value)}
             />
           </label>
-          <button className="btn btn-primary" style={{ width: "100%" }} disabled={busy}>
+          <button className="btn btn-primary w-full"  disabled={busy}>
             {busy ? "Signing in…" : "Sign in"}
           </button>
         </form>
-        <p className="small muted" style={{ marginTop: 16 }}>
+        <p className="small muted mt-4">
           All sign-ins are audited. Contact an administrator if you need access.
         </p>
       </div>

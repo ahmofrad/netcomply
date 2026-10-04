@@ -75,8 +75,8 @@ export default function UsersPage() {
       )}
 
       {showCreate && (
-        <section className="card panel" style={{ marginBottom: 18, maxWidth: 560 }}>
-          <h2 style={{ marginTop: 0, fontSize: 18 }}>New user</h2>
+        <section className="card panel mb-6 narrow">
+          <h2 className="card-title">New user</h2>
           <form onSubmit={create}>
             <div className="form-row">
               <label className="field">
@@ -110,9 +110,9 @@ export default function UsersPage() {
             </label>
             <div className="field">
               <span>Roles</span>
-              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 6 }}>
+              <div className="flex gap-3 wrap mt-15">
                 {ROLES.map((r) => (
-                  <label key={r} style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                  <label key={r} className="flex gap-4 items-center">
                     <input
                       type="checkbox"
                       checked={form.roles.includes(r)}
@@ -142,7 +142,7 @@ export default function UsersPage() {
       <section className="card panel">
         {users === null && (
           <div className="loading-state" aria-busy="true">
-            <div className="skeleton" style={{ height: 18, width: "40%", margin: "0 auto 10px" }} />
+            <div className="skeleton" skl-row />
           </div>
         )}
         {users !== null && (

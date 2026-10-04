@@ -233,19 +233,18 @@ export default function ChatPage() {
   }
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "250px 1fr", gap: 18 }}>
+    <div className="chat-layout">
       <aside>
         <button
-          className="btn btn-secondary"
-          style={{ width: "100%", marginBottom: 12 }}
+          className="btn btn-secondary w-full mb-3"
+          
           onClick={newSession}
         >
           + New chat
         </button>
         <div
           ref={sidebarRef}
-          className="card"
-          style={{ padding: 8, maxHeight: "70vh", overflowY: "auto" }}
+          className="card sessions-card"
         >
           {sessions.map((s) => (
             <div
@@ -254,22 +253,12 @@ export default function ChatPage() {
               role="button"
               tabIndex={0}
               onKeyDown={(e) => e.key === "Enter" && openSession(s.id)}
-              style={{
-                padding: "8px 10px",
-                borderRadius: 8,
-                cursor: "pointer",
-                fontSize: 13,
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                gap: 6,
-                background: s.id === sessionId ? "var(--blue-soft)" : "transparent",
-              }}
+              className={`session-row${s.id === sessionId ? " active" : ""}`}
             >
               {renaming === s.id ? (
                 <input
-                  className="input"
-                  style={{ fontSize: 12, padding: "4px 6px" }}
+                  className="input input-compact"
+                  
                   value={renameText}
                   autoFocus
                   onChange={(e) => setRenameText(e.target.value)}
@@ -284,12 +273,12 @@ export default function ChatPage() {
               ) : (
                 <>
                   <span
-                    style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}
+                    className="session-row-title"
                   >
                     {s.title ?? "Untitled chat"}
                     <div className="small muted">{relativeTime(s.created_at)}</div>
                   </span>
-                  <span style={{ display: "flex", gap: 2 }}>
+                  <span className="session-row-actions">
                     <button
                       aria-label={`Rename chat ${s.title ?? s.id.slice(0, 8)}`}
                       onClick={(e) => {
@@ -297,14 +286,14 @@ export default function ChatPage() {
                         setRenaming(s.id);
                         setRenameText(s.title ?? "");
                       }}
-                      style={{ background: "none", border: 0, cursor: "pointer", color: "var(--muted)", padding: 2 }}
+                      className="icon-btn"
                     >
                       &#9998;
                     </button>
                     <button
                       aria-label={`Remove chat ${s.title ?? s.id.slice(0, 8)}`}
                       onClick={(e) => removeSession(s.id, e)}
-                      style={{ background: "none", border: 0, cursor: "pointer", color: "var(--muted)", padding: 2 }}
+                      className="icon-btn"
                     >
                       &#10005;
                     </button>
@@ -315,8 +304,8 @@ export default function ChatPage() {
           ))}
           {sessions.length < sessionsTotal && (
             <button
-              className="btn btn-secondary"
-              style={{ width: "100%", marginTop: 8 }}
+              className="btn btn-secondary w-full mt-2"
+              
               onClick={() => loadSessions(sessionsOffset, true)}
             >
               Load more ({sessionsTotal - sessions.length} remaining)
@@ -328,7 +317,7 @@ export default function ChatPage() {
       <div className="chat-wrap">
         {messages.length === 0 && (
           <>
-            <section className="hero" style={{ margin: "30px 0 20px" }}>
+            <section className="hero hero-compact">
               <h1>Netcomply Chat</h1>
               <p>Ask questions about your network. Writes always produce a reviewable plan.</p>
             </section>
@@ -367,7 +356,7 @@ export default function ChatPage() {
               <div className="bubble">
                 {m.role === "assistant" ? <Markdown text={m.content} /> : m.content}
                 {m.task_id && (
-                  <p className="small muted" style={{ margin: "6px 0 0" }}>
+                  <p className="small muted mt-15 mb-0">
                     {m.taskStatus && !TERMINAL.includes(m.taskStatus) ? (
                       <span className="status blue">
                         <span className="pulse" aria-hidden="true" /> {STAGE_TEXT[m.taskStatus] ?? m.taskStatus}
@@ -383,10 +372,10 @@ export default function ChatPage() {
                   </p>
                 )}
                 {m.taskResults && m.taskResults.items.length > 0 && (
-                  <div style={{ marginTop: 6 }}>
+                  <div className="mt-15">
                     <button
-                      className="small link"
-                      style={{ background: "none", border: 0, cursor: "pointer", padding: 0 }}
+                      className="small link link-btn"
+                      
                       onClick={() =>
                         setMessages((prev) =>
                           prev.map((x) =>
@@ -407,9 +396,9 @@ export default function ChatPage() {
           <div ref={bottomRef} />
         </div>
 
-        <div className="chat-input" style={{ marginTop: 18 }}>
+        <div className="chat-input mt-6">
           <textarea
-            className="input"
+            className="input resize-y"
             aria-label="Network request"
             placeholder="Ask Netcomply… (Enter to send, Shift+Enter for a new line, ↑ to edit last)"
             value={input}
@@ -417,7 +406,6 @@ export default function ChatPage() {
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={onInputKeyDown}
             disabled={sending}
-            style={{ resize: "vertical" }}
           />
           <button
             className="btn btn-primary"

@@ -58,7 +58,7 @@ export default function RunbooksPage() {
       <section className="card panel">
         {runbooks === null && (
           <div className="loading-state" aria-busy="true">
-            <div className="skeleton" style={{ height: 18, width: "40%", margin: "0 auto 10px" }} />
+            <div className="skeleton" skl-row />
           </div>
         )}
         {runbooks !== null && runbooks.length === 0 && (
@@ -116,8 +116,8 @@ export default function RunbooksPage() {
       </section>
 
       {launching && (
-        <div className="card panel" style={{ marginTop: 18, maxWidth: 560 }}>
-          <h2 style={{ marginTop: 0, fontSize: 18 }}>Launch: {launching.name}</h2>
+        <div className="card panel mt-6 narrow">
+          <h2 className="card-title">Launch: {launching.name}</h2>
           {launching.required_variables.length === 0 && (
             <p className="small muted">This runbook has no variables. Launch it directly.</p>
           )}
@@ -145,7 +145,7 @@ export default function RunbooksPage() {
             </button>
           </div>
           {launching.actions.some((a) => WRITE_CAPS.has(a.capability)) && (
-            <p className="small muted" style={{ marginTop: 10 }}>
+            <p className="small muted mt-4">
               This runbook writes configuration. It will produce a change plan that still requires
               approval before any network change.
             </p>

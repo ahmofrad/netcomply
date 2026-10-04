@@ -131,7 +131,7 @@ export default function IdentitySettingsPage() {
       <Link href="/settings" className="small muted">
         &larr; Back to Settings
       </Link>
-      <div className="topbar" style={{ marginTop: 10 }}>
+      <div className="topbar mt-4">
         <div className="title">
           <h1>Identity (LDAP)</h1>
           <p>Directory sign-in: import users or groups and assign Netcomply roles.</p>
@@ -150,7 +150,7 @@ export default function IdentitySettingsPage() {
       )}
 
       <section className="card panel">
-        <h2 style={{ marginTop: 0, fontSize: 18 }}>Directory connection</h2>
+        <h2 className="card-title">Directory connection</h2>
         <div className="form-row">
           <label className="field">
             Server URI
@@ -214,7 +214,7 @@ export default function IdentitySettingsPage() {
             </select>
           </label>
         </div>
-        <div style={{ display: "flex", gap: 10 }}>
+        <div className="flex">
           <button className="btn btn-primary" onClick={save} disabled={busy}>
             Save
           </button>
@@ -224,17 +224,17 @@ export default function IdentitySettingsPage() {
         </div>
       </section>
 
-      <section className="card panel" style={{ marginTop: 18 }}>
-        <h2 style={{ marginTop: 0, fontSize: 18 }}>Import users or groups</h2>
+      <section className="card panel mt-6">
+        <h2 className="card-title">Import users or groups</h2>
         <p className="small muted">
           Imported <b>users</b> sign in with their directory password. Imported{" "}
           <b>groups</b> authorize every directory member at the assigned role — their account is
           created on first login.
         </p>
-        <div style={{ display: "flex", gap: 10, marginBottom: 14 }}>
+        <div className="flex mb-3">
           <select
-            className="select"
-            style={{ width: 140 }}
+            className="select w-140"
+            
             value={searchKind}
             onChange={(e) => setSearchKind(e.target.value as "users" | "groups")}
           >
@@ -242,8 +242,8 @@ export default function IdentitySettingsPage() {
             <option value="groups">Groups</option>
           </select>
           <input
-            className="input"
-            style={{ flex: 1 }}
+            className="input flex-1"
+            
             placeholder={searchKind === "users" ? "Search by name or username…" : "Search groups…"}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -276,8 +276,8 @@ export default function IdentitySettingsPage() {
                     <td className="mono small">{entry.dn}</td>
                     <td>
                       <select
-                        className="select"
-                        style={{ width: 130 }}
+                        className="select w-130"
+                        
                         value={roleFor[entry.dn] ?? "viewer"}
                         onChange={(e) =>
                           setRoleFor({ ...roleFor, [entry.dn]: e.target.value })
@@ -308,8 +308,8 @@ export default function IdentitySettingsPage() {
       </section>
 
       {mappings.length > 0 && (
-        <section className="card panel" style={{ marginTop: 18 }}>
-          <h2 style={{ marginTop: 0, fontSize: 18 }}>Group role mappings</h2>
+        <section className="card panel mt-6">
+          <h2 className="card-title">Group role mappings</h2>
           <div className="table-wrap">
             <table className="table">
               <thead>

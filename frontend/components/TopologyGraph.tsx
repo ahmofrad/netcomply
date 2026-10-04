@@ -116,7 +116,7 @@ export default function TopologyGraphView({ graph }: { graph: TopologyGraph }) {
   return (
     <svg
       viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-      style={{ width: "100%", background: "#0d1b2a", borderRadius: 12 }}
+      className="topo-canvas"
       role="img"
       aria-label="Network topology graph"
     >

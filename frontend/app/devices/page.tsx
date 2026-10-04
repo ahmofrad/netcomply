@@ -79,8 +79,8 @@ export default function DevicesPage() {
 
         {devices === null && !error && (
           <div className="loading-state" aria-busy="true">
-            <div className="skeleton" style={{ height: 18, width: "40%", margin: "0 auto 10px" }} />
-            <div className="skeleton" style={{ height: 14, width: "65%", margin: "0 auto" }} />
+            <div className="skeleton" skl-row />
+            <div className="skeleton" skl-row-sm skl-w-65 />
           </div>
         )}
 
@@ -92,7 +92,7 @@ export default function DevicesPage() {
         )}
 
         {devices !== null && devices.length > 0 && (
-          <div className="table-wrap" style={{ marginTop: 16 }}>
+          <div className="table-wrap mt-4">
             <table className="table">
               <thead>
                 <tr>

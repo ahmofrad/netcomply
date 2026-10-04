@@ -42,9 +42,9 @@ export default function SettingsPage() {
         </div>
       )}
 
-      <div className="grid" style={{ gridTemplateColumns: "1fr 1fr" }}>
+      <div className="grid grid-2">
         <section className="card panel">
-          <h2 style={{ marginTop: 0, fontSize: 18 }}>Account</h2>
+          <h2 className="card-title">Account</h2>
           {me ? (
             <dl className="kv">
               <dt>Signed in as</dt>
@@ -54,13 +54,13 @@ export default function SettingsPage() {
             </dl>
           ) : (
             <div className="loading-state" aria-busy="true">
-              <div className="skeleton" style={{ height: 14, width: "60%" }} />
+              <div className="skeleton" skl-row-sm skl-w-60 />
             </div>
           )}
         </section>
 
         <section className="card panel">
-          <h2 style={{ marginTop: 0, fontSize: 18 }}>State collection</h2>
+          <h2 className="card-title">State collection</h2>
           {collection?.status === "ok" && collection.last_run ? (
             <dl className="kv">
               <dt>Last sweep</dt>
@@ -76,8 +76,8 @@ export default function SettingsPage() {
         </section>
       </div>
 
-      <section className="card panel" style={{ marginTop: 18 }}>
-        <h2 style={{ marginTop: 0, fontSize: 18 }}>Capabilities</h2>
+      <section className="card panel mt-6">
+        <h2 className="card-title">Capabilities</h2>
         <div className="table-wrap">
           <table className="table">
             <thead>
@@ -101,10 +101,10 @@ export default function SettingsPage() {
       </section>
 
       {isAdmin && (
-        <section className="card panel" style={{ marginTop: 18 }}>
-          <h2 style={{ marginTop: 0, fontSize: 18 }}>Administration</h2>
+        <section className="card panel mt-6">
+          <h2 className="card-title">Administration</h2>
           <p className="small muted">Manage Netcomply accounts, roles, and device credentials.</p>
-          <div style={{ display: "flex", gap: 10 }}>
+          <div className="flex">
             <Link className="btn btn-primary" href="/users">
               Manage users
             </Link>

@@ -14,7 +14,7 @@ export default function Markdown({ text }: { text: string }) {
         const isList = lines.every((l) => l.trim().startsWith("- ") || l.trim() === "");
         if (isList && lines.length > 0 && lines[0].trim() !== "") {
           return (
-            <ul key={i} style={{ margin: "4px 0", paddingLeft: 20 }}>
+            <ul key={i} className="md-list">
               {lines.map((l, j) => (
                 <li key={j}>{inline(l.trim().replace(/^-\s+/, ""))}</li>
               ))}
@@ -22,7 +22,7 @@ export default function Markdown({ text }: { text: string }) {
           );
         }
         return (
-          <p key={i} style={{ margin: "4px 0" }}>
+          <p key={i} className="my-1">
             {lines.map((l, j) => (
               <React.Fragment key={j}>
                 {j > 0 && <br />}
@@ -50,7 +50,7 @@ function inline(text: string): React.ReactNode {
       parts.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
     } else if (token.startsWith("`")) {
       parts.push(
-        <code key={key++} className="mono" style={{ background: "#eef2f7", padding: "1px 5px", borderRadius: 4 }}>
+        <code key={key++} className="mono code-inline">
           {token.slice(1, -1)}
         </code>
       );

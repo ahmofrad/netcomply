@@ -65,7 +65,7 @@ export default function ApprovalDetailPage({ params }: { params: Promise<{ id: s
       <Link href="/approvals" className="small muted">
         &larr; Back to Approvals
       </Link>
-      <div className="topbar" style={{ marginTop: 10 }}>
+      <div className="topbar mt-4">
         <div className="title">
           <h1>
             Task {taskId?.slice(0, 8)}{" "}
@@ -143,8 +143,8 @@ export default function ApprovalDetailPage({ params }: { params: Promise<{ id: s
             <div className="infobox">
               Plan v{plan.version} approved.{" "}
               <button
-                className="btn btn-primary"
-                style={{ marginLeft: 10 }}
+                className="btn btn-primary ml-3"
+                
                 disabled={busy}
                 onClick={async () => {
                   if (!taskId) return;
@@ -166,7 +166,7 @@ export default function ApprovalDetailPage({ params }: { params: Promise<{ id: s
             <div className="infobox">Plan v{plan.version} rejected. No network change was made.</div>
           )}
 
-          <div className="table-wrap" style={{ marginTop: 18 }}>
+          <div className="table-wrap mt-6">
             <table className="table">
               <thead>
                 <tr>
@@ -201,7 +201,7 @@ export default function ApprovalDetailPage({ params }: { params: Promise<{ id: s
             </table>
           </div>
 
-          <label className="field" style={{ marginTop: 16 }}>
+          <label className="field mt-4">
             Comment (optional)
             <input
               className="input"

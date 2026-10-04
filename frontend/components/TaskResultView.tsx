@@ -8,7 +8,7 @@ type AnyRow = Record<string, unknown>;
 export default function TaskResultView({ item }: { item: TaskResultItem }) {
   if (item.status === "FAILED" || item.result_type === "error") {
     return (
-      <div className="errorbox" style={{ marginTop: 8 }}>
+      <div className="errorbox mt-2">
         {(item.data.message as string) ?? (item.data.error_code as string) ?? "Failed"}
       </div>
     );
@@ -28,7 +28,7 @@ export default function TaskResultView({ item }: { item: TaskResultItem }) {
       return <CliOutput command="show running-config" output={(item.data.config as string) ?? ""} />;
     case "backup":
       return (
-        <div className="infobox" style={{ marginTop: 8 }}>
+        <div className="infobox mt-2">
           Config backed up &middot; snapshot <span className="mono">{String(item.data.snapshot_id).slice(0, 8)}</span>
           {" "}&middot; hash <span className="mono">{String(item.data.config_hash).slice(0, 12)}…</span>
         </div>
@@ -101,12 +101,12 @@ export default function TaskResultView({ item }: { item: TaskResultItem }) {
 
 function FirewallPoliciesTable({ rows }: { rows: AnyRow[] }) {
   if (rows.length === 0) {
-    return <p className="small muted" style={{ marginTop: 8 }}>No firewall policies.</p>;
+    return <p className="small muted mt-2">No firewall policies.</p>;
   }
   const join = (v: unknown) => (Array.isArray(v) ? v.join(", ") : String(v ?? "—"));
   return (
-    <div style={{ marginTop: 8 }}>
-      <p className="small muted" style={{ margin: "0 0 6px" }}>
+    <div className="mt-2">
+      <p className="small muted mb-2">
         <b>{rows.length}</b> policies
       </p>
       <div className="table-wrap">
@@ -135,7 +135,7 @@ function FirewallPoliciesTable({ rows }: { rows: AnyRow[] }) {
                 <td className="mono">
                   {join(p.src_interfaces)} → {join(p.dst_interfaces)}
                 </td>
-                <td className="mono" style={{ maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis" }}>
+                <td className="mono truncate-260">
                   {join(p.src_addresses)} → {join(p.dst_addresses)}
                 </td>
                 <td className="mono">{join(p.services)}</td>
@@ -146,7 +146,7 @@ function FirewallPoliciesTable({ rows }: { rows: AnyRow[] }) {
         </table>
       </div>
       {rows.length > 25 && (
-        <p className="small muted" style={{ marginTop: 6 }}>Showing 25 of {rows.length}.</p>
+        <p className="small muted mt-15">Showing 25 of {rows.length}.</p>
       )}
     </div>
   );
@@ -154,13 +154,13 @@ function FirewallPoliciesTable({ rows }: { rows: AnyRow[] }) {
 
 function AclsView({ acls }: { acls: AnyRow[] }) {
   if (acls.length === 0) {
-    return <p className="small muted" style={{ marginTop: 8 }}>No access lists.</p>;
+    return <p className="small muted mt-2">No access lists.</p>;
   }
   return (
-    <div style={{ marginTop: 8 }}>
+    <div className="mt-2">
       {acls.map((acl) => (
-        <div key={String(acl.name)} style={{ marginBottom: 12 }}>
-          <p className="small" style={{ margin: "0 0 4px" }}>
+        <div key={String(acl.name)} className="mb-3">
+          <p className="small mb-1">
             <b>{String(acl.name)}</b>{" "}
             <span className="muted">({String(acl.acl_type)})</span>
           </p>
@@ -185,10 +185,10 @@ function LicenseCard({ license }: { license: AnyRow }) {
     ["Transport", "transport_type"],
   ];
   return (
-    <div style={{ marginTop: 8 }}>
+    <div className="mt-2">
       {fields.map(([label, key]) =>
         license[key] !== undefined && license[key] !== null ? (
-          <p className="small" key={String(key)} style={{ margin: "0 0 4px" }}>
+          <p className="small mb-1" key={String(key)}>
             <b>{label}:</b>{" "}
             {typeof license[key] === "boolean"
               ? license[key]
@@ -212,10 +212,10 @@ function VtpCard({ vtp }: { vtp: AnyRow }) {
     ["Pruning", "pruning"],
   ];
   return (
-    <div style={{ marginTop: 8 }}>
+    <div className="mt-2">
       {fields.map(([label, key]) =>
         vtp[key] !== undefined ? (
-          <p className="small" key={key} style={{ margin: "0 0 4px" }}>
+          <p className="small mb-1" key={key}>
             <b>{label}:</b> {String(vtp[key])}
           </p>
         ) : null
@@ -226,10 +226,10 @@ function VtpCard({ vtp }: { vtp: AnyRow }) {
 
 function BundlesTable({ rows }: { rows: AnyRow[] }) {
   if (rows.length === 0) {
-    return <p className="small muted" style={{ marginTop: 8 }}>No port-channel bundles.</p>;
+    return <p className="small muted mt-2">No port-channel bundles.</p>;
   }
   return (
-    <div className="table-wrap" style={{ marginTop: 8 }}>
+    <div className="table-wrap mt-2">
       <table className="table">
         <thead>
           <tr>
@@ -266,18 +266,18 @@ function ServicesCard({ services }: { services: AnyRow }) {
   ];
   const communities = (services.snmp_communities as AnyRow[]) ?? [];
   return (
-    <div style={{ marginTop: 8 }}>
+    <div className="mt-2">
       {groups.map(([label, key]) => {
         const values = (services[key] as string[]) ?? [];
         return (
-          <p className="small" key={key} style={{ margin: "0 0 4px" }}>
+          <p className="small mb-1" key={key}>
             <b>{label}:</b>{" "}
             {values.length ? <span className="mono">{values.join(", ")}</span> : <span className="muted">none</span>}
           </p>
         );
       })}
       {communities.length > 0 && (
-        <p className="small" style={{ margin: "0 0 4px" }}>
+        <p className="small mb-1">
           <b>SNMP communities:</b>{" "}
           {communities.map((c) => `[REDACTED] (${String(c.access)})`).join(", ")}
         </p>
@@ -291,16 +291,16 @@ function AaaCard({ aaa }: { aaa: AnyRow }) {
     rows.length ? (
       <GenericTable rows={rows} columns={AAA_COLUMNS} />
     ) : (
-      <p className="small muted" style={{ margin: "4px 0" }}>None configured.</p>
+      <p className="small muted my-1">None configured.</p>
     );
   return (
-    <div style={{ marginTop: 8 }}>
-      <p className="small" style={{ margin: "0 0 6px" }}>
+    <div className="mt-2">
+      <p className="small mb-2">
         <b>aaa new-model:</b> {aaa.aaa_new_model ? "enabled" : "disabled"}
       </p>
-      <p className="small" style={{ margin: "0 0 2px" }}><b>TACACS+ servers</b></p>
+      <p className="small mb-05"><b>TACACS+ servers</b></p>
       {renderServers((aaa.tacacs_servers as AnyRow[]) ?? [])}
-      <p className="small" style={{ margin: "8px 0 2px" }}><b>RADIUS servers</b></p>
+      <p className="small mb-05 mt-2"><b>RADIUS servers</b></p>
       {renderServers((aaa.radius_servers as AnyRow[]) ?? [])}
     </div>
   );
@@ -310,8 +310,8 @@ function InterfaceErrorsTable({ rows }: { rows: AnyRow[] }) {
   const withErrors = rows.filter((r) => Number(r.total_errors ?? 0) > 0);
   const clean = rows.length - withErrors.length;
   return (
-    <div style={{ marginTop: 8 }}>
-      <p className="small muted" style={{ margin: "0 0 6px" }}>
+    <div className="mt-2">
+      <p className="small muted mb-2">
         <b>{rows.length}</b> interfaces checked &middot;{" "}
         <span className={withErrors.length ? "danger-text" : ""}>
           {withErrors.length} with errors
@@ -360,8 +360,8 @@ function InterfacesTable({ rows }: { rows: AnyRow[] }) {
   const downCount = rows.filter((r) => r.oper_status === "down").length;
   const upCount = rows.filter((r) => r.oper_status === "up").length;
   return (
-    <div style={{ marginTop: 8 }}>
-      <p className="small muted" style={{ margin: "0 0 6px" }}>
+    <div className="mt-2">
+      <p className="small muted mb-2">
         <b>{rows.length}</b> interface{rows.length === 1 ? "" : "s"} &middot;{" "}
         <span className="danger-text">{downCount} down</span> &middot; {upCount} up
       </p>
@@ -399,8 +399,8 @@ function InterfacesTable({ rows }: { rows: AnyRow[] }) {
       </div>
       {rows.length > PREVIEW && (
         <button
-          className="small link"
-          style={{ background: "none", border: 0, cursor: "pointer", padding: "6px 0 0" }}
+          className="small link link-btn pt-2"
+          
           onClick={() => setShowAll(!showAll)}
         >
           {showAll ? "Show fewer ▴" : `Show all ${rows.length} rows ▾`}
@@ -412,7 +412,7 @@ function InterfacesTable({ rows }: { rows: AnyRow[] }) {
 
 function UsersTable({ rows }: { rows: AnyRow[] }) {
   return (
-    <div className="table-wrap" style={{ marginTop: 8 }}>
+    <div className="table-wrap mt-2">
       <table className="table">
         <thead>
           <tr>
@@ -437,7 +437,7 @@ function UsersTable({ rows }: { rows: AnyRow[] }) {
 
 function FactsCard({ facts }: { facts: AnyRow }) {
   return (
-    <div className="grid grid-4" style={{ marginTop: 8 }}>
+    <div className="grid grid-4 mt-2">
       <div className="summary-box">
         <strong>{String(facts.model ?? "—")}</strong>
         <small>Model</small>
@@ -447,7 +447,7 @@ function FactsCard({ facts }: { facts: AnyRow }) {
         <small>Software</small>
       </div>
       <div className="summary-box">
-        <strong className="mono" style={{ fontSize: 14 }}>{String(facts.serial_number ?? "—")}</strong>
+        <strong className="mono text-14">{String(facts.serial_number ?? "—")}</strong>
         <small>Serial</small>
       </div>
       <div className="summary-box">
@@ -464,8 +464,8 @@ function FactsCard({ facts }: { facts: AnyRow }) {
 
 function CliOutput({ command, output }: { command: string; output: string }) {
   return (
-    <div className="console" style={{ marginTop: 8 }}>
-      {command && <div className="small muted" style={{ marginBottom: 6 }}>$ {command}</div>}
+    <div className="console mt-2">
+      {command && <div className="small muted mb-15">$ {command}</div>}
       {output}
     </div>
   );
@@ -490,10 +490,10 @@ function GenericTable({
 }) {
   const data = (Array.isArray(rows) ? rows : []) as AnyRow[];
   if (data.length === 0) {
-    return <p className="small muted" style={{ marginTop: 8 }}>No entries.</p>;
+    return <p className="small muted mt-2">No entries.</p>;
   }
   return (
-    <div className="table-wrap" style={{ marginTop: 8 }}>
+    <div className="table-wrap mt-2">
       <table className={`table ${mono ? "mono" : ""}`}>
         <thead>
           <tr>
@@ -515,7 +515,7 @@ function GenericTable({
         </tbody>
       </table>
       {data.length > 25 && (
-        <p className="small muted" style={{ marginTop: 6 }}>
+        <p className="small muted mt-15">
           Showing 25 of {data.length}.
         </p>
       )}
@@ -676,7 +676,7 @@ function ResourcesCard({ resources }: { resources: unknown }) {
   const mb = (v: unknown) =>
     v === null || v === undefined ? "—" : `${Math.round(Number(v) / 1048576)} MB`;
   return (
-    <div className="grid grid-4" style={{ marginTop: 8 }}>
+    <div className="grid grid-4 mt-2">
       <div className="summary-box"><strong>{pct(r.cpu_5_sec_pct)}</strong><small>CPU 5s</small></div>
       <div className="summary-box"><strong>{pct(r.cpu_1_min_pct)}</strong><small>CPU 1m</small></div>
       <div className="summary-box"><strong>{pct(r.cpu_5_min_pct)}</strong><small>CPU 5m</small></div>
@@ -692,7 +692,7 @@ function EnvironmentCard({ environment }: { environment: unknown }) {
   const e = (environment ?? {}) as AnyRow;
   const supplies = (Array.isArray(e.power_supplies) ? e.power_supplies : []) as AnyRow[];
   return (
-    <div style={{ marginTop: 8 }}>
+    <div className="mt-2">
       <div className="grid grid-4">
         <div className="summary-box">
           <strong>{e.inlet_temperature_c !== null && e.inlet_temperature_c !== undefined ? `${String(e.inlet_temperature_c)}°C` : "—"}</strong>
@@ -726,14 +726,14 @@ function EnvironmentCard({ environment }: { environment: unknown }) {
 function ConfigDiffView({ data }: { data: AnyRow }) {
   const sample = (Array.isArray(data.sample) ? data.sample : []) as string[];
   return (
-    <div style={{ marginTop: 8 }}>
+    <div className="mt-2">
       <div className={data.has_unsaved_changes ? "warnbox" : "infobox"}>
         {data.has_unsaved_changes
           ? `${String(data.changed_lines)} unsaved line(s) differ from startup config.`
           : "Running config matches startup config."}
       </div>
       {sample.length > 0 && (
-        <div className="console" style={{ marginTop: 8 }}>{sample.join("\n")}</div>
+        <div className="console mt-2">{sample.join("\n")}</div>
       )}
     </div>
   );

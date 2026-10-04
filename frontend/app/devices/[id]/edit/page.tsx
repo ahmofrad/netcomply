@@ -69,13 +69,13 @@ export default function EditDevicePage({ params }: { params: Promise<{ id: strin
       <Link href={id ? `/devices/${id}` : "/devices"} className="small muted">
         &larr; Back
       </Link>
-      <div className="topbar" style={{ marginTop: 10 }}>
+      <div className="topbar mt-4">
         <div className="title">
           <h1>Edit Device</h1>
           <p>{device?.hostname}</p>
         </div>
       </div>
-      <div className="card panel" style={{ maxWidth: 760 }}>
+      <div className="card panel wide">
         {device ? (
           <DeviceForm
             initial={toFormValues(device)}
@@ -86,7 +86,7 @@ export default function EditDevicePage({ params }: { params: Promise<{ id: strin
           />
         ) : (
           <div className="loading-state" aria-busy="true">
-            <div className="skeleton" style={{ height: 18, width: "40%", margin: "0 auto 10px" }} />
+            <div className="skeleton" skl-row />
           </div>
         )}
       </div>

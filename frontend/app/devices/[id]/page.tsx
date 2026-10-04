@@ -62,13 +62,13 @@ export default function DeviceDetailPage({ params }: { params: Promise<{ id: str
         &larr; Back to Devices
       </Link>
       {error && (
-        <div className="errorbox" role="alert" style={{ marginTop: 10 }}>
+        <div className="errorbox mt-4" role="alert">
           {error}
         </div>
       )}
       {device && (
         <>
-          <div className="topbar" style={{ marginTop: 10 }}>
+          <div className="topbar mt-4">
             <div className="title">
               <h1>
                 {device.hostname}{" "}
@@ -82,7 +82,7 @@ export default function DeviceDetailPage({ params }: { params: Promise<{ id: str
                 {device.role ?? "—"}
               </p>
             </div>
-            <div style={{ display: "flex", gap: 10 }}>
+            <div className="flex">
               <button className="btn btn-secondary" onClick={test} disabled={testing || !device.enabled}>
                 {testing ? "Testing…" : "Test connectivity"}
               </button>
@@ -111,9 +111,9 @@ export default function DeviceDetailPage({ params }: { params: Promise<{ id: str
             </div>
           </div>
 
-          <div className="grid" style={{ gridTemplateColumns: "1fr 1fr", marginTop: 18 }}>
+          <div className="grid grid-2 mt-6">
             <section className="card panel">
-              <h2 style={{ marginTop: 0, fontSize: 18 }}>Inventory</h2>
+              <h2 className="card-title">Inventory</h2>
               <dl className="kv">
                 <dt>Management IP</dt>
                 <dd className="mono">{device.management_ip}</dd>
@@ -140,7 +140,7 @@ export default function DeviceDetailPage({ params }: { params: Promise<{ id: str
               </dl>
             </section>
             <section className="card panel">
-              <h2 style={{ marginTop: 0, fontSize: 18 }}>SSH Host Keys</h2>
+              <h2 className="card-title">SSH Host Keys</h2>
               {hostKeys.length === 0 && (
                 <p className="small muted">
                   No fingerprint enrolled yet. The first successful connection records it (TOFU).
@@ -156,14 +156,14 @@ export default function DeviceDetailPage({ params }: { params: Promise<{ id: str
                   <dd>{k.first_seen_at?.slice(0, 19).replace("T", " ")}</dd>
                 </dl>
               ))}
-              <div className="infobox" style={{ marginTop: 8 }}>
+              <div className="infobox mt-2">
                 Connections verify against this fingerprint. If the device presents a different
                 key, Netcomply stops and raises <span className="mono">HOST_KEY_MISMATCH</span>.
               </div>
               {hostKeys.length > 0 && (
                 <button
-                  className="btn btn-danger"
-                  style={{ marginTop: 12 }}
+                  className="btn btn-danger mt-3"
+                  
                   onClick={async () => {
                     if (!id) return;
                     if (
@@ -188,8 +188,8 @@ export default function DeviceDetailPage({ params }: { params: Promise<{ id: str
             </section>
           </div>
 
-          <section className="card panel" style={{ marginTop: 18 }}>
-            <div className="section-title" style={{ marginTop: 0 }}>
+          <section className="card panel mt-6">
+            <div className="section-title mt-0">
               <h2>Recent Tasks</h2>
             </div>
             {tasks.length === 0 ? (

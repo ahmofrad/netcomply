@@ -25,7 +25,7 @@ export default function HistoryPage() {
         </div>
       </div>
       <section className="card panel">
-        <div className="toolbar" style={{ gridTemplateColumns: "1fr 1fr" }}>
+        <div className="toolbar grid-2">
           <select
             className="select"
             aria-label="Event type filter"
@@ -54,7 +54,7 @@ export default function HistoryPage() {
         )}
         {events === null && !error && (
           <div className="loading-state" aria-busy="true">
-            <div className="skeleton" style={{ height: 18, width: "40%", margin: "0 auto 10px" }} />
+            <div className="skeleton" skl-row />
           </div>
         )}
         {events !== null && events.length === 0 && (
@@ -64,7 +64,7 @@ export default function HistoryPage() {
           </div>
         )}
         {events !== null && events.length > 0 && (
-          <div className="table-wrap" style={{ marginTop: 16 }}>
+          <div className="table-wrap mt-4">
             <table className="table">
               <thead>
                 <tr>

@@ -51,7 +51,7 @@ export default function TopologyPage() {
 
       {graph === null && !error && (
         <div className="loading-state" aria-busy="true">
-          <div className="skeleton" style={{ height: 300, width: "80%", margin: "0 auto" }} />
+          <div className="skeleton" skl-graph />
         </div>
       )}
 
@@ -64,7 +64,7 @@ export default function TopologyPage() {
             </div>
           )}
           <TopologyGraphView graph={graph} />
-          <p className="small muted" style={{ marginTop: 10 }}>
+          <p className="small muted mt-4">
             {graph.nodes.length} nodes · {graph.edges.length} links · last sweep{" "}
             {new Date(graph.built_at * 1000).toLocaleTimeString()}
           </p>

@@ -43,13 +43,13 @@ export default function AddDevicePage() {
       <Link href="/devices" className="small muted">
         &larr; Back to Devices
       </Link>
-      <div className="topbar" style={{ marginTop: 10 }}>
+      <div className="topbar mt-4">
         <div className="title">
           <h1>Add Device</h1>
           <p>Register a Cisco IOS / IOS-XE switch or a FortiGate firewall for management.</p>
         </div>
       </div>
-      <div className="card panel" style={{ maxWidth: 760 }}>
+      <div className="card panel wide">
         <div className="infobox">
           On first connection, Netcomply records the device&rsquo;s SSH host key fingerprint
           (trust on first use). Later key changes stop connectivity and require explicit

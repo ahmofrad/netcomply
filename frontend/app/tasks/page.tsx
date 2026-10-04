@@ -45,7 +45,7 @@ export default function TasksPage() {
         )}
         {tasks === null && !error && (
           <div className="loading-state" aria-busy="true">
-            <div className="skeleton" style={{ height: 18, width: "40%", margin: "0 auto 10px" }} />
+            <div className="skeleton" skl-row />
           </div>
         )}
         {tasks !== null && tasks.length === 0 && (

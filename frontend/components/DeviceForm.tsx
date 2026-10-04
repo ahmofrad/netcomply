@@ -211,7 +211,7 @@ export default function DeviceForm({
         <span>
           <input
             type="checkbox"
-            style={{ marginRight: 8 }}
+            className="mr-2"
             checked={form.protected}
             onChange={(e) => setForm({ ...form, protected: e.target.checked })}
           />
