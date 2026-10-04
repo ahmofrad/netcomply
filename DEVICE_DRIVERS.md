@@ -665,8 +665,9 @@ Reads (normalized):
                      policies lack Antivirus" is answerable deterministically;
                      the chat summarizer digest adds exact aggregates
                      (missing_av_profile, missing_av_policy_ids,
-                     by_utm_status, by_av_profile) computed over the full
-                     result.
+                     missing_av_policies — full detail rows for exactly the
+                     policies without AV, capped at 100 — by_utm_status,
+                     by_av_profile) computed over the full result.
 
 Validated against a FortiGate-1800F running FortiOS 7.2.13 (lab: FW-HQ-01).
 

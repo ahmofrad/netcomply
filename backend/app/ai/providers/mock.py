@@ -291,6 +291,19 @@ class MockAIProvider:
                             f"{missing} of {total} firewall policies on {hostname} "
                             "have no Antivirus profile attached"
                         )
+                        rows = data.get("missing_av_policies") or []
+                        if rows:
+                            lines = [
+                                "| Policy ID | Name | Action | Status | UTM Status |",
+                                "|---|---|---|---|---|",
+                            ]
+                            for p in rows:
+                                lines.append(
+                                    f"| {p.get('policy_id')} | {p.get('name') or '(empty)'} "
+                                    f"| {p.get('action')} | {p.get('status')} "
+                                    f"| {p.get('utm_status') or 'off'} |"
+                                )
+                            parts.append("\n".join(lines))
                     else:
                         rows = data if isinstance(data, list) else []
                         parts.append(f"{len(rows)} firewall policies on {hostname}")
@@ -311,7 +324,15 @@ class MockAIProvider:
                     parts.append(f"Command completed on {hostname}")
                 elif rtype == "error":
                     parts.append(f"{hostname}: {item.get('message', 'failed')}")
-        return "; ".join(parts) + "." if parts else "The task completed with no results."
+        if not parts:
+            return "The task completed with no results."
+        # Sentence parts join inline; a markdown table part stands alone.
+        sentences = [p for p in parts if "\n" not in p]
+        tables = [p for p in parts if "\n" in p]
+        out = ("; ".join(sentences) + ".") if sentences else ""
+        for t in tables:
+            out = f"{out}\n\n{t}" if out else t
+        return out
 
     async def title_for(self, first_message: str) -> str:
         """Deterministic title: first few words of the request."""

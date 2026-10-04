@@ -96,6 +96,59 @@ async def test_mock_summary_firewall_missing_av():
 
 
 @pytest.mark.asyncio
+async def test_mock_summary_firewall_missing_av_renders_filtered_table():
+    """When the question asks to SHOW the policies, the deterministic
+    fallback renders a markdown table of exactly the no-AV rows — never
+    the unfiltered sample."""
+    summary = await MockAIProvider().summarize(
+        "find all the policies that don't have Antivirus and show them in a table",
+        {
+            "devices": [
+                {
+                    "hostname": "FW-HQ-01",
+                    "results": [
+                        {
+                            "result_type": "firewall_policies",
+                            "status": "SUCCESS",
+                            "firewall_policies": {
+                                "count": 4,
+                                "by_utm_status": {"enable": 3},
+                                "by_av_profile": {"default": 2},
+                                "missing_av_profile": 2,
+                                "missing_av_policy_ids": [960, 20],
+                                "missing_av_policies": [
+                                    {
+                                        "policy_id": 960,
+                                        "name": "",
+                                        "action": "deny",
+                                        "status": "enable",
+                                        "utm_status": "",
+                                        "av_profile": "",
+                                    },
+                                    {
+                                        "policy_id": 20,
+                                        "name": "guest-out",
+                                        "action": "accept",
+                                        "status": "enable",
+                                        "utm_status": "enable",
+                                        "av_profile": "",
+                                    },
+                                ],
+                                "sample": [],
+                            },
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    assert "2 of 4 firewall policies on FW-HQ-01" in summary
+    assert "| Policy ID | Name |" in summary
+    assert "| 960 |" in summary
+    assert "| 20 | guest-out | accept |" in summary
+
+
+@pytest.mark.asyncio
 async def test_openai_summary_via_mock_transport(monkeypatch):
     monkeypatch.setenv("NETCOMPLY_AI_API_KEY", "test-key")
     monkeypatch.setenv("NETCOMPLY_AI_BASE_URL", "https://ai.test/v1")
@@ -112,10 +165,73 @@ async def test_openai_summary_via_mock_transport(monkeypatch):
     provider = OpenAIProvider(transport=httpx.MockTransport(handler))
     summary = await provider.summarize("show down ports", {"devices": []})
     assert summary == "Two interfaces are down."
-    # Plain-text response (no JSON mode), bounded tokens
+    # Plain-text response (no JSON mode); token budget fits a ~23-row table.
     assert "response_format" not in captured["body"]
-    assert captured["body"]["max_tokens"] == 300
+    assert captured["body"]["max_tokens"] == 1500
     get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_openai_summary_prompt_requires_requested_table(monkeypatch):
+    """The system prompt must force a table built from missing_av_policies
+    when the operator asks for one (regression: LLM answered the count and
+    stopped)."""
+    monkeypatch.setenv("NETCOMPLY_AI_API_KEY", "test-key")
+    monkeypatch.setenv("NETCOMPLY_AI_BASE_URL", "https://ai.test/v1")
+    get_settings.cache_clear()
+
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    provider = OpenAIProvider(transport=httpx.MockTransport(handler))
+    await provider.summarize("show them in a table", {"devices": []})
+    system = captured["body"]["messages"][0]["content"]
+    assert "missing_av_policies" in system
+    assert "MUST include a markdown table" in system
+    get_settings.cache_clear()
+
+
+def test_shrink_digest_keeps_aggregates_drops_rows():
+    from app.ai.providers.openai import _shrink_digest
+
+    digest = {
+        "devices": [
+            {
+                "hostname": "FW-HQ-01",
+                "results": [
+                    {
+                        "result_type": "firewall_policies",
+                        "status": "SUCCESS",
+                        "firewall_policies": {
+                            "count": 705,
+                            "missing_av_profile": 23,
+                            "missing_av_policy_ids": [960, 958],
+                            "missing_av_policies": [{"policy_id": 960}],
+                        },
+                    },
+                    {
+                        "result_type": "interfaces",
+                        "status": "SUCCESS",
+                        "interfaces": {"count": 48, "sample": [{"short_name": "Gi1/0/1"}]},
+                    },
+                ],
+            }
+        ]
+    }
+    shrunk = _shrink_digest(digest)
+    fw = shrunk["devices"][0]["results"][0]["firewall_policies"]
+    assert fw["count"] == 705
+    assert fw["missing_av_profile"] == 23
+    assert fw["missing_av_policy_ids"] == [960, 958]
+    # Row-level fields are dropped; the result is valid and small.
+    assert "missing_av_policies" not in fw
+    ifaces = shrunk["devices"][0]["results"][1]["interfaces"]
+    assert ifaces["count"] == 48
+    assert "sample" not in ifaces
+    json.dumps(shrunk)  # must remain serializable
 
 
 @pytest.mark.asyncio

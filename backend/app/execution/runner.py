@@ -116,6 +116,7 @@ def _digest_result_item(result_type: str, status: str, payload: dict) -> dict:
         by_utm: dict[str, int] = {}
         by_av: dict[str, int] = {}
         missing_av: list[int] = []
+        missing_av_rows: list[dict] = []
         for p in policies:
             utm = p.get("utm_status") or ""
             if utm:
@@ -127,6 +128,19 @@ def _digest_result_item(result_type: str, status: str, payload: dict) -> dict:
                 pid = p.get("policy_id")
                 if pid is not None:
                     missing_av.append(pid)
+                if len(missing_av_rows) < 100:
+                    missing_av_rows.append(
+                        {
+                            "policy_id": pid,
+                            "name": p.get("name"),
+                            "action": p.get("action"),
+                            "status": p.get("status"),
+                            "utm_status": p.get("utm_status"),
+                        }
+                    )
+        # No unfiltered sample: aggregates + missing_av_policies answer both
+        # "how many" and "which", and duplicating 25 raw rows would blow the
+        # summarizer's input budget (real digests hit the char cap mid-JSON).
         item["firewall_policies"] = {
             "count": len(policies),
             "by_utm_status": by_utm,
@@ -134,19 +148,10 @@ def _digest_result_item(result_type: str, status: str, payload: dict) -> dict:
             # Exact: policies with NO Antivirus profile attached.
             "missing_av_profile": len(missing_av),
             "missing_av_policy_ids": missing_av,
-            "sample": [
-                {
-                    "policy_id": p.get("policy_id"),
-                    "name": p.get("name"),
-                    "action": p.get("action"),
-                    "status": p.get("status"),
-                    "utm_status": p.get("utm_status"),
-                    "av_profile": p.get("av_profile"),
-                    "ips_sensor": p.get("ips_sensor"),
-                    "webfilter_profile": p.get("webfilter_profile"),
-                }
-                for p in policies[:25]
-            ],
+            # Full detail for exactly those policies (capped at 100) so
+            # "show them in a table" is built from filtered rows, never
+            # from an unfiltered sample.
+            "missing_av_policies": missing_av_rows,
         }
     elif result_type == "users":
         item["users"] = payload.get("users") or []

@@ -58,9 +58,16 @@ def test_firewall_policies_digest_carries_exact_utm_aggregates():
     assert data["missing_av_policy_ids"] == [1, 2]
     assert data["by_utm_status"] == {"enable": 3}
     assert data["by_av_profile"] == {"default": 1, "legacy-av": 1}
-    # Sample rows keep the profile fields so "which" questions are answerable.
-    assert data["sample"][2]["av_profile"] == "default"
-    assert data["sample"][0]["policy_id"] == 1
+    # Detail rows for EXACTLY the policies without AV — so "show them in a
+    # table" never pulls mixed rows from an unfiltered sample.
+    missing = data["missing_av_policies"]
+    assert [p["policy_id"] for p in missing] == [1, 2]
+    assert missing[0]["name"] == "policy-1"
+    assert missing[0]["action"] == "accept"
+    assert missing[1]["utm_status"] == "enable"
+    # No unfiltered sample in the digest — aggregates + missing_av_policies
+    # answer "how many" and "which" without blowing the summarizer's budget.
+    assert "sample" not in data
 
 
 def test_firewall_policies_digest_sample_is_capped_but_count_is_full():
@@ -72,7 +79,20 @@ def test_firewall_policies_digest_sample_is_capped_but_count_is_full():
     assert data["count"] == 40
     assert data["missing_av_profile"] == 40
     assert len(data["missing_av_policy_ids"]) == 40
-    assert len(data["sample"]) <= 25
+    assert len(data["missing_av_policies"]) == 40
+
+
+def test_firewall_policies_digest_missing_av_rows_are_capped_but_count_is_full():
+    policies = [_firewall_policy(i) for i in range(150)]
+    item = _digest_result_item(
+        "firewall_policies", "SUCCESS", {"firewall_policies": policies}
+    )
+    data = item["firewall_policies"]
+    # Aggregates always reflect the full result...
+    assert data["missing_av_profile"] == 150
+    assert len(data["missing_av_policy_ids"]) == 150
+    # ...while the detail rows are budget-capped for the summarizer.
+    assert len(data["missing_av_policies"]) == 100
 
 
 def test_digest_list_types_still_cap_generic_lists():
