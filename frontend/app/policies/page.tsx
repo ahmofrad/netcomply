@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, type Finding, type Policy } from "@/lib/api";
 import { statusBadge } from "@/lib/status";

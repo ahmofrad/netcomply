@@ -1,7 +1,11 @@
 import type { NextConfig } from "next";
+import path from "node:path";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // Pin the workspace root so a stray lockfile in a parent directory
+  // (e.g. %USERPROFILE%\pnpm-lock.yaml) can't confuse output tracing.
+  outputFileTracingRoot: path.join(__dirname),
   async rewrites() {
     return [
       {

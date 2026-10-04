@@ -53,20 +53,14 @@ export default function ChatPage() {
     sessionIdRef.current = sessionId;
   }, [sessionId]);
 
-  useEffect(() => {
-    // No session is created on page load — a session exists only after you
-    // send the first message. This prevents phantom empty chats on refresh.
-    loadSessions(0, false);
-  }, []);
-
-  async function loadSessions(offset: number, append: boolean) {
+  const loadSessions = useCallback(async (offset: number, append: boolean) => {
     const scrollTop = sidebarRef.current?.scrollTop ?? 0;
     try {
       const res = await api.listChatSessions({
         limit: String(SESSION_PAGE_SIZE),
         offset: String(offset),
       });
-      setSessions(append ? [...sessions, ...res.items] : res.items);
+      setSessions((prev) => (append ? [...prev, ...res.items] : res.items));
       setSessionsTotal(res.page.total);
       setSessionsOffset(offset + res.items.length);
       // Preserve sidebar scroll position across refreshes.
@@ -76,7 +70,13 @@ export default function ChatPage() {
     } catch {
       /* session list is best-effort */
     }
-  }
+  }, []);
+
+  useEffect(() => {
+    // No session is created on page load — a session exists only after you
+    // send the first message. This prevents phantom empty chats on refresh.
+    loadSessions(0, false);
+  }, [loadSessions]);
 
   async function newSession() {
     setSessionId(null);
@@ -187,7 +187,7 @@ export default function ChatPage() {
         return;
       }
     }
-  }, []);
+  }, [loadSessions]);
 
   async function send(content: string) {
     if (!content.trim() || sending) return;

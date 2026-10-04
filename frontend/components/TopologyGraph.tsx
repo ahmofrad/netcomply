@@ -109,7 +109,6 @@ export default function TopologyGraphView({ graph }: { graph: TopologyGraph }) {
     return () => {
       if (frameRef.current) cancelAnimationFrame(frameRef.current);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [graph]);
 
   const nodeIndex = new Map(nodes.map((n, i) => [n.id, i]));
