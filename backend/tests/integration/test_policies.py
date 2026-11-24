@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import update
+from test_state_history import _wait_collection
 
 from app.database.session import get_sessionmaker
 from app.models.history import InterfaceStateCurrent
@@ -49,7 +50,7 @@ async def _wait_task(client, task_id: str, states: set[str], timeout_seconds: fl
 
 async def _make_unused_port(client, device_id: str, hostname: str, interface: str, days: int = 40):
     """Backdate a port down + long per-device coverage so the condition matches."""
-    await client.post("/api/v1/collection/run")
+    await _wait_collection(client, await client.post("/api/v1/collection/run"))
     since = datetime.now(UTC) - timedelta(days=days)
     async with get_sessionmaker()() as s:
         await s.execute(
@@ -224,7 +225,7 @@ async def test_policy_full_cycle_find_remediate_resolve(client):
 
     # Fresh collection + evaluation: the port is now admin-down (not "unused"),
     # and the finding resolves.
-    await client.post("/api/v1/collection/run")
+    await _wait_collection(client, await client.post("/api/v1/collection/run"))
     evaluation3 = (await client.post(f"/api/v1/policies/{policy['id']}/evaluate")).json()
     findings3 = (await client.get(f"/api/v1/policies/{policy['id']}/findings")).json()
     assert findings3["items"][0]["status"] == "RESOLVED"

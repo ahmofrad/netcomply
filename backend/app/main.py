@@ -60,7 +60,12 @@ def create_app() -> FastAPI:
 
         async with get_sessionmaker()() as session:
             await run_seeds(session)
-        yield
+        mcp_server = getattr(app.state, "mcp_server", None)
+        if mcp_server is not None:
+            async with mcp_server.session_manager.run():
+                yield
+        else:
+            yield
         await runner.stop()
 
     app = FastAPI(title="Netcomply API", version="0.1.0", docs_url="/api/docs", lifespan=lifespan)
@@ -113,6 +118,10 @@ def create_app() -> FastAPI:
     app.include_router(capabilities.router, prefix="/api/v1")
     app.include_router(topology.router, prefix="/api/v1")
     app.include_router(identity.router, prefix="/api/v1")
+
+    from app.mcp.server import mount_mcp
+
+    mount_mcp(app, enabled=settings.mcp_enabled)
 
     @app.get("/api/health")
     async def health() -> dict:

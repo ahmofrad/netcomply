@@ -14,12 +14,17 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import get_settings
-from app.core.enums import ConnectivityStatus
-from app.core.errors import NetcomplyError
+from app.core.enums import CollectionStage, ConnectivityStatus, DeviceCollectionStatus
+from app.core.errors import ErrorCode, NetcomplyError
 from app.core.logging import get_logger
+from app.core.security import redact_text
+from app.database.session import get_sessionmaker
 from app.devices.connect import open_device_driver
+from app.execution.locks import DeviceLockService
+from app.models.collection_coordination import CollectionLease
 from app.models.history import (
     CollectionRun,
+    DeviceCollectionState,
     InterfaceStateCurrent,
     InterfaceStateHistory,
 )
@@ -32,10 +37,127 @@ class StateCollector:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def collect_all(self, trigger: str = "scheduled") -> CollectionRun:
-        run = CollectionRun(started_at=datetime.now(UTC), trigger=trigger)
+    async def begin_observation(self, device: Device, *, trigger: str) -> CollectionRun:
+        """Start stage evidence for an already authorized, device-scoped read."""
+        run = CollectionRun(started_at=datetime.now(UTC), trigger=trigger, devices_total=1)
         self.session.add(run)
         await self.session.flush()
+        return run
+
+    async def record_observation(
+        self, device: Device, run: CollectionRun, *, capability: str, data: dict
+    ) -> bool:
+        """Persist only newer normalized evidence under collection/write exclusion."""
+        stage = (
+            CollectionStage.FACTS
+            if capability == "device.get_facts"
+            else CollectionStage.INTERFACES
+        )
+        locks = DeviceLockService(self.session)
+        try:
+            await locks.acquire_collection(device.id, run.id)
+        except NetcomplyError as exc:
+            if exc.code != ErrorCode.DEVICE_LOCK_CONFLICT:
+                raise
+            # The device read already succeeded. Preserve that result and report
+            # partial evidence instead of failing a concurrent read-only task.
+            await self.session.rollback()
+            return True
+        await self.session.commit()
+        try:
+            state = await self.session.get(DeviceCollectionState, (device.id, stage))
+            if (
+                state is not None
+                and state.last_attempted_at is not None
+                and state.last_attempted_at > run.started_at
+            ):
+                return True  # A newer read owns this shared evidence stage.
+            if state is None:
+                state = DeviceCollectionState(device_id=device.id, stage=stage)
+                self.session.add(state)
+            state.latest_run_id = run.id
+            state.last_attempted_at = run.started_at
+            state.status = DeviceCollectionStatus.RUNNING
+            state.error_code = None
+            state.error_message = None
+            now = datetime.now(UTC)
+            try:
+                if capability == "device.get_facts":
+                    facts = data["facts"]
+                    device.model = facts.get("model") or device.model
+                    device.serial_number = facts.get("serial_number") or device.serial_number
+                    device.os_version = facts.get("os_version") or device.os_version
+                    device.connectivity_status = ConnectivityStatus.REACHABLE.value
+                    device.last_seen_at = now
+                    device.facts_updated_at = now
+                elif capability == "interface.list":
+                    from app.devices.base.models import InterfaceState
+
+                    for item in data["interfaces"]:
+                        await self._record_state(
+                            device, InterfaceState.model_validate(item), run, now
+                        )
+                else:
+                    raise ValueError("Unsupported observation capability")
+            except Exception as exc:
+                await self._fail_stage(device, state, exc)
+                return True
+            self._succeed_stage(state, now)
+            return False
+        finally:
+            await locks.release_collection(device.id, run.id)
+            await self.session.commit()
+
+    async def finish_observation(self, run: CollectionRun, *, partial: bool) -> None:
+        """Record scoped coverage without failing unrelated observation stages."""
+        run.devices_partial = 1 if partial else 0
+        run.devices_succeeded = 0 if partial else 1
+        run.finished_at = datetime.now(UTC)
+        await self.session.flush()
+
+    async def fail_run(self, run_id, error: Exception) -> None:
+        """Finalize an interrupted/failed sweep without hiding partial evidence."""
+        run = await self.session.get(CollectionRun, run_id)
+        if run is None or run.finished_at is not None:
+            return
+        run.error_summary = redact_text(str(error))[:512]
+        run.finished_at = datetime.now(UTC)
+        for stage in CollectionStage:
+            states = list(
+                (
+                    await self.session.execute(
+                        select(DeviceCollectionState).where(
+                            DeviceCollectionState.latest_run_id == run.id,
+                            DeviceCollectionState.stage == stage,
+                            DeviceCollectionState.status == DeviceCollectionStatus.RUNNING,
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for state in states:
+                device = await self.session.get(Device, state.device_id)
+                await self._fail_stage(device, state, error)
+        await self.session.commit()
+
+    async def collect_all(self, trigger: str = "scheduled", run_id=None) -> CollectionRun:
+        run = (
+            await self.session.get(CollectionRun, run_id)
+            if run_id is not None
+            else CollectionRun(started_at=datetime.now(UTC), trigger=trigger)
+        )
+        if run is None:
+            raise NetcomplyError("Collection run not found.")
+        self.session.add(run)
+        await self.session.flush()
+        from app.audit.service import AuditService
+        from app.core.enums import AuditEventType
+
+        await AuditService(self.session).record(
+            AuditEventType.COLLECTION_STARTED,
+            metadata={"collection_run_id": str(run.id), "trigger": run.trigger},
+        )
 
         devices = list(
             (
@@ -48,32 +170,87 @@ class StateCollector:
         )
         run.devices_total = len(devices)
 
+        if run_id is not None:
+            from app.execution.runner import get_runner
+            from app.inventory.collection_service import CollectionService
+
+            lease = (
+                await self.session.execute(
+                    select(CollectionLease).where(CollectionLease.run_id == run.id)
+                )
+            ).scalar_one_or_none()
+            if lease is None:
+                raise NetcomplyError(
+                    "Collection ownership is missing; stop this sweep.",
+                    code=ErrorCode.COLLECTION_ALREADY_RUNNING,
+                    http_status=409,
+                )
+
+            async def heartbeat() -> None:
+                async with get_sessionmaker()() as heartbeat_session:
+                    await CollectionService(heartbeat_session, get_runner()).heartbeat(
+                        run.id, owner=lease.owner
+                    )
+
         for device in devices:
             try:
-                await self._collect_device(device, run)
-                run.devices_succeeded += 1
-            except NetcomplyError as exc:
-                run.devices_failed += 1
-                device.connectivity_status = (
-                    ConnectivityStatus.AUTH_FAILED.value
-                    if exc.code.value == "AUTHENTICATION_FAILED"
-                    else ConnectivityStatus.UNREACHABLE.value
+                if run_id is not None:
+                    await heartbeat()
+                partial = await self._collect_device(
+                    device, run, sweep_owner=lease.owner if run_id is not None else None
                 )
+                if partial:
+                    run.devices_partial += 1
+                else:
+                    run.devices_succeeded += 1
+            except NetcomplyError as exc:
+                if exc.code == ErrorCode.COLLECTION_ALREADY_RUNNING:
+                    raise  # Lost sweep ownership must not commit old evidence.
+                # Lock conflicts may leave a failed transaction. Rollback before
+                # touching expired ORM objects, then record bounded failure evidence.
+                await self.session.rollback()
+                run.devices_failed += 1
+                await self._fail_open_stages(device, run, exc)
+                if exc.code == ErrorCode.AUTHENTICATION_FAILED:
+                    device.connectivity_status = ConnectivityStatus.AUTH_FAILED.value
+                elif exc.code != ErrorCode.DEVICE_LOCK_CONFLICT:
+                    device.connectivity_status = ConnectivityStatus.UNREACHABLE.value
                 log.warning(
                     "collection_device_failed",
                     device_id=str(device.id),
                     error_code=exc.code.value,
                 )
             except Exception as exc:  # collection must never kill a sweep
+                await self.session.rollback()
                 run.devices_failed += 1
+                await self._fail_open_stages(device, run, exc)
                 device.connectivity_status = ConnectivityStatus.UNREACHABLE.value
                 log.warning(
-                    "collection_device_error", device_id=str(device.id), error=str(exc)[:200]
+                    "collection_device_error",
+                    device_id=str(device.id),
+                    error=redact_text(str(exc))[:200],
                 )
+            if run_id is not None:
+                await self._assert_sweep_owner(run, owner=lease.owner)
             await self.session.commit()  # persist per-device progress
 
+        if run_id is not None:
+            await self._assert_sweep_owner(run, owner=lease.owner)
         run.finished_at = datetime.now(UTC)
+        await AuditService(self.session).record(
+            AuditEventType.COLLECTION_COMPLETED,
+            metadata={
+                "collection_run_id": str(run.id),
+                "trigger": run.trigger,
+                "devices_total": run.devices_total,
+                "devices_succeeded": run.devices_succeeded,
+                "devices_partial": run.devices_partial,
+                "devices_failed": run.devices_failed,
+            },
+        )
         await self.session.commit()
+        if run_id is not None:
+            await self._assert_sweep_owner(run, owner=lease.owner)
         log.info(
             "collection_run_complete",
             run_id=str(run.id),
@@ -82,8 +259,11 @@ class StateCollector:
             failed=run.devices_failed,
         )
 
-        # v0.4: policy evaluation rides the collection sweep — fresh state,
-        # then evaluate. Failures in one policy never break the sweep.
+        # v0.4: only the still-current owner may trigger derived policy work.
+        # Revalidation also keeps long policy evaluation from reviving a run
+        # whose lease was recovered while it was evaluating.
+        if run_id is not None:
+            await self._assert_sweep_owner(run, owner=lease.owner)
         await self._evaluate_policies()
         return run
 
@@ -104,22 +284,169 @@ class StateCollector:
             try:
                 await PolicyService(self.session).evaluate(policy.id, trigger="scheduled")
             except Exception as exc:  # one bad policy must not break others
-                log.error("policy_evaluate_error", policy_id=str(policy.id), error=str(exc)[:300])
+                log.error(
+                    "policy_evaluate_error",
+                    policy_id=str(policy.id),
+                    error=redact_text(str(exc))[:300],
+                )
 
-    async def _collect_device(self, device: Device, run: CollectionRun) -> None:
-        driver, _ = await open_device_driver(self.session, device)
+    async def _assert_sweep_owner(self, run: CollectionRun, *, owner: str) -> None:
+        """A recovered/replaced lease permanently fences this worker's writes."""
+        from app.execution.runner import get_runner
+        from app.inventory.collection_service import CollectionService
+
+        await CollectionService(self.session, get_runner()).assert_owner(run.id, owner=owner)
+
+    async def _collect_device(
+        self, device: Device, run: CollectionRun, *, sweep_owner: str | None = None
+    ) -> bool:
+        # Rollback expires ORM objects; cleanup must never lazy-load these IDs.
+        device_id = device.id
+        run_id = run.id
+        if sweep_owner is not None:
+            await self._assert_sweep_owner(run, owner=sweep_owner)
+        states = {stage: await self._start_stage(device, run, stage) for stage in CollectionStage}
+        if sweep_owner is not None:
+            await self._assert_sweep_owner(run, owner=sweep_owner)
+        await self.session.commit()
+        partial = False
         try:
-            interfaces = await driver.list_interfaces()
+            await DeviceLockService(self.session).acquire_collection(device.id, run.id)
+            await self.session.commit()
+            try:
+                driver, _ = await asyncio.wait_for(
+                    open_device_driver(self.session, device),
+                    timeout=self._driver_timeout_seconds(),
+                )
+                try:
+                    if sweep_owner is not None:
+                        await self._assert_sweep_owner(run, owner=sweep_owner)
+                    now = datetime.now(UTC)
+                    try:
+                        facts = await asyncio.wait_for(
+                            driver.get_facts(),
+                            timeout=self._driver_timeout_seconds(),
+                        )
+                        device.model = facts.model or device.model
+                        device.serial_number = facts.serial_number or device.serial_number
+                        device.os_version = facts.os_version or device.os_version
+                        device.connectivity_status = ConnectivityStatus.REACHABLE.value
+                        device.last_seen_at = now
+                        device.facts_updated_at = now
+                        if sweep_owner is not None:
+                            await self._assert_sweep_owner(run, owner=sweep_owner)
+                        self._succeed_stage(states[CollectionStage.FACTS], now)
+                    except NetcomplyError as exc:
+                        if exc.code == ErrorCode.COLLECTION_ALREADY_RUNNING:
+                            raise
+                        await self._fail_stage(device, states[CollectionStage.FACTS], exc)
+                        partial = True
+                    except Exception as exc:
+                        await self._fail_stage(device, states[CollectionStage.FACTS], exc)
+                        partial = True
+                    await DeviceLockService(self.session).renew_collection(device.id, run.id)
+                    if sweep_owner is not None:
+                        await self._assert_sweep_owner(run, owner=sweep_owner)
+                    await self.session.commit()
+
+                    now = datetime.now(UTC)
+                    try:
+                        interfaces = await asyncio.wait_for(
+                            driver.list_interfaces(),
+                            timeout=self._driver_timeout_seconds(),
+                        )
+                        if sweep_owner is not None:
+                            await self._assert_sweep_owner(run, owner=sweep_owner)
+                        for iface in interfaces:
+                            await self._record_state(device, iface, run, now)
+                        self._succeed_stage(states[CollectionStage.INTERFACES], now)
+                    except NetcomplyError as exc:
+                        if exc.code == ErrorCode.COLLECTION_ALREADY_RUNNING:
+                            raise
+                        await self._fail_stage(device, states[CollectionStage.INTERFACES], exc)
+                        partial = True
+                    except Exception as exc:
+                        await self._fail_stage(device, states[CollectionStage.INTERFACES], exc)
+                        partial = True
+                    if sweep_owner is not None:
+                        await self._assert_sweep_owner(run, owner=sweep_owner)
+                    await self.session.commit()
+                    return partial
+                finally:
+                    await driver.close()
+            except Exception as exc:
+                if (
+                    isinstance(exc, NetcomplyError)
+                    and exc.code == ErrorCode.COLLECTION_ALREADY_RUNNING
+                ):
+                    await self.session.rollback()
+                    raise
+                for stage in CollectionStage:
+                    # Preserve the more specific failure recorded at the
+                    # operation boundary (especially COMMAND_TIMEOUT).
+                    if states[stage].status == DeviceCollectionStatus.RUNNING:
+                        await self._fail_stage(device, states[stage], exc)
+                raise
         finally:
-            await driver.close()
+            try:
+                await DeviceLockService(self.session).release_collection(device_id, run_id)
+                await self.session.commit()
+            except Exception:
+                await self.session.rollback()
+                async with get_sessionmaker()() as cleanup_session:
+                    await DeviceLockService(cleanup_session).release_collection(device_id, run_id)
+                    await cleanup_session.commit()
 
-        now = datetime.now(UTC)
-        device.connectivity_status = ConnectivityStatus.REACHABLE.value
-        device.last_seen_at = now
-        device.facts_updated_at = device.facts_updated_at or now
+    @staticmethod
+    def _driver_timeout_seconds() -> float:
+        # A completed driver call renews the collection lock before the next
+        # one. A hung call must be cancelled before its lock can be stolen.
+        return max(1.0, get_settings().device_lock_ttl_seconds / 3)
 
-        for iface in interfaces:
-            await self._record_state(device, iface, run, now)
+    async def _start_stage(
+        self, device: Device, run: CollectionRun, stage: CollectionStage
+    ) -> DeviceCollectionState:
+        state = await self.session.get(DeviceCollectionState, (device.id, stage))
+        if state is None:
+            state = DeviceCollectionState(device_id=device.id, stage=stage)
+            self.session.add(state)
+        state.latest_run_id = run.id
+        state.last_attempted_at = datetime.now(UTC)
+        state.status = DeviceCollectionStatus.RUNNING
+        state.error_code = None
+        state.error_message = None
+        return state
+
+    @staticmethod
+    def _succeed_stage(state: DeviceCollectionState, observed_at: datetime) -> None:
+        state.last_succeeded_at = observed_at
+        state.status = DeviceCollectionStatus.SUCCESS
+
+    async def _fail_stage(
+        self, device: Device, state: DeviceCollectionState, error: Exception
+    ) -> None:
+        state.status = DeviceCollectionStatus.FAILED
+        state.error_code = (
+            error.code.value
+            if isinstance(error, NetcomplyError)
+            else ErrorCode.COMMAND_TIMEOUT.value
+            if isinstance(error, TimeoutError)
+            else ErrorCode.PARSING_FAILED.value
+        )
+        # Device exceptions are untrusted and may embed secrets or unbounded output.
+        state.error_message = redact_text(str(error))[:512]
+        log.warning(
+            "collection_stage_failed",
+            device_id=str(device.id),
+            stage=state.stage,
+            error_code=state.error_code,
+        )
+
+    async def _fail_open_stages(self, device: Device, run: CollectionRun, error: Exception) -> None:
+        for stage in CollectionStage:
+            state = await self.session.get(DeviceCollectionState, (device.id, stage))
+            if state is not None and state.status == DeviceCollectionStatus.RUNNING:
+                await self._fail_stage(device, state, error)
 
     async def _record_state(self, device: Device, iface, run: CollectionRun, now: datetime) -> None:
         existing = await self.session.get(InterfaceStateCurrent, (device.id, iface.name))
@@ -227,9 +554,19 @@ class CollectionScheduler:
         while True:
             try:
                 async with self._sessionmaker() as session:
-                    await StateCollector(session).collect_all(trigger="scheduled")
+                    from app.core.auth import ALL_PERMISSIONS, CurrentUser
+                    from app.execution.runner import get_runner
+                    from app.inventory.collection_service import CollectionService
+
+                    await CollectionService(session, get_runner()).request_run(
+                        trigger="scheduled",
+                        actor=CurrentUser(None, frozenset(ALL_PERMISSIONS)),
+                    )
+            except NetcomplyError as exc:
+                if exc.code != ErrorCode.COLLECTION_ALREADY_RUNNING:
+                    log.error("collection_sweep_error", error=exc.message)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # scheduler must never die
-                log.error("collection_sweep_error", error=str(exc)[:300])
+                log.error("collection_sweep_error", error=redact_text(str(exc))[:300])
             await asyncio.sleep(settings.collection_interval_seconds)

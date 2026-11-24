@@ -220,6 +220,29 @@ Represents the last known connectivity state. This is **not** a continuous monit
 
 ---
 
+## 14a. Collection Evidence (v0.5)
+
+### Collection Stage
+
+| Value | Description |
+|---|---|
+| `FACTS` | Normalized device facts and connectivity evidence. |
+| `INTERFACES` | Normalized interface current-state and transition evidence. |
+
+### Device Collection Status
+
+| Value | Description |
+|---|---|
+| `NEVER_COLLECTED` | No collection attempt has been recorded; timestamps remain null. |
+| `RUNNING` | The stage is being attempted. |
+| `SUCCESS` | The latest stage attempt produced a successful observation. |
+| `PARTIAL` | Device-level coverage includes both successful and unsuccessful stages; individual stage rows retain their own outcomes. |
+| `FAILED` | The latest stage attempt failed. Previous successful evidence remains unchanged. |
+
+`STALE` is a derived evidence condition, not a persisted collection status. Evidence is stale when it has no successful observation, exceeds the configured freshness threshold, or has a later unsuccessful attempt. Collection freshness never relaxes fresh pre-checks for writes.
+
+---
+
 ## 15. Audit Event Types (v0.1 minimum set)
 
 The audit event type string is extensible, but the following must exist in v0.1:
@@ -265,6 +288,8 @@ change.failed
 rollback.started
 rollback.completed
 rollback.failed
+collection.started
+collection.completed
 ```
 
 New event types may be added, but existing types must not change meaning.

@@ -10,7 +10,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, insert
+from sqlalchemy import delete, insert, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -73,6 +73,83 @@ class DeviceLockService:
         lock = await self.session.get(DeviceLock, device_id)
         assert lock is not None  # just inserted in this transaction
         return lock
+
+    async def renew(self, device_id: uuid.UUID, execution_id: uuid.UUID) -> None:
+        """Extend a still-valid write lock; expiry permanently fences its writer."""
+
+        now = datetime.now(UTC)
+        result = await self.session.execute(
+            update(DeviceLock)
+            .where(
+                DeviceLock.device_id == device_id,
+                DeviceLock.execution_id == execution_id,
+                DeviceLock.lock_type == "write",
+                DeviceLock.expires_at > now,
+            )
+            .values(expires_at=now + timedelta(seconds=get_settings().device_lock_ttl_seconds))
+        )
+        if getattr(result, "rowcount", None) != 1:
+            raise _conflict(device_id)
+        await self.session.flush()
+
+    async def acquire_collection(self, device_id: uuid.UUID, run_id: uuid.UUID) -> DeviceLock:
+        """Exclude collection from writes using the same transactional row."""
+        now = datetime.now(UTC)
+        existing = await self.session.get(DeviceLock, device_id)
+        if existing is not None:
+            if existing.expires_at > now:
+                raise _conflict(device_id)
+            await self.session.delete(existing)
+            await self.session.flush()
+        try:
+            async with self.session.begin_nested():
+                await self.session.execute(
+                    insert(DeviceLock).values(
+                        device_id=device_id,
+                        execution_id=None,
+                        task_id=None,
+                        collection_run_id=run_id,
+                        lock_type="collection",
+                        acquired_at=now,
+                        expires_at=now + timedelta(seconds=get_settings().device_lock_ttl_seconds),
+                        owner_worker_id=f"collection:{run_id}",
+                    )
+                )
+        except IntegrityError:
+            raise _conflict(device_id) from None
+        lock = await self.session.get(DeviceLock, device_id)
+        assert lock is not None
+        return lock
+
+    async def renew_collection(self, device_id: uuid.UUID, run_id: uuid.UUID) -> None:
+        """Extend only this run's still-valid lock; never revive stolen ownership."""
+        from sqlalchemy.engine import CursorResult
+
+        now = datetime.now(UTC)
+        result = await self.session.execute(
+            update(DeviceLock)
+            .where(
+                DeviceLock.device_id == device_id,
+                DeviceLock.collection_run_id == run_id,
+                DeviceLock.lock_type == "collection",
+                DeviceLock.expires_at > now,
+            )
+            .values(expires_at=now + timedelta(seconds=get_settings().device_lock_ttl_seconds))
+        )
+        assert isinstance(result, CursorResult)
+        if result.rowcount != 1:
+            raise _conflict(device_id)
+        await self.session.flush()
+
+    async def release_collection(self, device_id: uuid.UUID, run_id: uuid.UUID) -> None:
+        await self.session.execute(
+            delete(DeviceLock).where(
+                DeviceLock.device_id == device_id,
+                DeviceLock.collection_run_id == run_id,
+                DeviceLock.lock_type == "collection",
+            )
+        )
+        await self.session.flush()
 
     async def release(self, device_id: uuid.UUID, execution_id: uuid.UUID) -> None:
         """Only the owning execution may release its lock."""

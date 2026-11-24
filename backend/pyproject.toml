@@ -26,6 +26,7 @@ dependencies = [
     "httpx>=0.27",
     "textfsm>=1.1.3",
     "ntc-templates>=7.1",
+    "mcp>=2.3,<2.4",
 ]
 
 [project.optional-dependencies]

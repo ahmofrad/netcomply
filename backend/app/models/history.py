@@ -18,7 +18,34 @@ from sqlalchemy import DateTime, ForeignKey, Index, Integer, String
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.core.enums import CollectionStage, DeviceCollectionStatus
 from app.models.base import Base, UUIDPrimaryKeyMixin
+
+
+class DeviceCollectionState(Base):
+    """Last attempt and last good evidence for one device collection stage."""
+
+    __tablename__ = "device_collection_states"
+    __table_args__ = (Index("ix_device_collection_state_run", "latest_run_id"),)
+
+    device_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("devices.id", ondelete="CASCADE"), primary_key=True
+    )
+    stage: Mapped[CollectionStage] = mapped_column(String(16), primary_key=True)
+    latest_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("collection_runs.id", ondelete="SET NULL"), nullable=True
+    )
+    last_attempted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_succeeded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    status: Mapped[DeviceCollectionStatus] = mapped_column(
+        String(16), nullable=False, default=DeviceCollectionStatus.NEVER_COLLECTED
+    )
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(String(512), nullable=True)
 
 
 class InterfaceStateCurrent(Base):
@@ -76,4 +103,5 @@ class CollectionRun(UUIDPrimaryKeyMixin, Base):
     devices_total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     devices_succeeded: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     devices_failed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    devices_partial: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     error_summary: Mapped[str | None] = mapped_column(String(512), nullable=True)

@@ -6,6 +6,19 @@ from __future__ import annotations
 from enum import StrEnum
 
 
+class CollectionStage(StrEnum):
+    FACTS = "FACTS"
+    INTERFACES = "INTERFACES"
+
+
+class DeviceCollectionStatus(StrEnum):
+    NEVER_COLLECTED = "NEVER_COLLECTED"
+    RUNNING = "RUNNING"
+    SUCCESS = "SUCCESS"
+    PARTIAL = "PARTIAL"
+    FAILED = "FAILED"
+
+
 class TaskType(StrEnum):
     OBSERVE = "OBSERVE"
     PLAN = "PLAN"
@@ -194,3 +207,5 @@ class AuditEventType(StrEnum):
     ROLLBACK_STARTED = "rollback.started"
     ROLLBACK_COMPLETED = "rollback.completed"
     ROLLBACK_FAILED = "rollback.failed"
+    COLLECTION_STARTED = "collection.started"
+    COLLECTION_COMPLETED = "collection.completed"

@@ -14,11 +14,40 @@ from sqlalchemy import select, update
 
 from app.database.session import get_sessionmaker
 from app.models.history import (
+    CollectionRun,
     InterfaceStateCurrent,
     InterfaceStateHistory,
 )
 
 pytestmark = pytest.mark.integration
+
+
+async def _wait_run(run_id: str) -> CollectionRun:
+    for _ in range(2400):
+        async with get_sessionmaker()() as session:
+            run = await session.get(CollectionRun, run_id)
+            if run.finished_at is not None:
+                return run
+        await asyncio.sleep(0.1)
+    raise AssertionError(
+        f"Collection {run_id} did not finish: "
+        f"{run.devices_succeeded + run.devices_partial + run.devices_failed}/{run.devices_total}"
+    )
+
+
+async def _wait_collection(client, response) -> CollectionRun:
+    # Completion is committed just before worker lease cleanup. A fresh sweep
+    # requested during that handoff must still run: waiting for the completed
+    # run would miss device state changed after its collection.
+    for _ in range(2400):
+        if response.status_code == 202:
+            break
+        assert response.status_code == 409, response.text
+        assert response.json()["error"]["code"] == "COLLECTION_ALREADY_RUNNING", response.text
+        await asyncio.sleep(0.1)
+        response = await client.post("/api/v1/collection/run")
+    assert response.status_code == 202, response.text
+    return await _wait_run(response.json()["id"])
 
 
 async def _device(client, hostname: str, ip: str) -> str:
@@ -54,9 +83,8 @@ async def _wait_task(client, task_id: str, states: set[str], timeout_seconds: fl
 
 async def test_manual_collection_builds_state(client):
     device_id = await _device(client, "SW-HIST-01", "10.40.0.1")
-    resp = await client.post("/api/v1/collection/run")
-    assert resp.status_code == 202
-    assert resp.json()["devices_succeeded"] >= 1
+    run = await _wait_collection(client, await client.post("/api/v1/collection/run"))
+    assert run.devices_succeeded >= 1
 
     async with get_sessionmaker()() as s:
         current = (
@@ -85,7 +113,7 @@ async def test_manual_collection_builds_state(client):
         assert len(history) == 48  # initial observation rows
 
     # Second sweep: no changes → no new history rows.
-    await client.post("/api/v1/collection/run")
+    await _wait_collection(client, await client.post("/api/v1/collection/run"))
     async with get_sessionmaker()() as s:
         history = (
             (
@@ -103,7 +131,7 @@ async def test_manual_collection_builds_state(client):
 
 async def test_state_transition_recorded_with_state_since(client):
     device_id = await _device(client, "SW-HIST-02", "10.40.0.2")
-    await client.post("/api/v1/collection/run")
+    await _wait_collection(client, await client.post("/api/v1/collection/run"))
 
     async with get_sessionmaker()() as s:
         row = (
@@ -124,7 +152,7 @@ async def test_state_transition_recorded_with_state_since(client):
     key = "GigabitEthernet1/0/15"
     store[key] = store[key].model_copy(update={"oper_status": "up"})
 
-    await client.post("/api/v1/collection/run")
+    await _wait_collection(client, await client.post("/api/v1/collection/run"))
 
     async with get_sessionmaker()() as s:
         row = (
@@ -159,16 +187,16 @@ async def test_state_transition_recorded_with_state_since(client):
 async def test_unreachable_device_counted_not_fatal(client):
     await _device(client, "SW-HIST-FAIL", "10.40.1.1")  # fake driver: *-FAIL auth-fails
     await _device(client, "SW-HIST-OK", "10.40.1.2")
-    resp = await client.post("/api/v1/collection/run")
-    assert resp.json()["devices_failed"] >= 1
-    assert resp.json()["devices_succeeded"] >= 1
+    run = await _wait_collection(client, await client.post("/api/v1/collection/run"))
+    assert run.devices_failed >= 1
+    assert run.devices_succeeded >= 1
 
 
 async def test_unused_ports_honesty_when_coverage_short(client):
     """Fresh device + min_days=30: results come back but with the coverage
     warning, and nothing can qualify yet (PRD §25)."""
     device_id = await _device(client, "SW-HIST-03", "10.40.2.1")
-    await client.post("/api/v1/collection/run")
+    await _wait_collection(client, await client.post("/api/v1/collection/run"))
 
     task = (
         await client.post(
@@ -194,7 +222,7 @@ async def test_unused_ports_honesty_when_coverage_short(client):
 async def test_unused_ports_finds_backdated_down_port(client):
     """A port down since 40 days ago (with 40d of coverage) is returned."""
     device_id = await _device(client, "SW-HIST-04", "10.40.3.1")
-    await client.post("/api/v1/collection/run")
+    await _wait_collection(client, await client.post("/api/v1/collection/run"))
 
     forty_days_ago = datetime.now(UTC) - timedelta(days=40)
     async with get_sessionmaker()() as s:

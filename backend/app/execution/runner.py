@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.audit.service import AuditService
@@ -31,6 +31,7 @@ from app.database.session import get_sessionmaker
 from app.devices.connect import open_device_driver
 from app.execution.executor import execute_read_capability
 from app.models.chat import TaskResult
+from app.models.history import CollectionRun
 from app.models.inventory import Device
 from app.models.tasks import Task, TaskAction, TaskTarget
 from app.tasks.state import validate_transition
@@ -191,10 +192,13 @@ class TaskRunner:
         # Bound in start(); Optional because tests create runners without start().
         self._collector: CollectionScheduler | None = None
         self._policy_scheduler: PolicyScheduler | None = None
+        self._collection_queue: asyncio.Queue[uuid.UUID] | None = None
+        self._collection_worker: asyncio.Task | None = None
 
     async def start(self) -> None:
         self._sessionmaker = get_sessionmaker()
         self._queue = asyncio.Queue()
+        self._collection_queue = asyncio.Queue()
         self._device_semaphore = asyncio.Semaphore(get_settings().max_global_concurrency)
         from app.execution.site_locks import SiteLockRegistry
         from app.inventory.collector import CollectionScheduler
@@ -210,6 +214,9 @@ class TaskRunner:
         queue = self._queue
         for i in range(worker_count):
             self._workers.append(asyncio.create_task(self._worker(queue), name=f"task-runner-{i}"))
+        self._collection_worker = asyncio.create_task(
+            self._run_collection_queue(), name="collection-runner"
+        )
         log.info("task_runner_started", workers=worker_count)
 
     async def stop(self) -> None:
@@ -223,15 +230,70 @@ class TaskRunner:
             w.cancel()
         await asyncio.gather(*self._workers, return_exceptions=True)
         self._workers.clear()
+        if self._collection_worker is not None:
+            self._collection_worker.cancel()
+            await asyncio.gather(self._collection_worker, return_exceptions=True)
+            self._collection_worker = None
+        self._collection_queue = None
         self._queue = None
         self._device_semaphore = None
         self._sessionmaker = None
 
     def submit(self, task_id: uuid.UUID, execution_id: uuid.UUID | None = None) -> None:
         if self._queue is None:
-            log.error("task_submitted_before_runner_start", task_id=str(task_id))
-            return
+            raise RuntimeError("Task runner has not started.")
         self._queue.put_nowait((task_id, execution_id))
+
+    def submit_collection(self, run_id: uuid.UUID) -> None:
+        if self._collection_queue is None:
+            raise RuntimeError("Collection runner has not started.")
+        self._collection_queue.put_nowait(run_id)
+
+    async def _run_collection_queue(self) -> None:
+        assert self._collection_queue is not None
+        assert self._sessionmaker is not None
+        from app.core.security import redact_text
+        from app.inventory.collection_service import CollectionService
+        from app.inventory.collector import StateCollector
+
+        while True:
+            run_id = await self._collection_queue.get()
+            error = None
+            try:
+                async with self._sessionmaker() as session:
+                    run = await session.get(CollectionRun, run_id)
+                    if run is not None:
+                        await StateCollector(session).collect_all(
+                            trigger=run.trigger, run_id=run_id
+                        )
+            except Exception as exc:
+                error = exc
+                log.error(
+                    "collection_worker_error",
+                    run_id=str(run_id),
+                    error=redact_text(str(exc))[:300],
+                )
+            finally:
+                if error is not None:
+                    try:
+                        async with self._sessionmaker() as failure_session:
+                            await StateCollector(failure_session).fail_run(run_id, error)
+                    except Exception as failure_exc:
+                        log.error(
+                            "collection_failure_finalization_error",
+                            run_id=str(run_id),
+                            error=redact_text(str(failure_exc))[:300],
+                        )
+                try:
+                    async with self._sessionmaker() as release_session:
+                        await CollectionService(release_session, self).release(run_id)
+                except Exception as release_exc:
+                    log.error(
+                        "collection_lease_release_error",
+                        run_id=str(run_id),
+                        error=redact_text(str(release_exc))[:300],
+                    )
+                self._collection_queue.task_done()
 
     # ------------------------------------------------------------ internals
 
@@ -241,11 +303,13 @@ class TaskRunner:
             try:
                 await self._run_task(task_id, execution_id)
             except Exception as exc:  # runner must never die on a bad task
+                from app.core.security import redact_text
+
                 log.error(
                     "task_runner_unhandled",
                     task_id=str(task_id),
                     execution_id=str(execution_id) if execution_id else None,
-                    error=str(exc),
+                    error=redact_text(str(exc))[:300],
                     exc_info=True,
                 )
                 # Never leave the task stuck at EXECUTING (REL-006).
@@ -257,6 +321,8 @@ class TaskRunner:
                 queue.task_done()
 
     async def _fail_stuck_task(self, task_id: uuid.UUID, error: str) -> None:
+        from app.core.security import redact_text
+
         assert self._sessionmaker is not None
         async with self._sessionmaker() as session:
             task = await session.get(Task, task_id)
@@ -264,7 +330,7 @@ class TaskRunner:
                 return
             task.status = TaskStatus.FAILED.value
             task.error_code = "INTERNAL_ERROR"
-            task.error_message = f"Unhandled execution error: {error[:300]}"
+            task.error_message = f"Unhandled execution error: {redact_text(error)[:300]}"
             task.completed_at = datetime.now(UTC)
             await session.commit()
 
@@ -283,10 +349,12 @@ class TaskRunner:
                     except Exception as exc:
                         # Never leave task/execution stuck on an unexpected
                         # engine error (REL-004/partial-failure model).
+                        from app.core.security import redact_text
+
                         log.error(
                             "execution_unhandled_error",
                             execution_id=str(execution_id),
-                            error=str(exc),
+                            error=redact_text(str(exc))[:300],
                         )
                         execution.status = ExecutionStatus.FAILED.value
                         execution.error_code = "INTERNAL_ERROR"
@@ -320,6 +388,7 @@ class TaskRunner:
             await session.commit()
 
     async def _run_observe_task(self, session: AsyncSession, task: Task) -> None:
+        task_id = task.id
         audit = AuditService(session)
         await self._transition(session, task, TaskStatus.EXECUTING)
         await audit.record(AuditEventType.EXECUTION_STARTED, task_id=task.id)
@@ -356,6 +425,11 @@ class TaskRunner:
                 failures += 1
             await session.commit()  # persist per-device progress immediately (REL-004)
 
+        # Scoped evidence lock conflicts roll back and expire the shared task.
+        # Reload it before cancellation/status validation can lazy-load fields.
+        refreshed_task = await session.get(Task, task_id)
+        if refreshed_task is not None:
+            task = refreshed_task
         cancelled = await self._cancel_requested(session, task)
         if cancelled:
             await self._transition(session, task, TaskStatus.CANCELLED)
@@ -443,6 +517,7 @@ class TaskRunner:
         actions: Sequence[TaskAction],
     ) -> bool:
         audit = AuditService(session)
+        task_id = task.id
         device = await session.get(Device, target.device_id)
         if device is None or not device.enabled:
             target.status = "FAILED"
@@ -458,6 +533,11 @@ class TaskRunner:
             return False
 
         device_ok = True
+        # Evidence contention may roll back the shared session, expiring ORM
+        # attributes. Audit and finalization use stable identifiers afterward.
+        device_id = device.id
+        observe_run = None
+        observe_partial = False
         try:
             for action in actions:
                 try:
@@ -498,8 +578,29 @@ class TaskRunner:
                     result_type=self._result_type_for(action.capability_name),
                     payload=result.data or error_payload or {},
                 )
+                if status == CapabilityResultStatus.SUCCESS and action.capability_name in {
+                    "device.get_facts",
+                    "interface.list",
+                }:
+                    from app.inventory.collector import StateCollector
+
+                    if observe_run is None:
+                        observe_run = await StateCollector(session).begin_observation(
+                            device, trigger="observe_task"
+                        )
+                    partial = await StateCollector(session).record_observation(
+                        device,
+                        observe_run,
+                        capability=action.capability_name,
+                        data=result.data or {},
+                    )
+                    observe_partial = observe_partial or partial
                 if status not in (CapabilityResultStatus.SUCCESS, CapabilityResultStatus.NO_CHANGE):
                     device_ok = False
+            if observe_run is not None:
+                await StateCollector(session).finish_observation(
+                    observe_run, partial=observe_partial
+                )
         finally:
             await driver.close()
 
@@ -509,7 +610,7 @@ class TaskRunner:
             if device_ok
             else AuditEventType.EXECUTION_DEVICE_FAILED
         )
-        await audit.record(event, task_id=task.id, device_id=device.id)
+        await audit.record(event, task_id=task_id, device_id=device_id)
         return device_ok
 
     async def _record_device_failure(self, session, task, target, device, action, exc) -> None:
@@ -664,6 +765,27 @@ class TaskRunner:
             released = await DeviceLockService(session).release_expired()
 
             now = datetime.now(UTC)
+            from app.inventory.collector import StateCollector
+            from app.models.collection_coordination import CollectionLease
+
+            interrupted_runs = list(
+                (
+                    await session.execute(
+                        select(CollectionRun).where(CollectionRun.finished_at.is_(None))
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for run in interrupted_runs:
+                # This process owns the only in-process workers. At startup no
+                # previous worker can still be writing, so fail rather than retry
+                # an operation whose device outcome is unknown.
+                await StateCollector(session).fail_run(
+                    run.id, RuntimeError("Collection was interrupted by a process restart.")
+                )
+            await session.execute(delete(CollectionLease))
+
             non_terminal_executions = (
                 (
                     await session.execute(

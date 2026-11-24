@@ -785,6 +785,32 @@ Future batch test:
 
 Read-only interface collection should remain responsive and bounded.
 
+## 30a. MCP, collection evidence, and AI workflow contracts
+
+Automated tests use only fake drivers and isolated PostgreSQL. The official MCP
+client verifies disabled/authenticated transport, discovery of exactly nine
+tools, strict schemas, per-user RBAC, bounded/redacted errors, human-only
+approval, approved submission, per-device partial outcomes, and audit source
+`mcp`. SDK lifespan is started explicitly when `ASGITransport` is used.
+
+Collection tests cover independent facts/interface failure, prior-evidence
+preservation and staleness, queued sweep completion, ownership-checked lease
+heartbeat/recovery, post-expiry ownership fencing, bounded connection/driver
+calls, failed-run finalization with fresh sessions, and collection/write lock
+renewal/exclusion. Scoped read tests prove normalized results are
+persisted under device coordination without opening another connection and that
+late observations cannot replace newer stage evidence. Secret-shaped exception
+text is redacted before persistence.
+Offline migration SQL reaches the current head; real migration/race acceptance
+requires the disposable PostgreSQL container.
+
+Four versioned workflow skills have fake-boundary contract tests for exact call
+order, hostile text, ambiguity, stale evidence, expired/superseded/unbound
+approval, bounded polling, one submission, and terminal `PARTIAL`. The
+fake-driver acceptance flow covers cached inspection, scoped fresh reads,
+troubleshooting, planning, separate human approval, execution, verification
+evidence, and audit provenance. These tests never use production devices.
+
 ---
 
 # 31. Load Safety

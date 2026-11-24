@@ -7,7 +7,9 @@ Per-item outcomes are authoritative; partial success is first-class.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import inspect
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -29,7 +31,7 @@ from app.core.enums import (
 )
 from app.core.errors import ErrorCode, NetcomplyError
 from app.core.logging import get_logger
-from app.core.security import redact_deep
+from app.core.security import redact_deep, redact_text
 from app.devices.base.models import InterfaceState
 from app.devices.connect import open_device_driver
 from app.execution.locks import DeviceLockService
@@ -43,6 +45,24 @@ from app.tasks.state import validate_transition
 log = get_logger(__name__)
 
 
+class _LockedDriver:
+    """Apply execution lock fencing uniformly to every driver operation."""
+
+    def __init__(self, driver, call) -> None:
+        self._driver = driver
+        self._call = call
+
+    def __getattr__(self, name: str):
+        value = getattr(self._driver, name)
+        if not callable(value):
+            return value
+
+        async def invoke(*args, **kwargs):
+            return await self._call(value(*args, **kwargs))
+
+        return invoke
+
+
 class ExecutionEngine:
     def __init__(self, session: AsyncSession, *, site_locks=None) -> None:
         self.session = session
@@ -54,6 +74,20 @@ class ExecutionEngine:
 
         self._site_locks = site_locks or SiteLockRegistry(get_settings().max_per_site_concurrency)
         self._sequence = 0
+        self._active_device: tuple[uuid.UUID, uuid.UUID] | None = None
+
+    async def _device_call(self, awaitable):
+        """Bound every driver operation and fence its still-current writer."""
+        try:
+            result = await asyncio.wait_for(
+                awaitable, timeout=max(1.0, get_settings().device_lock_ttl_seconds / 3)
+            )
+            if self._active_device is not None:
+                await self.locks.renew(*self._active_device)
+            return result
+        finally:
+            if inspect.iscoroutine(awaitable):
+                awaitable.close()
 
     async def run(self, execution: Execution) -> None:
         log.info("execution_run_start", execution_id=str(execution.id))
@@ -129,6 +163,7 @@ class ExecutionEngine:
         try:
             log.info("execution_lock_acquire", device_id=str(device_id))
             await self.locks.acquire(device_id, execution.id, task.id)
+            self._active_device = (device_id, execution.id)
         except NetcomplyError as exc:
             for item in items:
                 await self._fail_item(task, execution, item, exc.code.value, exc.message)
@@ -148,10 +183,23 @@ class ExecutionEngine:
             try:
                 try:
                     log.info("execution_device_connect", device_id=str(device_id))
-                    driver, _ = await open_device_driver(self.session, device)
-                except NetcomplyError as exc:
+                    raw_driver, _ = await self._device_call(
+                        open_device_driver(self.session, device)
+                    )
+                    driver = _LockedDriver(raw_driver, self._device_call)
+                except (NetcomplyError, TimeoutError) as exc:
+                    code = (
+                        exc.code.value
+                        if isinstance(exc, NetcomplyError)
+                        else ErrorCode.COMMAND_TIMEOUT.value
+                    )
+                    message = (
+                        exc.message
+                        if isinstance(exc, NetcomplyError)
+                        else "Device connection timed out."
+                    )
                     for item in items:
-                        await self._fail_item(task, execution, item, exc.code.value, exc.message)
+                        await self._fail_item(task, execution, item, code, message)
                         outcome["failed"] += 1
                     return outcome
 
@@ -169,6 +217,7 @@ class ExecutionEngine:
                             outcome["skipped"] += 1
                             continue
                         result = await self._run_item(task, execution, device, driver, item)
+                        await self.locks.renew(device_id, execution.id)
                         outcome[result] += 1
                         await self.session.commit()
                 finally:
@@ -182,6 +231,7 @@ class ExecutionEngine:
                     )
             finally:
                 await self.locks.release(device_id, execution.id)
+                self._active_device = None
 
         event = (
             AuditEventType.EXECUTION_DEVICE_SUCCEEDED
@@ -1040,8 +1090,9 @@ class ExecutionEngine:
         return plan
 
     async def _fail_item(self, task, execution, item, code: str, message: str) -> None:
+        message = redact_text(message)[:1024]
         item.status = ChangeItemStatus.FAILED.value
-        item.reason = f"{code}: {message}"
+        item.reason = f"{code}: {message}"[:1100]
         await self._step(
             execution,
             item.device_id,

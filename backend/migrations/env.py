@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from logging.config import fileConfig
 
+import os
+
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
@@ -35,8 +37,23 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
     )
     with connectable.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata)
+        test_schema = os.environ.get("ALEMBIC_TEST_SCHEMA")
+        schema_metadata = target_metadata
+        if test_schema:
+            from sqlalchemy import MetaData
+
+            schema_metadata = MetaData(schema=test_schema)
+            for table in target_metadata.tables.values():
+                table.tometadata(schema_metadata)
+        context.configure(
+            connection=connection,
+            target_metadata=schema_metadata,
+            version_table_schema=test_schema,
+        )
         with context.begin_transaction():
+            if test_schema:
+                connection.exec_driver_sql(f'CREATE SCHEMA IF NOT EXISTS "{test_schema}"')
+                connection.exec_driver_sql(f'SET search_path TO "{test_schema}"')
             context.run_migrations()
 
 

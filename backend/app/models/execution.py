@@ -91,11 +91,14 @@ class DeviceLock(Base):
     device_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("devices.id", ondelete="CASCADE"), primary_key=True
     )
-    execution_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("executions.id", ondelete="CASCADE"), nullable=False
+    execution_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("executions.id", ondelete="CASCADE"), nullable=True
     )
-    task_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False
+    task_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("tasks.id", ondelete="CASCADE"), nullable=True
+    )
+    collection_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("collection_runs.id", ondelete="CASCADE"), nullable=True
     )
     lock_type: Mapped[str] = mapped_column(String(16), nullable=False, default="write")
     acquired_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

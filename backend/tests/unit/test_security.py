@@ -45,3 +45,39 @@ def test_redact_deep_scrubs_embedded_config_secrets():
 def test_non_secret_content_untouched():
     text = "Gi1/0/15  User-Desk  notconnect  100  auto"
     assert redact_text(text) == text
+
+
+def test_redacts_exception_credentials_and_connection_urls():
+    text = (
+        "password=never-store-this token: never-log-this "
+        "enable_secret=do-not-persist authorization: Bearer abc.def.ghi "
+        "postgresql://operator:url-secret@db.internal/netcomply"
+    )
+    out = redact_text(text)
+    for secret in (
+        "never-store-this",
+        "never-log-this",
+        "do-not-persist",
+        "abc.def.ghi",
+        "url-secret",
+    ):
+        assert secret not in out
+    assert "postgresql://operator:[REDACTED]@db.internal/netcomply" in out
+
+
+def test_redacts_quoted_json_and_every_sensitive_key_in_exception_text():
+    text = (
+        '{"password": "json-secret", "secret_encryption_key": "key-secret", '
+        '"encrypted_secret_blob": "blob-secret", "authorization": "Bearer json-token"}'
+    )
+    out = redact_text(text)
+    for secret in ("json-secret", "key-secret", "blob-secret", "json-token"):
+        assert secret not in out
+
+
+def test_redacts_complete_quoted_secrets_with_spaces_and_delimiters():
+    text = '{"password": "two words,; with \\"quoted\\" content", "token": "Bearer two words"}'
+    out = redact_text(text)
+    assert "two words" not in out
+    assert "quoted" not in out
+    assert out.count(REDACTED) == 2

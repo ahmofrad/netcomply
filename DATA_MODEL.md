@@ -1066,8 +1066,40 @@ Append-only transition log (initial observation + every state change) with
 
 ## 37.3 `collection_runs`
 
-One row per collection sweep (`trigger`: scheduled/manual), with device
-totals — the evidence coverage record for time-based queries.
+One row per collection sweep (`trigger`: scheduled/manual) or scoped observation
+(`observe_task`), with device totals — the evidence coverage record for
+time-based queries. `devices_partial` counts devices with mixed stage outcomes
+and is not folded into success or failure. Scoped observations do not create an
+inventory-wide sweep or evaluate policies.
+
+## 37.4 `device_collection_states`
+
+Latest attempt and latest successful observation for each `(device_id, stage)` pair.
+Stages are defined in STATES.md §14a. `latest_run_id` links to the attempt; the stage
+status, bounded error fields, attempt timestamp, and successful-observation timestamp
+are independent so a failed refresh cannot overwrite the last good observation time.
+Existing devices receive both stage rows with `NEVER_COLLECTED` and null timestamps.
+
+The database stores no `STALE` status. Queries derive staleness from these timestamps
+and the configured threshold. Cached observations never replace fresh write pre-checks.
+
+## 37.5 Collection coordination and device locks
+
+`collection_leases` has a singleton key, run ID, owner, acquisition/heartbeat,
+and expiry timestamps. The unique singleton and transactional recovery prevent
+concurrent inventory-wide sweeps; ownership-checked heartbeats keep live sweeps
+current. Every evidence/completion transaction locks and revalidates the lease,
+so recovery cannot replace ownership between validation and commit. A worker
+that loses ownership stops. Release removes only the matching run lease.
+The worker is hosted by `TaskRunner`, not a separate automation control plane.
+
+`device_locks` permits nullable `execution_id` and `task_id` plus an optional
+`collection_run_id` for collection-owned read locks. Write executions still
+supply their execution/task IDs. A collection lock never impersonates an
+execution or steals a valid write lock. Collection and write locks are renewed
+after bounded connection/driver operations; failed renewal fences the former
+owner. Expiry remains the crash-recovery path, and startup finalizes abandoned
+runs/stages rather than claiming unknown outcomes.
 
 # 38. Future Tables
 

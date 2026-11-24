@@ -219,6 +219,40 @@ When a chat session references earlier results, any context sent to the AI provi
 
 ---
 
+### 6.2a Internal MCP and workflow skills
+
+The optional Streamable HTTP MCP adapter is a second authenticated interface to
+existing application services, not another control plane. It is disabled by
+default and resolves a request-local `CurrentUser` on every call. Strict typed
+inputs and existing RBAC protect the nine supported operations; approval remains
+available only through the existing human approval interface. The adapter never
+opens a driver, accepts credentials/arbitrary CLI, or issues internal HTTP
+requests to itself.
+
+The versioned skills in `skills/netcomply/` define ordered calls and stop
+conditions for inspection, interface troubleshooting, planning, and execution of
+an already-approved task. Their Python contracts are deterministic test
+harnesses, not task executors. Read polling is bounded, execution submission is
+not repeated, and terminal `PARTIAL` outcomes remain per-device evidence.
+
+### 6.2b Observation collection
+
+`StateCollector` owns facts/interface persistence for scheduled sweeps and
+normalized scoped `OBSERVE` results. Facts and interfaces have independent
+stage evidence; a failed refresh retains prior observations but marks them
+stale. Scoped evidence is written only while holding collection ownership of
+the device and cannot replace a stage whose attempt began later.
+`ObservationService` performs bounded, redacted queries and never opens a
+connection. A database-backed singleton lease owns an inventory-wide sweep and
+is renewed by ownership-checked heartbeats. Current ownership is locked and
+revalidated in the same transaction as every evidence/completion commit; an
+expired or replaced owner cannot resume writing. The existing `TaskRunner`
+hosts its dedicated worker. Collection and write device locks exclude each
+other, are renewed after bounded connection/driver operations, and fence the
+former owner when renewal fails. Failed/interrupted runs and
+open stages are finalized at the worker boundary and startup. All cached
+observations are advisory; approved writes always use their fresh pre-check.
+
 ### 6.3 Intent Validation Layer
 
 Every AI-produced intent passes through validation.

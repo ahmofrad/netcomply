@@ -194,13 +194,13 @@ class TaskService:
             # (ADR-0007). Task stays in PLANNING; runner drives
             # PLANNING → READY → AWAITING_APPROVAL.
             await self.session.commit()
-            self.runner.submit(task.id)
+            await self._submit(task)
             return task
 
         await self._transition(task, TaskStatus.READY)
         # READY → EXECUTING is performed by the runner.
         await self.session.commit()
-        self.runner.submit(task.id)
+        await self._submit(task)
         return task
 
     async def _build_context(self, session_id: uuid.UUID, max_messages: int = 10) -> list[dict]:
@@ -377,8 +377,26 @@ class TaskService:
             )
         # Planning happens in the runner (fresh state collection).
         await self.session.commit()
-        self.runner.submit(task.id)
+        await self._submit(task)
         return task
+
+    async def _submit(self, task: Task) -> None:
+        try:
+            self.runner.submit(task.id)
+        except RuntimeError as exc:
+            await self._fail(
+                task,
+                NetcomplyError(
+                    "Task runner is unavailable; retry after startup completes.",
+                    code=ErrorCode.COLLECTION_QUEUE_UNAVAILABLE,
+                    http_status=503,
+                ),
+            )
+            raise NetcomplyError(
+                "Task runner is unavailable; retry after startup completes.",
+                code=ErrorCode.COLLECTION_QUEUE_UNAVAILABLE,
+                http_status=503,
+            ) from exc
 
     async def cancel(self, task_id: uuid.UUID) -> Task:
         task = await self.get(task_id)

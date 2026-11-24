@@ -518,7 +518,29 @@ Lock behavior must protect against:
 
 Locks should include lease/expiry metadata.
 
----
+Collection and scheduled observation reads use the same device exclusion row as
+writes. Collection rows identify a `collection_run_id`, never a fabricated
+execution. One inventory-wide sweep has a database singleton lease with expiry;
+active write locks are not stolen. Scoped observations use the existing task
+capability authorization path and retain independent freshness evidence.
+
+## 15a. Internal MCP and assistant workflows
+
+MCP is disabled by default. When enabled it accepts only the caller's existing
+Bearer JWT, checks enabled-user state and RBAC per request/tool, applies request
+size/rate limits, and binds each call to a fresh DB session and request-local
+actor. This applies even when the HTTP development authentication bypass is
+enabled: MCP never creates a synthetic administrator. There is no shared MCP
+administrator identity. Tool inputs are strict
+registered operations—not credentials, device connections, arbitrary commands,
+or approval overrides.
+
+There is deliberately no approval tool. `approved_task_execute` requires an
+existing, current, unexpired plan approved by a human through the existing
+interface, and the shared service enforces this again at submission. Assistants
+must not retry writes after a terminal `PARTIAL`; they report per-device outcomes
+and require assessment/replanning/new approval for further writes. Cached
+observations are timestamped/redacted evidence, not fresh write pre-checks.
 
 ## 16. Audit Security
 

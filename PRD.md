@@ -1852,6 +1852,30 @@ Constraints in v0.4: conditions are `interface.unused_ports`-class read
 capabilities; remediation is a single write capability; remediation always
 requires approval.
 
+## AI operations interfaces and observation evidence
+
+Netcomply provides an optional internal MCP adapter at `/mcp`, disabled by
+`NETCOMPLY_MCP_ENABLED=false`. It uses the caller's existing Bearer identity
+and server-side RBAC; there is no shared MCP administrator credential. Exactly
+nine typed operations expose inventory, cached observations, the capability
+catalog, explicit tasks/plans, already-approved execution, execution inspection,
+and manual collection requests. No approval tool exists.
+
+The adapter and the four versioned skills under `skills/netcomply/` call shared
+application services. They never open device connections, accept arbitrary CLI,
+receive credentials, or create an independent automation engine. Assistants can
+submit an existing approved task only after a separate human approval action;
+expired, superseded, or version-unbound approvals fail closed.
+
+Scheduled/manual collection and scoped `OBSERVE` reads persist normalized facts
+and interface evidence with independent attempt/success timestamps and bounded,
+redacted errors. Observation responses expose freshness and partial coverage.
+When a scoped read succeeds but its evidence write is lock-blocked, the read
+remains successful and its observation run reports partial coverage.
+Cached evidence never substitutes for a change execution's fresh pre-check.
+A database singleton lease prevents overlapping inventory-wide sweeps; a
+collection-owned device lock prevents collection from overlapping a write.
+
 Still future:
 
 - multi-capability conditions, automatic (approval-free) remediation, policy

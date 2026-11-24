@@ -43,6 +43,18 @@ _LINE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     ),
     (re.compile(r"(enable (?:secret|password)\s+\d?\s*)\S+", re.IGNORECASE), r"\1" + REDACTED),
     (re.compile(r"((?:pre-shared-key|psk)\s+)\S+", re.IGNORECASE), r"\1" + REDACTED),
+    # Driver/DB exceptions are not necessarily Cisco configuration. Mask
+    # structured key/value secrets and URL userinfo before persisting them.
+    (
+        re.compile(
+            r"\b(" + "|".join(re.escape(key) for key in sorted(SENSITIVE_KEYS)) + r")"
+            r"[\"']?\s*[:=]\s*(?:Bearer\s+)?"
+            r"(\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s,;\"'}]+)",
+            re.IGNORECASE,
+        ),
+        lambda match: match.group(0)[: match.start(2) - match.start(0)] + REDACTED,
+    ),
+    (re.compile(r"(://[^:/\s]+:)[^@\s]+(@)"), r"\1" + REDACTED + r"\2"),
 ]
 
 

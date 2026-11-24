@@ -119,7 +119,9 @@ The first release intentionally supports a narrow platform set.
 | Verification | Yes |
 | Audit history | Yes |
 | Policies | Yes (manual + scheduled evaluation, approval-gated remediation) |
-| Scheduler | Yes (policy evaluation; interface state collection) |
+| Scheduler | Yes (policy evaluation; facts/interface observation collection) |
+| Internal MCP | Optional; authenticated, RBAC-enforced, nine typed tools |
+| AI workflow skills | Inspection, troubleshooting, planning, approved execution |
 | Automatic remediation | No (remediation tasks always require approval) |
 | FortiGate | Reads + interface/address-object writes (REST monitor API, v0.2) |
 | NETCONF / RESTCONF | Yes for IOS-XE (NETCONF reads + interface writes, RESTCONF reads — v0.3) |
@@ -459,6 +461,23 @@ Do not start by implementing a scheduler, multi-vendor platform, topology engine
 
 ---
 
+## 9a. Internal AI operations interfaces
+
+The optional `/mcp` Streamable HTTP endpoint uses the same per-user Bearer JWT
+and RBAC as the HTTP API. It is disabled by default and exposes only nine typed
+operations for inventory/observations, capability discovery, explicit tasks and
+plans, already-approved execution, execution inspection, and collection. It does
+not expose approval, credentials, arbitrary CLI, or direct device access.
+
+Four versioned skills in `skills/netcomply/` define device inspection, interface
+troubleshooting, change planning, and approved-change execution. Cached
+observations include timestamps and staleness; they never replace fresh write
+pre-checks. Scheduled collection persists independent facts/interface evidence
+under one database-backed sweep lease and existing device locks. See `API.md`
+§18a, `ARCHITECTURE.md` §6.2a–b, and `.env.example` for configuration.
+
+---
+
 ## 10. Development
 
 ### Backend
@@ -477,6 +496,7 @@ Unit only: .\.venv\Scripts\python -m pytest tests/unit
 Lint:      .\.venv\Scripts\ruff check app tests
 Migrate:   .\.venv\Scripts\alembic upgrade head
 Dev API:   .\.venv\Scripts\uvicorn app.main:app --reload
+MCP:       set NETCOMPLY_MCP_ENABLED=true; connect an authenticated client to /mcp
 ```
 
 ### Full stack (Docker)

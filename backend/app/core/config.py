@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -34,6 +35,7 @@ class Settings(BaseSettings):
     admin_username: str = "admin"
     admin_password: str = ""  # NETCOMPLY_ADMIN_PASSWORD; dev default below
     rate_limit_per_minute: int = 60
+    mcp_enabled: bool = False
 
     max_global_concurrency: int = 10
     max_per_site_concurrency: int = 1  # write executions per site at a time
@@ -46,8 +48,18 @@ class Settings(BaseSettings):
     # v0.2: periodic interface state collection (PRD §42)
     collection_enabled: bool = True
     collection_interval_seconds: int = 3600
+    collection_stale_after_seconds: int = 7200
+    collection_lease_seconds: int = 7200
     # Scheduled policy evaluation (policies evaluate on their schedule_seconds).
     policy_schedule_enabled: bool = True
+
+    @model_validator(mode="after")
+    def collection_freshness_covers_interval(self):
+        if self.collection_stale_after_seconds < self.collection_interval_seconds:
+            raise ValueError(
+                "collection_stale_after_seconds must cover collection_interval_seconds"
+            )
+        return self
 
     @property
     def is_development(self) -> bool:

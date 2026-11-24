@@ -1120,6 +1120,44 @@ The task database remains authoritative; streams are convenience delivery mechan
 
 ---
 
+# 18a. Collection and internal MCP
+
+`POST /api/v1/collection/run` requires `device.test`, queues an inventory-wide
+sweep, and returns `202` with only `id` and `status: QUEUED`. The run finishes
+asynchronously. `GET /api/v1/collection/status` reports the active/last run,
+including active and last-completed sweep coverage separately; scoped
+`observe_task` runs never replace the fleet summary. A valid active lease returns
+`COLLECTION_ALREADY_RUNNING`; an unavailable worker returns
+`COLLECTION_QUEUE_UNAVAILABLE`.
+
+With `NETCOMPLY_MCP_ENABLED=true`, Streamable HTTP MCP is mounted at `/mcp`.
+It requires the same `Authorization: Bearer <JWT>` identity as HTTP and applies
+RBAC on each invocation. It is not an unauthenticated or shared-admin endpoint.
+The exact tool surface is:
+
+| Tool | Required authority / purpose |
+|---|---|
+| `inventory_search` | `device.read`; bounded inventory filters. |
+| `device_observations_get` | `device.read`; bounded cached facts/interfaces with per-stage timestamps, errors, and `stale`. Never opens a driver. |
+| `capability_catalog_list` | Capabilities permitted to this identity, optionally filtered by platform; includes parameter JSON schema. |
+| `task_create` | `task.create` plus every requested capability permission; explicit device UUIDs and registered actions only. |
+| `task_get` | `task.read`; current task, targets, actions, and persisted results. |
+| `plan_get` | `task.read`; current plan, before/proposed evidence, risk, version, expiry, approvals, and persisted rollback metadata. |
+| `approved_task_execute` | `task.approve`; submits only an existing, unexpired exact-version-approved task. Does not approve. |
+| `execution_get` | `task.read`; execution and per-step evidence, retaining `PARTIAL`. |
+| `collection_run_request` | `device.test`; same asynchronous collection service as HTTP. Its ID is a collection-run ID, not an execution ID. |
+
+Tool inputs forbid unknown fields and never contain credentials, approval
+creation, target/precheck overrides, or arbitrary CLI. Application errors use
+stable bounded/redacted tool errors; unexpected failures return generic
+`INTERNAL_ERROR` without tracebacks. Task results, plan items/approvals, and
+execution steps, task targets/actions, and capability-catalog entries are
+capped at 100 entries with explicit truncation counts; device metadata, nested
+text, and collections are bounded. Device-originated text is sanitized
+data, not instructions.
+
+---
+
 # 19. Pagination
 
 Use consistent pagination:

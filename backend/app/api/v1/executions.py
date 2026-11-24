@@ -17,6 +17,7 @@ from app.core.enums import ChangePlanStatus, TaskStatus
 from app.core.errors import ErrorCode, NetcomplyError, NotFoundError
 from app.database.session import get_db
 from app.execution.runner import get_runner
+from app.execution.submission import ExecutionSubmissionService
 from app.models.execution import Execution, ExecutionStep
 from app.models.planning import ChangePlan
 from app.models.tasks import Task
@@ -55,55 +56,9 @@ async def execute_task(
     session: AsyncSession = Depends(get_db),
     current: CurrentUser = Depends(require("task.approve")),
 ):
-    task = await session.get(Task, task_id)
-    if task is None:
-        raise NotFoundError("Task not found.")
-    if task.status != TaskStatus.APPROVED.value:
-        raise NetcomplyError(
-            f"Task is {task.status}; only APPROVED tasks can execute.",
-            code=ErrorCode.TASK_STATE_CONFLICT,
-            http_status=409,
-        )
-
-    plan = (
-        await session.execute(
-            select(ChangePlan)
-            .where(ChangePlan.task_id == task_id)
-            .order_by(ChangePlan.version.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    if plan is None or plan.status != ChangePlanStatus.APPROVED.value:
-        raise NetcomplyError(
-            "No approved plan exists for this task.",
-            code=ErrorCode.TASK_STATE_CONFLICT,
-            http_status=409,
-        )
-    if plan.expires_at < datetime.now(UTC):
-        plan.status = ChangePlanStatus.EXPIRED.value
-        task.status = TaskStatus.EXPIRED.value
-        await session.commit()
-        raise NetcomplyError(
-            "The approved plan has expired; replanning is required.",
-            code=ErrorCode.PLAN_EXPIRED,
-            http_status=409,
-        )
-
-    attempt = (
-        await session.execute(
-            select(func.max(Execution.attempt_number)).where(Execution.task_id == task_id)
-        )
-    ).scalar_one_or_none() or 0
-    execution = Execution(
-        task_id=task_id,
-        change_plan_id=plan.id,
-        attempt_number=attempt + 1,
-        triggered_by_user_id=current.id,
+    execution = await ExecutionSubmissionService(session, get_runner()).submit_approved(
+        task_id=task_id, actor=current
     )
-    session.add(execution)
-    await session.commit()
-
-    get_runner().submit(task_id, execution.id)
     return ExecutionOut(
         id=str(execution.id),
         task_id=str(execution.task_id),

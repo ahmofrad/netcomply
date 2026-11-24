@@ -216,7 +216,7 @@ async def test_lock_conflict_fails_item(client):
                 id=foreign_execution_id,
                 task_id=uuid.UUID(task["id"]),
                 attempt_number=99,
-                status="EXECUTING",
+                status="CANCELLED",
             )
         )
         await s.execute(
