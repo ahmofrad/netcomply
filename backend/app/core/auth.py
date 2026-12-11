@@ -56,6 +56,7 @@ ALL_PERMISSIONS = [
     "interface.unused_ports",
     "interface.errors",
     "cli.show",
+    "cli.diagnostic",
     "neighbor.list",
     "vlan.list",
     "mac.list",
@@ -68,6 +69,8 @@ ALL_PERMISSIONS = [
     "stack.list",
     "interface.err_disabled",
     "interface.get_power",
+    "interface.summary",
+    "system.get_clock",
     "routing.get_routes",
     "routing.get_neighbors",
     "dhcp.get_bindings",
@@ -154,6 +157,8 @@ ROLE_PERMISSIONS: dict[str, list[str]] = {
         "stack.list",
         "interface.err_disabled",
         "interface.get_power",
+        "interface.summary",
+        "system.get_clock",
         "routing.get_routes",
         "routing.get_neighbors",
         "dhcp.get_bindings",
@@ -191,6 +196,7 @@ ROLE_PERMISSIONS: dict[str, list[str]] = {
         "interface.unused_ports",
         "interface.errors",
         "cli.show",
+        "cli.diagnostic",
         "neighbor.list",
         "vlan.list",
         "mac.list",
@@ -203,6 +209,8 @@ ROLE_PERMISSIONS: dict[str, list[str]] = {
         "stack.list",
         "interface.err_disabled",
         "interface.get_power",
+        "interface.summary",
+        "system.get_clock",
         "routing.get_routes",
         "routing.get_neighbors",
         "dhcp.get_bindings",
@@ -268,6 +276,7 @@ ROLE_PERMISSIONS: dict[str, list[str]] = {
         "interface.unused_ports",
         "interface.errors",
         "cli.show",
+        "cli.diagnostic",
         "neighbor.list",
         "vlan.list",
         "mac.list",
@@ -280,6 +289,8 @@ ROLE_PERMISSIONS: dict[str, list[str]] = {
         "stack.list",
         "interface.err_disabled",
         "interface.get_power",
+        "interface.summary",
+        "system.get_clock",
         "routing.get_routes",
         "routing.get_neighbors",
         "dhcp.get_bindings",
@@ -408,13 +419,18 @@ async def get_current_user(
         return CurrentUser(None, frozenset(ALL_PERMISSIONS))
 
     header = request.headers.get("Authorization", "")
-    if not header.startswith("Bearer "):
+    token = header.removeprefix("Bearer ").strip() if header.startswith("Bearer ") else None
+    if not token:
+        # EventSource cannot set Authorization headers; SSE clients pass the
+        # JWT as a query parameter. Header takes precedence when present.
+        token = request.query_params.get("token") or None
+    if not token:
         raise NetcomplyError(
             "Authentication required.",
             code=ErrorCode.PERMISSION_DENIED,
             http_status=401,
         )
-    payload = decode_token(header.removeprefix("Bearer ").strip())
+    payload = decode_token(token)
     user = await session.get(User, uuid.UUID(payload["sub"]))
     if user is None or not user.enabled:
         raise NetcomplyError(

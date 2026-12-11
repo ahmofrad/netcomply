@@ -17,9 +17,11 @@ from ntc_templates.parse import parse_output
 from app.core.errors import ParsingFailedError
 from app.devices.base.models import (
     ArpEntry,
+    ClockStatus,
     DhcpBinding,
     EnvironmentStatus,
     ErrDisabledInterface,
+    InterfaceHealthRow,
     InventoryItem,
     LogEntry,
     MacEntry,
@@ -46,6 +48,11 @@ async def _send(conn: Any, command: str) -> str:
 def _parse(command: str, output: str) -> list[dict[str, Any]]:
     rows = parse_output(platform="cisco_ios", command=command, data=output)
     return rows or []
+
+
+def _mac_digits(value: str) -> str:
+    """Compare MAC addresses by their bytes, not vendor-specific separators."""
+    return "".join(character for character in value.lower() if character not in ".:-")
 
 
 # --------------------------------------------------------------------- neighbors
@@ -148,7 +155,7 @@ async def list_mac_table(
             entry_type=(row.get("type") or "").lower(),
             port=port,
         )
-        if mac_address and mac_address.lower() not in entry.mac_address.lower():
+        if mac_address and _mac_digits(mac_address) not in _mac_digits(entry.mac_address):
             continue
         if vlan is not None and entry.vlan_id != vlan:
             continue
@@ -514,3 +521,100 @@ async def get_config_diff(conn: Any) -> dict[str, Any]:
         "has_unsaved_changes": bool(changes),
         "sample": changes[:40],
     }
+
+
+# --------------------------------------------------------------------- health
+
+
+async def get_interface_health(conn: Any) -> list[InterfaceHealthRow]:
+    """interface.summary: merged state + error view, worst ports first.
+
+    Joins 'show interfaces status' (state/description) with 'show interfaces'
+    (error counters) — the one-shot answer to 'which ports look sick'.
+    """
+    status_rows = _parse("show interfaces status", await _send(conn, "show interfaces status"))
+    error_rows = _parse("show interfaces", await _send(conn, "show interfaces"))
+
+    errors_by_name: dict[str, dict[str, int]] = {}
+    for row in error_rows:
+        raw = row.get("interface") or ""
+        name = expand_interface_name(raw)
+        errors_by_name[name] = {
+            "input_errors": int(row.get("input_errors") or 0),
+            "output_errors": int(row.get("output_errors") or 0),
+            "crc_errors": int(row.get("crc") or 0),
+        }
+
+    # Reuse the interface.list join logic for mode/port-channel/uplink data:
+    # switchport + etherchannel give the safety-relevant classification.
+    switchport = _parse(
+        "show interfaces switchport", await _send(conn, "show interfaces switchport")
+    )
+    etherchannel = _parse(
+        "show etherchannel summary", await _send(conn, "show etherchannel summary")
+    )
+    po_members: dict[str, str] = {}
+    for row in etherchannel:
+        for member in row.get("members") or []:
+            po_members[expand_interface_name(member)] = row.get("group") or ""
+
+    rows: list[InterfaceHealthRow] = []
+    for row in status_rows:
+        name = expand_interface_name(row.get("port") or "")
+        short = shorten_interface_name(name)
+        errors = errors_by_name.get(name, {})
+        mode_raw = (row.get("vlan") or "").lower()
+        mode = "trunk" if mode_raw == "trunk" else "routed" if mode_raw == "routed" else "access"
+        sw = next(
+            (s for s in switchport if expand_interface_name(s.get("interface") or "") == name),
+            None,
+        )
+        if sw and (sw.get("admin_mode") or "").lower() == "trunk":
+            mode = "trunk"
+        po = po_members.get(name)
+        rows.append(
+            InterfaceHealthRow(
+                name=name,
+                short_name=short,
+                description=row.get("description") or None,
+                admin_status="down" if row.get("status") == "disabled" else "up",
+                oper_status=(row.get("status") or "").lower() or "unknown",
+                mode=mode,
+                access_vlan=int(row["vlan"]) if str(row.get("vlan", "")).isdigit() else None,
+                input_errors=errors.get("input_errors", 0),
+                output_errors=errors.get("output_errors", 0),
+                crc_errors=errors.get("crc_errors", 0),
+                is_uplink=mode == "trunk" or po is not None,
+            )
+        )
+    rows.sort(key=lambda r: r.total_errors, reverse=True)
+    return rows
+
+
+# ---------------------------------------------------------------------- clock
+
+
+def _parse_clock_status(output: str) -> ClockStatus:
+    """Hand-rolled: 'show clock detail' has no ntc-template."""
+    time_match = re.search(
+        r"^(\d{2}:\d{2}:\d{2}\.\d{3}\s+\S+\s+\S+\s+\S+\s+\d{4})", output, re.MULTILINE
+    )
+    tz = re.search(r"Timezone is (\S+)", output)
+    offset = re.search(r"UTC offset is (\S+)", output)
+    source = re.search(r"Time source is (\S+)", output)
+    summer = re.search(r"Summer time starts|Summer time is (?:in effect|active)", output)
+    # NTP sync: 'show clock detail' shows "Time source is NTP" only when
+    # synchronized; stratum absence means unsynchronized.
+    ntp_synced = bool(source and "ntp" in source.group(1).lower())
+    return ClockStatus(
+        time=time_match.group(1) if time_match else None,
+        timezone=tz.group(1) if tz else None,
+        utc_offset=offset.group(1) if offset else None,
+        time_source=source.group(1) if source else None,
+        ntp_synced=ntp_synced,
+        summer_time="active" if summer else None,
+    )
+
+
+async def get_clock_status(conn: Any) -> ClockStatus:
+    return _parse_clock_status(await _send(conn, "show clock detail"))

@@ -19,6 +19,10 @@ _INTERFACE_RE = re.compile(
 _ON_RE = re.compile(r"\b(?:on|of|for)\s+([A-Za-z0-9][A-Za-z0-9\-_.]*)")
 _SHOW_CMD_RE = re.compile(r"\b(?:run|execute)\s+(show\s+[a-z0-9 \-\./]+?)\s*$", re.IGNORECASE)
 _TAG_RE = re.compile(r"\btag(?:ged)?\s+([a-z0-9\-_]+)", re.IGNORECASE)
+_MAC_RE = re.compile(
+    r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}([:-])[0-9A-Fa-f]{2}(?:\1[0-9A-Fa-f]{2}){4}"
+    r"|(?:[0-9A-Fa-f]{4}\.){2}[0-9A-Fa-f]{4})(?![0-9A-Fa-f])"
+)
 
 
 class MockAIProvider:
@@ -96,7 +100,41 @@ class MockAIProvider:
                 "reason": reason,
             }
 
-        if "error" in lower or "crc" in lower:
+        # Diagnostic-session phrasing: "diagnose/dig into <device>" with no
+        # specific known topic — hand the operator a bounded batch of the
+        # standard health commands over one recorded session.
+        if re.search(r"\b(diagnos\w*|troubleshoot\w*|dig into|health check)\b", lower):
+            return {
+                "intent_version": "1.0",
+                "operation": "observe",
+                "targets": targets,
+                "actions": [
+                    {
+                        "capability": "cli.diagnostic",
+                        "parameters": {
+                            "commands": [
+                                "show version",
+                                "show interfaces status | include notconnect",
+                                "show interfaces | include errors",
+                                "show spanning-tree summary",
+                                "show logging | begin Console logging",
+                            ]
+                        },
+                    }
+                ],
+                "reason": reason,
+            }
+
+        # CRC / "sick ports" phrasing prefers the merged health view; plain
+        # "errors" keeps the legacy interface.errors capability.
+        if "crc" in lower or "sick" in lower or "which ports" in lower:
+            return _observe(
+                "interface.summary",
+                {"errors_only": True},
+                targets,
+                reason,
+            )
+        if "error" in lower:
             return {
                 "intent_version": "1.0",
                 "operation": "observe",
@@ -138,13 +176,28 @@ class MockAIProvider:
         if "firewall" in lower and ("polic" in lower or "rule" in lower):
             return _observe("firewall.policy.list", {}, targets, reason)
 
+        # A MAC endpoint-location question is more specific than the generic
+        # "connected to" neighbor heuristic and must preserve the MAC filter.
+        if "mac" in lower and _MAC_RE.search(text):
+            return _observe(
+                "mac.list",
+                {"mac_address": _MAC_RE.search(text).group(0)},
+                targets,
+                reason,
+            )
         # Wave-1 read patterns (checked in rough order of specificity)
         if "neighbor" in lower or "connected to" in lower or "cdp" in lower or "lldp" in lower:
             return _observe("neighbor.list", {}, targets, reason)
         if "vlan" in lower:
             return _observe("vlan.list", {}, targets, reason)
         if "mac" in lower and ("table" in lower or "address" in lower or "where" in lower):
-            return _observe("mac.list", {}, targets, reason)
+            match = _MAC_RE.search(text)
+            return _observe(
+                "mac.list",
+                {"mac_address": match.group(0)} if match else {},
+                targets,
+                reason,
+            )
         if "arp" in lower:
             return _observe("arp.list", {}, targets, reason)
         if "spanning" in lower or "stp" in lower or "blocking" in lower:
@@ -168,6 +221,13 @@ class MockAIProvider:
             return _observe("interface.err_disabled", {}, targets, reason)
         if "poe" in lower or "power inline" in lower:
             return _observe("interface.get_power", {}, targets, reason)
+        if (
+            "clock" in lower
+            or "ntp synced" in lower
+            or "time sync" in lower
+            or ("what time" in lower)
+        ):
+            return _observe("system.get_clock", {}, targets, reason)
         if "route" in lower or "routing table" in lower:
             return _observe("routing.get_routes", {}, targets, reason)
         if "ospf" in lower or "eigrp" in lower or "bgp" in lower or "adjacenc" in lower:
@@ -322,6 +382,49 @@ class MockAIProvider:
                     parts.append(f"Running config retrieved from {hostname}")
                 elif rtype == "cli_output":
                     parts.append(f"Command completed on {hostname}")
+                elif rtype == "clock":
+                    clock = item.get("clock", {})
+                    if isinstance(clock, dict) and clock.get("ntp_synced"):
+                        parts.append(f"{hostname}: NTP synced ({clock.get('timezone', '?')})")
+                    else:
+                        parts.append(f"{hostname}: clock NOT NTP synchronized")
+                elif (
+                    rtype == "interfaces"
+                    and item.get("interfaces")
+                    and isinstance(item.get("interfaces"), list)
+                ):
+                    rows = item["interfaces"]
+                    if rows and "crc_errors" in rows[0]:
+                        # interface.summary shape: worst-first health rows.
+                        # model_dump() omits total_errors (a property), so
+                        # recompute it here.
+                        def _total(r: dict) -> int:
+                            return (
+                                (r.get("input_errors") or 0)
+                                + (r.get("output_errors") or 0)
+                                + (r.get("crc_errors") or 0)
+                            )
+
+                        total = sum(_total(r) for r in rows)
+                        worst = max(rows, key=_total)
+                        parts.append(
+                            f"{hostname}: {len(rows)} port(s) with errors "
+                            f"(worst: {worst.get('short_name')}, {total} total)"
+                        )
+                    else:
+                        parts.append(f"{len(rows)} interface(s) on {hostname}")
+                elif rtype == "diagnostic_session":
+                    data = item.get("commands", {})
+                    count = data.get("command_count", 0) if isinstance(data, dict) else 0
+                    failed = data.get("failed_commands", 0) if isinstance(data, dict) else 0
+                    if failed:
+                        parts.append(
+                            f"Diagnostic session on {hostname}: {count} commands, {failed} failed"
+                        )
+                    else:
+                        parts.append(
+                            f"Diagnostic session on {hostname}: {count} commands ran clean"
+                        )
                 elif rtype == "error":
                     parts.append(f"{hostname}: {item.get('message', 'failed')}")
         if not parts:

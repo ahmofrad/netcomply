@@ -11,7 +11,7 @@ from typing import Any
 
 from app.devices.base.driver import ConnectionTarget
 from app.devices.base.models import DeviceFacts, HostKeyInfo, InterfaceState
-from app.devices.base.names import expand_interface_name, interfaces_equal
+from app.devices.base.names import expand_interface_name, interfaces_equal, shorten_interface_name
 
 
 def _build_interfaces() -> list[InterfaceState]:
@@ -73,6 +73,9 @@ class FakeDriver:
         "config.backup",
         "config.diff",
         "cli.show",
+        "cli.diagnostic",
+        "interface.summary",
+        "system.get_clock",
         "interface.shutdown",
         "interface.no_shutdown",
         "interface.set_description",
@@ -170,6 +173,11 @@ class FakeDriver:
         if self._interfaces is not None:
             return list(self._interfaces.values())
         return _build_interfaces()
+
+    def _state_map(self) -> dict[str, InterfaceState]:
+        if self._interfaces is not None:
+            return dict(self._interfaces)
+        return {i.name: i for i in _build_interfaces()}
 
     async def list_interfaces(self, filters: dict[str, Any] | None = None) -> list[InterfaceState]:
         interfaces = self._state()
@@ -451,6 +459,49 @@ class FakeDriver:
             ),
         ]
 
+    async def get_interface_health(self):
+        from app.devices.base.models import InterfaceErrors, InterfaceHealthRow
+
+        # Join interface state with the canned error counters from
+        # get_interface_errors so the summary view mirrors the real driver's
+        # status+errors merge.
+        errors_by_name: dict[str, InterfaceErrors] = {}
+        for err in await self.get_interface_errors():
+            errors_by_name[err.name] = err
+
+        rows: list[InterfaceHealthRow] = []
+        for name, iface in sorted(self._state_map().items()):
+            err = errors_by_name.get(name)
+            rows.append(
+                InterfaceHealthRow(
+                    name=name,
+                    short_name=iface.short_name,
+                    description=iface.description,
+                    admin_status=iface.admin_status,
+                    oper_status=iface.oper_status,
+                    mode=iface.mode,
+                    access_vlan=iface.access_vlan,
+                    input_errors=err.input_errors if err else (iface.input_errors or 0),
+                    output_errors=err.output_errors if err else (iface.output_errors or 0),
+                    crc_errors=err.crc_errors if err else (iface.crc_errors or 0),
+                    is_uplink=iface.is_uplink,
+                )
+            )
+        rows.sort(key=lambda r: r.input_errors + r.output_errors + r.crc_errors, reverse=True)
+        return rows
+
+    async def get_clock_status(self):
+        from app.devices.base.models import ClockStatus
+
+        return ClockStatus(
+            time="14:05:11.123 UTC Mon Nov 24 2026",
+            timezone="UTC",
+            utc_offset="+00:00",
+            time_source="NTP",
+            ntp_synced=True,
+            summer_time=None,
+        )
+
     async def get_routes(self):
         from app.devices.base.models import Route
 
@@ -551,7 +602,6 @@ class FakeDriver:
     # Wave 4 reads.
 
     async def get_port_security_interface(self, name: str):
-        from app.devices.base.names import shorten_interface_name
 
         entries = await self.get_port_security()
         short = shorten_interface_name(name).lower()
@@ -708,13 +758,11 @@ class FakeDriver:
     async def get_interface_config(self, name: str) -> list[str]:
         if self._target is None:
             return []
-        from app.devices.base.names import shorten_interface_name
 
         return list(self._iface_config_store().get(shorten_interface_name(name), []))
 
     def _set_iface_config_line(self, name: str, prefix: str, line: str | None) -> None:
         """Replace any line starting with prefix; line=None removes it."""
-        from app.devices.base.names import shorten_interface_name
 
         store = self._iface_config_store()
         short = shorten_interface_name(name)

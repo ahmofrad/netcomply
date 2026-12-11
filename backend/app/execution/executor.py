@@ -16,9 +16,9 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.capabilities import registry as capability_registry
-from app.capabilities.cli_policy import validate_show_command
+from app.capabilities.cli_policy import validate_diagnostic_command, validate_show_command
 from app.core.enums import CapabilityResultStatus, SnapshotType
-from app.core.errors import NetcomplyError
+from app.core.errors import ErrorCode, NetcomplyError
 from app.core.security import redact_text
 from app.devices.base.driver import CapabilityResult, DeviceDriver
 from app.models.execution import Snapshot
@@ -119,6 +119,46 @@ async def execute_read_capability(
             device_id=str(device.id),
             status=CapabilityResultStatus.SUCCESS,
             data={"command": command, "output": redact_text(output)},
+        )
+
+    if capability_name == "cli.diagnostic":
+        assert isinstance(params, capability_registry.CliDiagnosticParams)
+        # Diagnostic sessions are refused outright on protected devices —
+        # the read-verb allow-list is deliberately wider than cli.show's,
+        # so the protected-device fence carries the safety weight here
+        # (CAPABILITIES.md §6.10).
+        if device.protected:
+            raise NetcomplyError(
+                f"Diagnostic sessions are not permitted on protected device '{device.hostname}'.",
+                code=ErrorCode.SAFETY_BLOCKED,
+                http_status=403,
+                details={"device_id": str(device.id)},
+            )
+        commands = [validate_diagnostic_command(c) for c in params.commands]
+        transcript: list[dict[str, str]] = []
+        truncated_any = False
+        for command in commands:
+            try:
+                output = await driver.run_show(command)
+                failed = False
+            except NetcomplyError as exc:
+                output = exc.message
+                failed = True
+            output = redact_text(output)
+            if len(output) > params.max_output_chars:
+                output = output[: params.max_output_chars] + "\n... [truncated]"
+                truncated_any = True
+            transcript.append({"command": command, "output": output, "failed": str(failed)})
+        return CapabilityResult(
+            capability=capability_name,
+            device_id=str(device.id),
+            status=CapabilityResultStatus.SUCCESS,
+            data={
+                "commands": transcript,
+                "command_count": len(transcript),
+                "failed_commands": sum(1 for t in transcript if t["failed"] == "True"),
+                "truncated": truncated_any,
+            },
         )
 
     if capability_name == "device.get_config":
@@ -225,6 +265,8 @@ _WAVE1_DISPATCH: dict[str, str] = {
     "stack.list": "list_stack",
     "interface.err_disabled": "get_err_disabled",
     "interface.get_power": "get_power_inline",
+    "interface.summary": "get_interface_health",
+    "system.get_clock": "get_clock_status",
     "routing.get_routes": "get_routes",
     "routing.get_neighbors": "get_routing_neighbors",
     "dhcp.get_bindings": "get_dhcp_bindings",
@@ -261,6 +303,8 @@ _RESULT_KEYS: dict[str, str] = {
     "stack.list": "members",
     "interface.err_disabled": "interfaces",
     "interface.get_power": "interfaces",
+    "interface.summary": "interfaces",
+    "system.get_clock": "clock",
     "routing.get_routes": "routes",
     "routing.get_neighbors": "neighbors",
     "dhcp.get_bindings": "bindings",
@@ -312,6 +356,11 @@ async def _dispatch_read(
             status=CapabilityResultStatus.SUCCESS,
             data=data if isinstance(data, dict) else {"diff": data},
         )
+
+    if capability_name == "interface.summary":
+        assert isinstance(params, capability_registry.InterfaceSummaryParams)
+        if params.errors_only:
+            data = [row for row in data if row.total_errors > 0]
 
     key = _RESULT_KEYS.get(capability_name, "items")
     return CapabilityResult(

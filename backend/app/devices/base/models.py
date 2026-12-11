@@ -237,3 +237,39 @@ class RedundancyGroup(BaseModel):
     virtual_ip: str | None = None
     active_router: str | None = None
     standby_router: str | None = None
+
+
+class InterfaceHealthRow(BaseModel):
+    """One row of interface.summary: state + errors + description merged,
+    sorted by total errors descending (the 'which ports look sick' view)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    short_name: str
+    description: str | None = None
+    admin_status: str
+    oper_status: str
+    mode: str | None = None
+    access_vlan: int | None = None
+    input_errors: int = 0
+    output_errors: int = 0
+    crc_errors: int = 0
+    is_uplink: bool = False
+
+    @property
+    def total_errors(self) -> int:
+        return self.input_errors + self.output_errors + self.crc_errors
+
+
+class ClockStatus(BaseModel):
+    """Device clock and timezone state (system.get_clock)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    time: str | None = None
+    timezone: str | None = None
+    utc_offset: str | None = None
+    time_source: str | None = None  # NTP source or "calendar"/"none"
+    ntp_synced: bool | None = None
+    summer_time: str | None = None

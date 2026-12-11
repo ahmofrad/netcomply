@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import BulkConnectivityTest from "@/components/BulkConnectivityTest";
 import EmptyState from "@/components/EmptyState";
 import ErrorAlert from "@/components/ErrorAlert";
 import LoadingSkeleton from "@/components/LoadingSkeleton";
@@ -70,9 +71,12 @@ export default function DevicesPage() {
         title="Devices"
         subtitle="Manage your network inventory."
         actions={
-          <Link href="/devices/new" className="btn btn-primary">
-            + Add Device
-          </Link>
+          <div className="device-page-actions">
+            <BulkConnectivityTest onTaskFinished={applyConnectivityResult} />
+            <Link href="/devices/new" className="btn btn-primary">
+              + Add Device
+            </Link>
+          </div>
         }
       />
       <section className="card panel">

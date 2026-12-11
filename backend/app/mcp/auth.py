@@ -19,10 +19,15 @@ def _unauthenticated(message: str = "Authentication required.") -> NetcomplyErro
 
 async def authenticate_mcp(request: Request, session) -> CurrentUser:
     header = request.headers.get("authorization", "")
-    if not header.startswith("Bearer "):
+    token = header.removeprefix("Bearer ").strip() if header.startswith("Bearer ") else None
+    if not token:
+        # EventSource cannot set headers; SSE clients pass the JWT as a
+        # query parameter. Only accepted when the header is absent.
+        token = request.query_params.get("token") or None
+    if not token:
         raise _unauthenticated()
     try:
-        payload = decode_token(header.removeprefix("Bearer ").strip())
+        payload = decode_token(token)
         user_id = uuid.UUID(payload["sub"])
     except (KeyError, ValueError, NetcomplyError) as exc:
         raise _unauthenticated("Invalid or expired token.") from exc

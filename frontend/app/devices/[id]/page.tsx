@@ -23,6 +23,8 @@ export default function DeviceDetailPage({ params }: { params: Promise<{ id: str
   const [tasks, setTasks] = useState<Task[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   useEffect(() => {
     params.then((p) => setId(p.id));
@@ -53,6 +55,21 @@ export default function DeviceDetailPage({ params }: { params: Promise<{ id: str
       setError(e instanceof Error ? e.message : "Test failed");
     } finally {
       setTesting(false);
+    }
+  }
+
+  async function remove() {
+    if (!id || deleting) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      await api.deleteDevice(id);
+      window.location.href = "/devices";
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Delete failed");
+      setConfirmingDelete(false);
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -187,6 +204,52 @@ export default function DeviceDetailPage({ params }: { params: Promise<{ id: str
               )}
             </section>
           </div>
+
+          <section className="card panel mt-6">
+            <div className="section-title mt-0">
+              <h2>Danger zone</h2>
+            </div>
+            {device.enabled && (
+              <p className="small muted">
+                Disable this device to stop Netcomply from targeting it (chat, plans, tasks),
+                while keeping its inventory record and history.
+              </p>
+            )}
+            {!device.enabled && (
+              <p className="small muted">
+                This device is disabled and no longer targetable. It can only be
+                <b> deleted</b> if no task or change plan has ever named it — history is never
+                erased (you would see <span className="mono">DEVICE_HAS_HISTORY</span>).
+              </p>
+            )}
+            {!confirmingDelete ? (
+              <button
+                className="btn btn-danger"
+                disabled={deleting || device.enabled}
+                title={
+                  device.enabled
+                    ? "Disable the device first — deletion is for history-free devices only."
+                    : undefined
+                }
+                onClick={() => setConfirmingDelete(true)}
+              >
+                Delete device…
+              </button>
+            ) : (
+              <div className="flex">
+                <button className="btn btn-danger" disabled={deleting} onClick={remove}>
+                  {deleting ? "Deleting…" : "Confirm delete"}
+                </button>
+                <button
+                  className="btn btn-secondary"
+                  onClick={() => setConfirmingDelete(false)}
+                  disabled={deleting}
+                >
+                  Keep device
+                </button>
+              </div>
+            )}
+          </section>
 
           <section className="card panel mt-6">
             <div className="section-title mt-0">

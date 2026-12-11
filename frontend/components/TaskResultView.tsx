@@ -25,6 +25,8 @@ export default function TaskResultView({ item }: { item: TaskResultItem }) {
       return <FactsCard facts={(item.data.facts as AnyRow) ?? {}} />;
     case "cli_output":
       return <CliOutput command={(item.data.command as string) ?? ""} output={(item.data.output as string) ?? ""} />;
+    case "diagnostic_session":
+      return <DiagnosticSessionView data={item.data} />;
     case "config":
       return <CliOutput command="show running-config" output={(item.data.config as string) ?? ""} />;
     case "backup":
@@ -551,6 +553,130 @@ function CliOutput({ command, output }: { command: string; output: string }) {
     <div className="console mt-2">
       {command && <div className="small muted mb-15">$ {command}</div>}
       {output}
+    </div>
+  );
+}
+
+/* ---------- interface.summary: worst-first health rows ---------- */
+
+function HealthSummaryTable({ rows }: { rows: AnyRow[] }) {
+  if (rows.length === 0) {
+    return <p className="small muted mt-2">No ports with errors — clean.</p>;
+  }
+  const total = (r: AnyRow) =>
+    Number(r.input_errors ?? 0) + Number(r.output_errors ?? 0) + Number(r.crc_errors ?? 0);
+  return (
+    <div className="mt-2">
+      <p className="small muted mb-2">
+        <b>{rows.length}</b> port{rows.length === 1 ? "" : "s"} listed, worst first
+      </p>
+      <div className="table-wrap">
+        <table className="table mono">
+          <thead>
+            <tr>
+              <th>Port</th>
+              <th>Description</th>
+              <th>Admin</th>
+              <th>Oper</th>
+              <th>Mode</th>
+              <th>VLAN</th>
+              <th>In</th>
+              <th>Out</th>
+              <th>CRC</th>
+              <th>Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.slice(0, 25).map((r, i) => (
+              <tr key={i}>
+                <td>{String(r.short_name ?? r.name)}</td>
+                <td className="truncate-260">{r.description ? String(r.description) : "—"}</td>
+                <td>{String(r.admin_status)}</td>
+                <td>{String(r.oper_status)}</td>
+                <td>{r.mode ? String(r.mode) : "—"}</td>
+                <td>{r.access_vlan != null ? String(r.access_vlan) : "—"}</td>
+                <td className={Number(r.input_errors) > 0 ? "warn-text" : ""}>
+                  {String(r.input_errors ?? 0)}
+                </td>
+                <td className={Number(r.output_errors) > 0 ? "warn-text" : ""}>
+                  {String(r.output_errors ?? 0)}
+                </td>
+                <td className={Number(r.crc_errors) > 0 ? "danger-text" : ""}>
+                  {String(r.crc_errors ?? 0)}
+                </td>
+                <td>
+                  <b>{total(r)}</b>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {rows.length > 25 && (
+        <p className="small muted mt-2">Showing 25 of {rows.length}.</p>
+      )}
+    </div>
+  );
+}
+
+/* ---------- system.get_clock ---------- */
+
+function ClockCard({ clock }: { clock: AnyRow }) {
+  const synced = clock.ntp_synced === true;
+  return (
+    <div className="infobox mt-2">
+      <div>
+        <b>{String(clock.time ?? "unknown")}</b>{" "}
+        <span className="muted">{String(clock.timezone ?? "")}</span>
+      </div>
+      <div className="small">
+        {synced ? (
+          <span className="success-text">NTP synchronized</span>
+        ) : (
+          <span className="warn-text">NOT NTP synchronized</span>
+        )}
+        {clock.time_source ? <span className="muted"> · source: {String(clock.time_source)}</span> : null}
+        {clock.summer_time ? <span className="muted"> · summer time {String(clock.summer_time)}</span> : null}
+      </div>
+    </div>
+  );
+}
+
+interface DiagnosticCommand {
+  command?: string;
+  output?: string;
+  failed?: string;
+}
+
+function DiagnosticSessionView({ data }: { data: Record<string, unknown> }) {
+  const commands = (data.commands as AnyRow) ?? {};
+  const list = ((commands.list as DiagnosticCommand[]) ?? []) as DiagnosticCommand[];
+  const count = Number(commands.command_count ?? list.length);
+  const failed = Number(commands.failed_commands ?? 0);
+  const truncated = commands.truncated === true;
+  if (list.length === 0) {
+    return <p className="small muted mt-2">No diagnostic commands recorded.</p>;
+  }
+  return (
+    <div className="mt-2">
+      <p className="small muted mb-2">
+        Diagnostic session &middot; <b>{count}</b> command{count === 1 ? "" : "s"}
+        {failed > 0 && (
+          <span className="danger-text"> &middot; {failed} failed</span>
+        )}
+        {truncated && <span className="muted"> &middot; output truncated</span>}
+      </p>
+      {list.map((c, i) => (
+        <div key={i} className="console mb-15">
+          <div className={`small mb-15 ${c.failed === "True" ? "danger-text" : "muted"}`}>
+            $ {c.command ?? ""}
+            {c.failed === "True" ? " (rejected)" : ""}
+          </div>
+          <pre className="mono" style={{ whiteSpace: "pre-wrap", margin: 0 }}>
+            {c.output ?? ""}
+          </pre>
+        </div>
+      ))}
     </div>
   );
 }

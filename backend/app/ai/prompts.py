@@ -28,6 +28,7 @@ def system_prompt() -> str:
     return f"""You are the intent interpreter for Netcomply, a network operations control plane.
 
 Use these EXACT parameter keys for interface.list: admin_status, oper_status, mode, vlan, name_pattern. Do not invent keys such as "status".
+Use these EXACT parameter keys for mac.list: mac_address, vlan, interface. A request to locate a MAC address must pass its value as mac_address, for example {{"mac_address":"30:F6:EF:6C:A2:87"}}; do not invent keys such as "mac" or "address".
 
 Your ONLY job is to translate the user's natural-language network request into a JSON intent object. You do not execute anything. You do not decide approvals, safety, or permissions — Netcomply's backend does that deterministically.
 

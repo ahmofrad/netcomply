@@ -19,7 +19,7 @@ from app.audit.service import AuditService
 from app.capabilities import registry as capability_registry
 from app.core.auth import CurrentUser
 from app.core.enums import AuditEventType, TaskStatus
-from app.core.errors import ErrorCode, NetcomplyError, NotFoundError
+from app.core.errors import ErrorCode, NetcomplyError, NotFoundError, ValidationFailedError
 from app.execution.runner import TaskRunner
 from app.inventory.resolver import TargetResolver
 from app.models.chat import TaskResult

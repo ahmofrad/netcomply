@@ -212,6 +212,107 @@ export default function ChatPage() {
     }
   }, [loadSessions]);
 
+  const finalizeTask = useCallback(
+    async (taskId: string, messageId: string, streamedResults: TaskResultsResponse | null) => {
+      let results: TaskResultsResponse | null = streamedResults;
+      if (!results) {
+        try {
+          results = await api.getTaskResults(taskId);
+        } catch {
+          results = null;
+        }
+      }
+      const task = await api.getTask(taskId).catch(() => null);
+      const isPlaceholder = (c?: string) => !c || /^Task \S+ (created|failed)/.test(c);
+      for (let j = 0; j < 30; j++) {
+        try {
+          if (sessionIdRef.current) {
+            const fresh = await api.listChatMessages(sessionIdRef.current);
+            const updated = fresh.find((f) => f.id === messageId);
+            setMessages((prev) =>
+              prev.map((m) => {
+                const up = fresh.find((f) => f.id === m.id);
+                return up ? { ...m, content: up.content } : m;
+              })
+            );
+            if (!isPlaceholder(updated?.content)) break;
+          } else {
+            break;
+          }
+        } catch {
+          /* summary refresh is best-effort */
+        }
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId
+            ? { ...m, taskStatus: task?.status ?? "SUCCESS", taskResults: results, expanded: false }
+            : m
+        )
+      );
+    },
+    []
+  );
+
+  /**
+   * Watch a task to completion: try the SSE stream first (live status
+   * updates without polling); on stream failure fall back to the 1s poll.
+   * The terminal-state handling (results fetch + summary refresh) is shared
+   * with pollTask via finalizeTask.
+   */
+  const watchTask = useCallback(
+    (taskId: string, messageId: string) => {
+      const sid = sessionIdRef.current;
+      if (!sid || !("EventSource" in window)) {
+        void pollTask(taskId, messageId);
+        return;
+      }
+      let fellBack = false;
+      let sawEvent = false;
+      let watchdog: ReturnType<typeof setTimeout> | null = null;
+      const armWatchdog = () => {
+        if (watchdog) clearTimeout(watchdog);
+        watchdog = setTimeout(() => {
+          // No stream activity at all (proxy buffering, dead connection):
+          // fall back to polling. Active streams reset this on every event.
+          if (!sawEvent) fallback();
+        }, 10000);
+      };
+      const fallback = () => {
+        if (fellBack) return;
+        fellBack = true;
+        if (watchdog) clearTimeout(watchdog);
+        void pollTask(taskId, messageId);
+      };
+      try {
+        const dispose = api.streamChatSession(sid, {
+          onTask: (ev) => {
+            sawEvent = true;
+            armWatchdog();
+            if (ev.task_id !== taskId) return;
+            setMessages((prev) =>
+              prev.map((m) => (m.id === messageId ? { ...m, taskStatus: ev.status } : m))
+            );
+          },
+          onDone: async (ev) => {
+            dispose();
+            if (watchdog) clearTimeout(watchdog);
+            if (ev.task_id !== taskId) return;
+            await finalizeTask(taskId, messageId, ev.results as never);
+            loadSessions(0, false);
+            setTimeout(() => loadSessions(0, false), 4000);
+          },
+          onError: fallback,
+        });
+        armWatchdog();
+      } catch {
+        fallback();
+      }
+    },
+    [pollTask, loadSessions, finalizeTask]
+  );
+
   async function send(content: string) {
     if (!content.trim() || sending) return;
     setSending(true);
@@ -236,7 +337,7 @@ export default function ChatPage() {
       bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
       loadSessions(0, false);
       if (resp.task && resp.assistant_message) {
-        void pollTask(resp.task.id, resp.assistant_message.id);
+        void watchTask(resp.task.id, resp.assistant_message.id);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to send message");

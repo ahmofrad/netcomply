@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.enums import RiskLevel
 from app.core.errors import ErrorCode, NetcomplyError
@@ -41,6 +41,18 @@ class CliShowParams(BaseModel):
     command: str = Field(min_length=1, max_length=512)
 
 
+class CliDiagnosticParams(BaseModel):
+    """Parameters for cli.diagnostic: a bounded batch of read-verb commands
+    run over one recorded session (CAPABILITIES.md §6.10)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    commands: list[str] = Field(min_length=1, max_length=20)
+    # Per-command output cap in characters; oversized transcripts are
+    # truncated with an explicit marker rather than dropped.
+    max_output_chars: int = Field(default=16384, ge=256, le=65536)
+
+
 class GetConfigParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -67,6 +79,18 @@ class UnusedPortsParams(BaseModel):
     min_days: int = Field(default=30, ge=1, le=365)
 
 
+class InterfaceSummaryParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Only rows with at least one error counter when true (default: all rows,
+    # worst first).
+    errors_only: bool = False
+
+
+class SystemClockParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
 class NoParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -83,6 +107,18 @@ class MacListParams(BaseModel):
     mac_address: str | None = Field(default=None, max_length=32)
     vlan: int | None = Field(default=None, ge=1, le=4094)
     interface: str | None = Field(default=None, max_length=64)
+
+    @field_validator("mac_address")
+    @classmethod
+    def normalize_mac_address(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        hexadecimal = "".join(character for character in value if character not in ".:-").lower()
+        if len(hexadecimal) != 12 or any(
+            character not in "0123456789abcdef" for character in hexadecimal
+        ):
+            raise ValueError("Use a 48-bit MAC address such as 30:F6:EF:6C:A2:87.")
+        return ".".join(hexadecimal[index:index + 4] for index in range(0, 12, 4))
 
 
 class ArpListParams(BaseModel):
@@ -618,6 +654,63 @@ register(
         risk=RiskLevel.LOW,
         permission="cli.show",  # explicit permission, off by default (SECURITY.md §11)
         parameters_model=CliShowParams,
+        approval_required=False,
+        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+    )
+)
+
+register(
+    Capability(
+        name="interface.summary",
+        version="1.0",
+        description=(
+            "One-shot interface health view: state, mode, VLAN, description and error "
+            "counters merged, worst ports first. Use for 'which ports look sick', "
+            "'any CRC errors'. Set errors_only=true to see only ports with errors."
+        ),
+        operation_type="observe",
+        access="read",
+        risk=RiskLevel.LOW,
+        permission="interface.summary",
+        parameters_model=InterfaceSummaryParams,
+        approval_required=False,
+        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+    )
+)
+
+register(
+    Capability(
+        name="system.get_clock",
+        version="1.0",
+        description=(
+            "Device clock, timezone and NTP synchronization status. Use for "
+            "'is the clock right', 'is NTP synced', timestamp sanity checks."
+        ),
+        operation_type="observe",
+        access="read",
+        risk=RiskLevel.LOW,
+        permission="system.get_clock",
+        parameters_model=SystemClockParams,
+        approval_required=False,
+        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+    )
+)
+
+register(
+    Capability(
+        name="cli.diagnostic",
+        version="1.0",
+        description=(
+            "Run a batch of read-only diagnostic commands over one device session "
+            "(open-ended troubleshooting). Read verbs only (show/ping/traceroute); "
+            "no config mode, chaining, or output redirection. Every command and "
+            "output is recorded to the audit trail."
+        ),
+        operation_type="observe",
+        access="read",
+        risk=RiskLevel.LOW,
+        permission="cli.diagnostic",  # explicit permission, off by default (SECURITY.md §11)
+        parameters_model=CliDiagnosticParams,
         approval_required=False,
         supported_platforms=frozenset({"iosxe", "ios", "fake"}),
     )

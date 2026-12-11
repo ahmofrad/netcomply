@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.audit.service import AuditService
@@ -56,6 +56,7 @@ _DIGEST_LIST_TYPES = {
     "stack",
     "err_disabled",
     "power",
+    "interfaces",
     "routes",
     "routing_neighbors",
     "dhcp_bindings",
@@ -161,6 +162,18 @@ def _digest_result_item(result_type: str, status: str, payload: dict) -> dict:
     elif result_type in {"cli_output", "config"}:
         key = "output" if result_type == "cli_output" else "config"
         item[key] = str(payload.get(key, ""))[:800]
+    elif result_type == "diagnostic_session":
+        # Keep the per-command transcript but bound each output block.
+        commands = payload.get("commands") or []
+        for c in commands:
+            if isinstance(c, dict) and isinstance(c.get("output"), str):
+                c["output"] = c["output"][:400]
+        item["commands"] = {
+            "command_count": payload.get("command_count", len(commands)),
+            "failed_commands": payload.get("failed_commands", 0),
+            "truncated": payload.get("truncated", False),
+            "list": commands[:10],
+        }
     elif result_type == "backup":
         item.update(payload)
     elif result_type in _DIGEST_LIST_TYPES:
@@ -475,6 +488,29 @@ class TaskRunner:
         )
         await self._update_chat_summary(session, task)
 
+        # Agent loop (PRD §13a): bounded backend-owned follow-up reads.
+        # Best-effort — a loop failure must never fail the completed task.
+        try:
+            from app.ai.agent import run_followup_rounds
+
+            rounds = await run_followup_rounds(session, task, self)
+            if rounds:
+                for r in rounds:
+                    log.info(
+                        "agent_loop_round_created",
+                        task_id=str(r.task_id),
+                        parent=str(task.id),
+                        capabilities=r.capabilities,
+                    )
+        except Exception as exc:
+            from app.core.security import redact_text
+
+            log.warning(
+                "agent_loop_error",
+                task_id=str(task.id),
+                error=redact_text(str(exc))[:200],
+            )
+
     async def _update_chat_summary(self, session: AsyncSession, task: Task) -> None:
         """After a read task completes, write an operator-facing summary into
         the assistant chat message (DEVICE_DRIVERS.md §9: the AI may summarize
@@ -583,6 +619,7 @@ class TaskRunner:
         except Exception:  # chat display never depends on the LLM
             summary = await MockAIProvider().summarize(question, redact_deep(digest))
 
+        # External summaries returned above; this is the device-only fallback.
         message.content = summary
         message.metadata_json = {**(message.metadata_json or {}), "task_status": task.status}
         await session.commit()
@@ -596,13 +633,16 @@ class TaskRunner:
     ) -> bool:
         audit = AuditService(session)
         task_id = task.id
-        device = await session.get(Device, target.device_id)
+        target_id = target.id
+        device_id = target.device_id
+        device = await session.get(Device, device_id)
         if device is None or not device.enabled:
             target.status = "FAILED"
             return False
+        device_id = device.id
 
         await audit.record(
-            AuditEventType.EXECUTION_DEVICE_STARTED, task_id=task.id, device_id=device.id
+            AuditEventType.EXECUTION_DEVICE_STARTED, task_id=task_id, device_id=device_id
         )
         try:
             driver, _ = await open_device_driver(session, device)
@@ -617,15 +657,28 @@ class TaskRunner:
         observe_run = None
         observe_partial = False
         try:
-            for action in actions:
+            # Evidence contention can roll back and expire every ORM object in
+            # this shared session. These immutable fields remain safe to use.
+            action_data = [
+                (action.id, action.capability_name, action.parameters_json) for action in actions
+            ]
+            for action_id, capability_name, parameters in action_data:
+                # Evidence persistence commits and can roll back this session.
+                # Always reload the rows used by the next action.
+                task = await session.get(Task, task_id)
+                device = await session.get(Device, device_id)
+                action = await session.get(TaskAction, action_id)
+                if task is None or device is None or action is None:
+                    device_ok = False
+                    continue
                 try:
                     result = await execute_read_capability(
                         driver,
                         device,
-                        action.capability_name,
-                        action.parameters_json,
+                        capability_name,
+                        parameters,
                         session=session,
-                        task_id=task.id,
+                        task_id=task_id,
                     )
                 except NetcomplyError as exc:
                     self._persist_result(
@@ -653,10 +706,10 @@ class TaskRunner:
                     device,
                     action,
                     status=status.value,
-                    result_type=self._result_type_for(action.capability_name),
+                    result_type=self._result_type_for(capability_name),
                     payload=result.data or error_payload or {},
                 )
-                if status == CapabilityResultStatus.SUCCESS and action.capability_name in {
+                if status == CapabilityResultStatus.SUCCESS and capability_name in {
                     "device.get_facts",
                     "interface.list",
                 }:
@@ -666,15 +719,37 @@ class TaskRunner:
                         observe_run = await StateCollector(session).begin_observation(
                             device, trigger="observe_task"
                         )
+                    # Persist the successful read and its scoped run before
+                    # shared-evidence locking. A lock conflict rolls back only
+                    # the evidence transaction, never the completed read result.
+                    await session.commit()
+                    observe_run_id = observe_run.id
                     partial = await StateCollector(session).record_observation(
                         device,
                         observe_run,
-                        capability=action.capability_name,
+                        capability=capability_name,
                         data=result.data or {},
                     )
                     observe_partial = observe_partial or partial
+                    # A lock-conflict rollback expires the caller's objects.
+                    # The read result was successful; continue with fresh rows.
+                    device = await session.get(Device, device_id)
+                    task = await session.get(Task, task_id)
+                    observe_run = await session.get(CollectionRun, observe_run_id)
                 if status not in (CapabilityResultStatus.SUCCESS, CapabilityResultStatus.NO_CHANGE):
                     device_ok = False
+                if capability_name == "cli.diagnostic":
+                    # Every diagnostic session is audited with the command list
+                    # (outputs live in the TaskResult; audit stays bounded).
+                    await audit.record(
+                        AuditEventType.DEVICE_DIAGNOSTIC_SESSION,
+                        task_id=task_id,
+                        device_id=device_id,
+                        metadata={
+                            "commands": (result.data or {}).get("commands", []),
+                            "failed_commands": (result.data or {}).get("failed_commands", 0),
+                        },
+                    )
             if observe_run is not None:
                 await StateCollector(session).finish_observation(
                     observe_run, partial=observe_partial
@@ -682,7 +757,9 @@ class TaskRunner:
         finally:
             await driver.close()
 
-        target.status = "SUCCESS" if device_ok else "FAILED"
+        target = await session.get(TaskTarget, target_id)
+        if target is not None:
+            target.status = "SUCCESS" if device_ok else "FAILED"
         event = (
             AuditEventType.EXECUTION_DEVICE_SUCCEEDED
             if device_ok
@@ -718,6 +795,7 @@ class TaskRunner:
             "interface.unused_ports": "interfaces",
             "interface.errors": "interface_errors",
             "cli.show": "cli_output",
+            "cli.diagnostic": "diagnostic_session",
             "neighbor.list": "neighbors",
             "vlan.list": "vlans",
             "mac.list": "mac_entries",
@@ -730,6 +808,8 @@ class TaskRunner:
             "stack.list": "stack",
             "interface.err_disabled": "err_disabled",
             "interface.get_power": "power",
+            "interface.summary": "interfaces",
+            "system.get_clock": "clock",
             "routing.get_routes": "routes",
             "routing.get_neighbors": "routing_neighbors",
             "dhcp.get_bindings": "dhcp_bindings",

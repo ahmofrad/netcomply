@@ -74,6 +74,9 @@ class CiscoIOSDriver:
         "interface.err_disabled",
         "interface.get_power",
         "cli.show",
+        "cli.diagnostic",
+        "interface.summary",
+        "system.get_clock",
         "interface.shutdown",
         "interface.no_shutdown",
         "interface.set_description",
@@ -398,6 +401,16 @@ class CiscoIOSDriver:
         from app.devices.cisco_ios import reads
 
         return await reads.get_power_inline(self._conn)
+
+    async def get_interface_health(self):
+        from app.devices.cisco_ios import reads
+
+        return await reads.get_interface_health(self._conn)
+
+    async def get_clock_status(self):
+        from app.devices.cisco_ios import reads
+
+        return await reads.get_clock_status(self._conn)
 
     async def get_routes(self):
         from app.devices.cisco_ios import reads

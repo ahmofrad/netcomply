@@ -4,17 +4,18 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import CurrentUser, require
 from app.core.enums import TaskStatus
-from app.core.errors import NotFoundError
+from app.core.errors import NetcomplyError, NotFoundError
 from app.core.ratelimit import rate_limit
 from app.database.session import get_db
 from app.execution.runner import get_runner
-from app.models.chat import ChatMessage, ChatSession
+from app.models.chat import ChatMessage, ChatSession, TaskResult
 from app.models.tasks import Task
 from app.tasks.service import TaskService
 
@@ -67,6 +68,30 @@ def _serialize_message(m: ChatMessage) -> MessageOut:
     )
 
 
+async def _owned_session(
+    session_id: uuid.UUID,
+    session: AsyncSession,
+    current: CurrentUser,
+    *,
+    for_write: bool,
+) -> ChatSession:
+    """Load a chat session and enforce ownership (SECURITY.md §5.3).
+
+    The session's owner may always access it. Users holding user.manage
+    (admins) may access any session. Everyone else gets 404 — the same
+    shape as a missing session, so ownership is not enumerable.
+    """
+    chat = await session.get(ChatSession, session_id)
+    if chat is None:
+        raise NotFoundError("Chat session not found.")
+    if chat.owner_user_id is not None and chat.owner_user_id != current.id:
+        try:
+            current.require("user.manage")
+        except NetcomplyError:
+            raise NotFoundError("Chat session not found.") from None
+    return chat
+
+
 @router.get("/sessions", response_model=dict)
 async def list_sessions(
     limit: int = Query(default=20, ge=1, le=100),
@@ -107,9 +132,7 @@ async def delete_session(
     """Archive a chat session (soft delete; audit trail is preserved)."""
     from datetime import UTC, datetime
 
-    chat = await session.get(ChatSession, session_id)
-    if chat is None:
-        raise NotFoundError("Chat session not found.")
+    chat = await _owned_session(session_id, session, current, for_write=True)
     chat.archived_at = datetime.now(UTC)
     await session.commit()
     return None
@@ -122,9 +145,7 @@ async def rename_session(
     session: AsyncSession = Depends(get_db),
     current: CurrentUser = Depends(require("task.create")),
 ):
-    chat = await session.get(ChatSession, session_id)
-    if chat is None:
-        raise NotFoundError("Chat session not found.")
+    chat = await _owned_session(session_id, session, current, for_write=True)
     chat.title = payload.title.strip()
     await session.commit()
     return SessionOut(
@@ -151,9 +172,7 @@ async def list_messages(
     session: AsyncSession = Depends(get_db),
     current: CurrentUser = Depends(require("task.read")),
 ):
-    chat = await session.get(ChatSession, session_id)
-    if chat is None:
-        raise NotFoundError("Chat session not found.")
+    await _owned_session(session_id, session, current, for_write=False)
     from sqlalchemy import select
 
     result = await session.execute(
@@ -172,9 +191,7 @@ async def send_message(
     current: CurrentUser = Depends(require("task.create")),
     _limit: None = Depends(rate_limit("chat.message", per_minute=30)),
 ):
-    chat = await session.get(ChatSession, session_id)
-    if chat is None:
-        raise NotFoundError("Chat session not found.")
+    chat = await _owned_session(session_id, session, current, for_write=True)
 
     user_msg = ChatMessage(session_id=session_id, role="user", content=payload.content)
     session.add(user_msg)
@@ -216,6 +233,116 @@ def _assistant_text(task: Task) -> str:
     if task.status == TaskStatus.FAILED.value:
         return f"Task {task.id} failed: {task.error_message or task.error_code}"
     return f"Task {task.id} created ({task.task_type}). Track progress on the task page."
+
+
+# ---------------------------------------------------------------- streaming
+
+_ACTIVE_TASK_STATES = {
+    TaskStatus.CREATED.value,
+    TaskStatus.INTERPRETING.value,
+    TaskStatus.RESOLVING_TARGETS.value,
+    TaskStatus.PLANNING.value,
+    TaskStatus.READY.value,
+    TaskStatus.AWAITING_APPROVAL.value,
+    TaskStatus.APPROVED.value,
+    TaskStatus.PRECHECK.value,
+    TaskStatus.EXECUTING.value,
+    TaskStatus.VERIFYING.value,
+}
+
+
+def _sse_event(event: str, data: dict) -> str:
+    import json
+
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+@router.get("/sessions/{session_id}/stream")
+async def stream_session(
+    session_id: uuid.UUID,
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("task.read")),
+):
+    """Server-sent events stream for a chat session (API.md §11a).
+
+    Emits `task` events whenever the session's latest task changes state,
+    and a terminal `done` event when it reaches a terminal state. Polling
+    remains available as a fallback; this endpoint adds liveness for the
+    chat UI. The stream self-terminates after the task completes or after
+    a hard 10-minute cap, whichever comes first.
+    """
+    import asyncio
+
+    await _owned_session(session_id, session, current, for_write=False)
+
+    async def event_stream():
+        last_status = None
+        deadline = asyncio.get_event_loop().time() + 600.0
+        # Track the most recent task in the session across the stream.
+        # agent_loop follow-ups (PRD §13a) share the chat session but are
+        # backend-internal; streaming them would hijack the stream after the
+        # primary task completes and the UI (which matches on its own task
+        # id) would never see the primary's terminal `done` event.
+        from sqlalchemy import or_, select
+
+        user_facing = or_(Task.source.is_(None), Task.source != "agent_loop")
+        while True:
+            if await request.is_disconnected():
+                return
+            row = (
+                await session.execute(
+                    select(Task)
+                    .where(Task.chat_session_id == session_id, user_facing)
+                    .order_by(Task.created_at.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if row is not None:
+                payload = {
+                    "task_id": str(row.id),
+                    "status": row.status,
+                    "task_type": row.task_type,
+                }
+                if row.status != last_status:
+                    last_status = row.status
+                    yield _sse_event("task", payload)
+                if row.status not in _ACTIVE_TASK_STATES:
+                    result = (
+                        (
+                            await session.execute(
+                                select(TaskResult)
+                                .where(TaskResult.task_id == row.id)
+                                .order_by(TaskResult.created_at)
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                    from app.tasks.service import serialize_result
+
+                    yield _sse_event(
+                        "done",
+                        {
+                            **payload,
+                            "results": [serialize_result(r) for r in result],
+                        },
+                    )
+                    return
+            if asyncio.get_event_loop().time() > deadline:
+                yield _sse_event("timeout", {"reason": "stream deadline exceeded"})
+                return
+            await asyncio.sleep(1.0)
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
 
 
 async def _title_session(session_id: uuid.UUID, first_message: str) -> None:
