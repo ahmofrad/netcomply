@@ -280,7 +280,7 @@ function DevicesPageInner() {
 
         {visible !== null && visible.length > 0 && (
           <div className="table-wrap mt-4">
-            <table className={`table ${density === "compact" ? "table-compact" : ""}`}>
+            <table className={`table devices-table ${density === "compact" ? "table-compact" : ""}`}>
               <caption className="sr-only">Devices with connectivity status</caption>
               <thead>
                 <tr>

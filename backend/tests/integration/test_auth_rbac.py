@@ -179,6 +179,51 @@ async def test_enable_restores_sign_in(client):
     await _restore_admin(client)
 
 
+async def test_admin_can_change_roles_and_reset_password(client):
+    username = f"editable-{uuid.uuid4().hex[:6]}"
+    await _create_user(client, username, ["viewer"])
+    users = (await client.get("/api/v1/users")).json()
+    user_id = next(u["id"] for u in users if u["username"] == username)
+
+    resp = await client.patch(
+        f"/api/v1/users/{user_id}", json={"roles": ["engineer"], "password": "n3w-passw0rd!"}
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["roles"] == ["engineer"]
+    await _login(client, username, "n3w-passw0rd!")
+
+    events = (
+        await client.get("/api/v1/audit-events", params={"event_type": "user.updated"})
+    ).json()
+    assert any(
+        (event.get("metadata") or {}).get("username") == username for event in events["items"]
+    )
+    await _restore_admin(client)
+
+
+async def test_admin_cannot_change_own_roles(client):
+    me = (await client.get("/api/v1/auth/me")).json()
+    resp = await client.patch(f"/api/v1/users/{me['id']}", json={"roles": ["viewer"]})
+    assert resp.status_code == 422
+
+
+async def test_user_disable_and_enable_are_audited(client):
+    username = f"audited-{uuid.uuid4().hex[:6]}"
+    await _create_user(client, username, ["viewer"])
+    users = (await client.get("/api/v1/users")).json()
+    user_id = next(u["id"] for u in users if u["username"] == username)
+    await client.post(f"/api/v1/users/{user_id}/disable")
+    await client.post(f"/api/v1/users/{user_id}/enable")
+    for event_type in ("user.disabled", "user.enabled"):
+        events = (
+            await client.get("/api/v1/audit-events", params={"event_type": event_type})
+        ).json()
+        assert any(
+            (event.get("metadata") or {}).get("username") == username
+            for event in events["items"]
+        ), f"missing {event_type} audit event"
+
+
 async def test_admin_cannot_disable_self(client):
     me = (await client.get("/api/v1/auth/me")).json()
     resp = await client.post(f"/api/v1/users/{me['id']}/disable")

@@ -66,6 +66,16 @@ async def test_create_and_get_device(client):
     assert get_resp.json()["site"]["name"] == "lab"
 
 
+async def test_search_matches_hostname_or_ip(client):
+    profile_id = await _create_profile(client)
+    resp = await _create_device(client, profile_id, hostname="SW-SEARCH-1", ip="10.99.7.42")
+    assert resp.status_code == 201, resp.text
+    by_host = (await client.get("/api/v1/devices", params={"search": "SW-SEARCH"})).json()
+    assert any(item["hostname"] == "SW-SEARCH-1" for item in by_host["items"])
+    by_ip = (await client.get("/api/v1/devices", params={"search": "10.99.7.42"})).json()
+    assert any(item["hostname"] == "SW-SEARCH-1" for item in by_ip["items"])
+
+
 async def test_duplicate_hostname_case_insensitive_rejected(client):
     profile_id = await _create_profile(client)
     first = await _create_device(client, profile_id, hostname="SW-DUP-01", ip="10.99.1.1")

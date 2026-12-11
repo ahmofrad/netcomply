@@ -6,6 +6,7 @@ import ErrorAlert from "@/components/ErrorAlert";
 import { useToast } from "@/components/Toast";
 import LoadingSkeleton from "@/components/LoadingSkeleton";
 import { useSettingsIdentity } from "@/components/SettingsAccess";
+import UserEditDialog from "@/components/UserEditDialog";
 import { api, type UserRecord } from "@/lib/api";
 
 const ROLES = ["viewer", "operator", "engineer", "approver", "admin"];
@@ -19,6 +20,9 @@ export default function UsersSettingsPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [disableTarget, setDisableTarget] = useState<UserRecord | null>(null);
   const [disabling, setDisabling] = useState(false);
+  const [editTarget, setEditTarget] = useState<UserRecord | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({
     username: "",
@@ -55,6 +59,26 @@ export default function UsersSettingsPage() {
       setError(err instanceof Error ? err.message : "Create failed");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function saveEdit(payload: {
+    display_name: string;
+    roles: string[];
+    password?: string;
+  }) {
+    if (!editTarget) return;
+    setSavingEdit(true);
+    setEditError(null);
+    try {
+      await api.updateUser(editTarget.id, payload);
+      setEditTarget(null);
+      await refresh();
+      push("Account updated.");
+    } catch (e) {
+      setEditError(e instanceof Error ? e.message : "Update failed");
+    } finally {
+      setSavingEdit(false);
     }
   }
 
@@ -211,15 +235,20 @@ export default function UsersSettingsPage() {
                       </span>
                     </td>
                     <td>
-                      {u.enabled ? (
-                        <button className="btn btn-danger" onClick={() => setDisableTarget(u)}>
-                          Disable
+                      <div className="flex gap-4 wrap">
+                        <button className="btn btn-secondary" onClick={() => { setEditError(null); setEditTarget(u); }}>
+                          Edit
                         </button>
-                      ) : (
-                        <button className="btn btn-secondary" onClick={() => void enable(u, true)}>
-                          Enable
-                        </button>
-                      )}
+                        {u.enabled ? (
+                          <button className="btn btn-danger" onClick={() => setDisableTarget(u)}>
+                            Disable
+                          </button>
+                        ) : (
+                          <button className="btn btn-secondary" onClick={() => void enable(u, true)}>
+                            Enable
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -228,6 +257,13 @@ export default function UsersSettingsPage() {
           </div>
         )}
       </section>
+      <UserEditDialog
+        user={editTarget}
+        busy={savingEdit}
+        error={editError}
+        onSave={(payload) => void saveEdit(payload)}
+        onCancel={() => { setEditTarget(null); setEditError(null); }}
+      />
       <ConfirmDialog
         open={disableTarget !== null}
         title={disableTarget ? `Disable ${disableTarget.username}?` : "Disable user"}

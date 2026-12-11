@@ -11,7 +11,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -123,7 +123,15 @@ class InventoryService:
         if enabled is not None:
             filters.append(Device.enabled == enabled)
         if search:
-            filters.append(Device.hostname.ilike(f"%{search}%"))
+            # Hostname or address: the UI promises both. management_ip is INET,
+            # so compare its text form.
+            needle = f"%{search}%"
+            filters.append(
+                or_(
+                    Device.hostname.ilike(needle),
+                    cast(Device.management_ip, String).ilike(needle),
+                )
+            )
         for f in filters:
             stmt = stmt.where(f)
             count_stmt = count_stmt.where(f)

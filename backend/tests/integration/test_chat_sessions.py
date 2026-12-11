@@ -94,6 +94,41 @@ async def test_delete_session_archives_it(client):
     assert msgs == []
 
 
+async def test_list_shows_only_the_callers_sessions(client):
+    username = f"chat-owner-{uuid.uuid4().hex[:6]}"
+    created = await client.post(
+        "/api/v1/users",
+        json={"username": username, "password": "passw0rd!23", "roles": ["engineer"]},
+    )
+    assert created.status_code == 201, created.text
+    admin_session = (await client.post("/api/v1/chat/sessions")).json()
+
+    login = await client.post(
+        "/api/v1/auth/login", json={"username": username, "password": "passw0rd!23"}
+    )
+    assert login.status_code == 200, login.text
+    client.headers["Authorization"] = f"Bearer {login.json()['access_token']}"
+    try:
+        listed = (await client.get("/api/v1/chat/sessions", params={"limit": 100})).json()
+        assert not any(item["id"] == admin_session["id"] for item in listed["items"])
+    finally:
+        admin = await client.post(
+            "/api/v1/auth/login", json={"username": "admin", "password": "netcomply-dev"}
+        )
+        client.headers["Authorization"] = f"Bearer {admin.json()['access_token']}"
+
+
+async def test_archived_sessions_are_listed_separately(client):
+    session = (await client.post("/api/v1/chat/sessions")).json()
+    await client.delete(f"/api/v1/chat/sessions/{session['id']}")
+    archived = (
+        await client.get("/api/v1/chat/sessions", params={"limit": 100, "archived": "true"})
+    ).json()
+    assert any(item["id"] == session["id"] for item in archived["items"])
+    active = (await client.get("/api/v1/chat/sessions", params={"limit": 100})).json()
+    assert not any(item["id"] == session["id"] for item in active["items"])
+
+
 async def test_restore_session_undoes_delete(client):
     session = (await client.post("/api/v1/chat/sessions")).json()
     await client.delete(f"/api/v1/chat/sessions/{session['id']}")

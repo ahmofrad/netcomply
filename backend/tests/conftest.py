@@ -4,6 +4,7 @@ unavailable."""
 
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
 import sys
@@ -60,6 +61,27 @@ def migrated_db(postgres_url):
     async_url = parsed.set(drivername="postgresql+asyncpg").render_as_string(hide_password=False)
     sync_url = parsed.set(drivername="postgresql+psycopg2").render_as_string(hide_password=False)
 
+    # An external database is reused between runs; reset the schema so every
+    # session starts clean. The URL is already pinned to netcomply_test above.
+    if os.environ.get("NETCOMPLY_TEST_POSTGRES_URL"):
+        from sqlalchemy import create_engine, text
+
+        engine = create_engine(sync_url)
+        with engine.begin() as connection:
+            # An aborted previous run can leave sessions attached to this
+            # database; DROP SCHEMA then waits forever. Clear them first and
+            # put a lock timeout on the reset so a hang becomes a clear error.
+            connection.execute(
+                text(
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND pid <> pg_backend_pid()"
+                )
+            )
+            connection.execute(text("SET lock_timeout = '15s'"))
+            connection.execute(text("DROP SCHEMA public CASCADE"))
+            connection.execute(text("CREATE SCHEMA public"))
+        engine.dispose()
+
     env = os.environ.copy()
     env["NETCOMPLY_DATABASE_URL"] = async_url
     env["NETCOMPLY_DATABASE_URL_SYNC"] = sync_url
@@ -89,6 +111,8 @@ async def client(migrated_db, monkeypatch):
     )
     monkeypatch.setenv("NETCOMPLY_JWT_SECRET", "test-jwt-secret-not-for-production")
     monkeypatch.setenv("NETCOMPLY_AUTH_REQUIRED", "true")
+    # Deterministic AI: never call a real provider from integration tests.
+    monkeypatch.setenv("NETCOMPLY_AI_PROVIDER", "mock")
     # Collection scheduler must not fire inside tests; tests drive sweeps manually.
     monkeypatch.setenv("NETCOMPLY_COLLECTION_ENABLED", "false")
     monkeypatch.setenv("NETCOMPLY_POLICY_SCHEDULE_ENABLED", "false")
@@ -127,9 +151,18 @@ async def client(migrated_db, monkeypatch):
         c.headers["Authorization"] = f"Bearer {login.json()['access_token']}"
         yield c
 
-    await runner.stop()
+    # Teardown must always finish. A background agent-loop follow-up can
+    # still hold a connection when the test ends; without a bound, the next
+    # fixture or the engine dispose waits forever and the suite "stalls".
+    try:
+        await asyncio.wait_for(runner.stop(), timeout=30)
+    except TimeoutError:
+        print("warning: task runner did not stop within 30s", flush=True)
     reset_runner()
-    await db_session.dispose_engine()
+    try:
+        await asyncio.wait_for(db_session.dispose_engine(), timeout=30)
+    except TimeoutError:
+        print("warning: database engine did not dispose within 30s", flush=True)
     get_settings.cache_clear()
 
 
@@ -144,6 +177,7 @@ async def unauthed_client(migrated_db, monkeypatch):
     )
     monkeypatch.setenv("NETCOMPLY_JWT_SECRET", "test-jwt-secret-not-for-production")
     monkeypatch.setenv("NETCOMPLY_AUTH_REQUIRED", "true")
+    monkeypatch.setenv("NETCOMPLY_AI_PROVIDER", "mock")
     monkeypatch.setenv("NETCOMPLY_COLLECTION_ENABLED", "false")
 
     from app.core.config import get_settings

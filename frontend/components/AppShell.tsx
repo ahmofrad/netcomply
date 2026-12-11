@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import CommandPalette from "@/components/CommandPalette";
 import McpNavMenu from "@/components/McpNavMenu";
 import NavIcon from "@/components/NavIcon";
 import { ToastProvider } from "@/components/Toast";
@@ -29,6 +30,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const [canManageMcp, setCanManageMcp] = useState(false);
   const [approvalCount, setApprovalCount] = useState<number | null>(null);
   const [runningCount, setRunningCount] = useState<number | null>(null);
+  // Rail opens after a short deliberate hover, or stays open when pinned
+  // (touch screens have no hover, so the button is the only way in).
+  const [navHovered, setNavHovered] = useState(false);
+  const [navPinned, setNavPinned] = useState(false);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const navOpen = navHovered || navPinned;
 
   // Longest-prefix active state keeps detail routes within their section.
   // All Settings sections use the shared page tabs rather than separate sidebar entries.
@@ -113,6 +120,20 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     return () => document.removeEventListener("keydown", onKey);
   }, [bare, pathname, router]);
 
+  function scheduleNavOpen() {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    hoverTimer.current = setTimeout(() => setNavHovered(true), 220);
+  }
+
+  function scheduleNavClose() {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    hoverTimer.current = setTimeout(() => setNavHovered(false), 160);
+  }
+
+  useEffect(() => () => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+  }, []);
+
   function logout() {
     setToken(null);
     router.push("/login");
@@ -131,7 +152,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <ToastProvider>
       <div className="app">
-        <aside className="sidebar">
+        <aside
+          className={`sidebar${navOpen ? " is-open" : ""}`}
+          onMouseEnter={scheduleNavOpen}
+          onMouseLeave={scheduleNavClose}
+        >
           <Link className="brand" href="/chat">
             <div className="logo">N</div>
             <span>Netcomply</span>
@@ -167,6 +192,16 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             })}
           </nav>
           <div className="sidebar-bottom">
+            <button
+              type="button"
+              className="rail-toggle"
+              aria-expanded={navOpen}
+              aria-label={navOpen ? "Close navigation" : "Open navigation"}
+              title={navOpen ? "Close navigation" : "Open navigation"}
+              onClick={() => setNavPinned((current) => !current)}
+            >
+              <NavIcon name={navOpen ? "collapse" : "expand"} />
+            </button>
             <div className="user-card">
               <div className="avatar" aria-hidden="true">
                 {username ? username.slice(0, 2).toUpperCase() : ".."}
@@ -187,6 +222,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </aside>
         <main className="main">{children}</main>
+        <CommandPalette />
       </div>
     </ToastProvider>
   );

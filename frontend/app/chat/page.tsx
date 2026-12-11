@@ -22,6 +22,7 @@ import { statusBadge, statusLabel } from "@/lib/status";
 
 interface DisplayMessage extends ChatMessage {
   taskStatus?: string;
+  taskError?: string | null;
   taskResults?: TaskResultsResponse | null;
   expanded?: boolean;
 }
@@ -46,6 +47,9 @@ function ChatPageInner() {
   const [sessionQuery, setSessionQuery] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<ChatSession | null>(null);
   const [deletingSession, setDeletingSession] = useState(false);
+  const [removed, setRemoved] = useState<ChatSession[]>([]);
+  const [showRemoved, setShowRemoved] = useState(false);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
   const [quickDevices, setQuickDevices] = useState<Device[]>([]);
   const [stoppingTaskId, setStoppingTaskId] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -85,6 +89,15 @@ function ChatPageInner() {
       });
     } catch {
       /* session list is best-effort */
+    }
+  }, []);
+
+  const loadRemoved = useCallback(async () => {
+    try {
+      const res = await api.listChatSessions({ limit: "50", offset: "0", archived: "true" });
+      setRemoved(res.items);
+    } catch {
+      /* removed list is best-effort */
     }
   }, []);
 
@@ -194,11 +207,27 @@ function ChatPageInner() {
           })();
         },
       });
+      void loadRemoved();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to remove chat");
     } finally {
       setDeletingSession(false);
       setDeleteTarget(null);
+    }
+  }
+
+  async function restoreSession(session: ChatSession) {
+    if (restoringId) return;
+    setRestoringId(session.id);
+    setError(null);
+    try {
+      await api.restoreChatSession(session.id);
+      await Promise.all([loadRemoved(), loadSessions(0, false)]);
+      push(`Restored “${session.title ?? "Untitled chat"}”.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to restore chat");
+    } finally {
+      setRestoringId(null);
     }
   }
 
@@ -270,7 +299,13 @@ function ChatPageInner() {
           setMessages((prev) =>
             prev.map((m) =>
               m.id === messageId
-                ? { ...m, taskStatus: task.status, taskResults: results, expanded: false }
+                                        ? {
+                            ...m,
+                            taskStatus: task.status,
+                            taskError: task.error_message ?? task.error_code ?? null,
+                            taskResults: results,
+                            expanded: false,
+                          }
                 : m
             )
           );
@@ -324,7 +359,13 @@ function ChatPageInner() {
       setMessages((prev) =>
         prev.map((m) =>
           m.id === messageId
-            ? { ...m, taskStatus: task?.status ?? "SUCCESS", taskResults: results, expanded: false }
+            ? {
+                ...m,
+                taskStatus: task?.status ?? "SUCCESS",
+                taskError: task?.error_message ?? task?.error_code ?? null,
+                taskResults: results,
+                expanded: false,
+              }
             : m
         )
       );
@@ -578,6 +619,37 @@ function ChatPageInner() {
               Load more ({sessionsTotal - sessions.length} remaining)
             </button>
           )}
+          <div className="removed-toggle">
+            <button
+              type="button"
+              className="small link link-btn"
+              aria-expanded={showRemoved}
+              onClick={() => {
+                const next = !showRemoved;
+                setShowRemoved(next);
+                if (next) void loadRemoved();
+              }}
+            >
+              {showRemoved ? "Hide recently removed ▾" : "Recently removed ▸"}
+            </button>
+            {showRemoved && removed.length === 0 && (
+              <p className="small muted">Nothing removed in the last 50 chats.</p>
+            )}
+            {showRemoved &&
+              removed.map((s) => (
+                <div key={s.id} className="removed-row">
+                  <span>{s.title ?? "Untitled chat"}</span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-compact"
+                    disabled={restoringId === s.id}
+                    onClick={() => void restoreSession(s)}
+                  >
+                    {restoringId === s.id ? "Restoring…" : "Restore"}
+                  </button>
+                </div>
+              ))}
+          </div>
         </div>
       </aside>
 
@@ -639,6 +711,12 @@ function ChatPageInner() {
                     ) : m.taskStatus ? (
                       <>
                         <span className={statusBadge(m.taskStatus)}>{statusLabel(m.taskStatus)}</span>{" "}
+                        {m.taskStatus === "FAILED" && (
+                          <span className="small muted">
+                            {m.taskError ? `${m.taskError}. ` : "No reason was recorded. "}
+                            Change the request and send it again.
+                          </span>
+                        )}{" "}
                         <Link className="link" href={`/tasks/${m.task_id}`}>
                           details &rarr;
                         </Link>

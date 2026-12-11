@@ -257,12 +257,18 @@ records and task ownership stay intact.
 ```http
 POST /api/v1/users/{user_id}/disable
 POST /api/v1/users/{user_id}/enable
+PATCH /api/v1/users/{user_id}
 ```
 
 Disable stops sign-in at once, and existing tokens stop working. Enable
 restores the account with the same password and roles; the user signs in again
 because old tokens are not revived. Both return the user object. Disabling your
 own account returns `422 VALIDATION_FAILED`.
+
+`PATCH` changes `display_name`, `roles`, or `password` (min 8 characters). An
+admin cannot change their own roles (`422 VALIDATION_FAILED`), which prevents an
+accidental lock-out. An empty body is also `422`. Disable, enable, and update
+each emit `user.disabled`, `user.enabled`, and `user.updated` audit events.
 
 ---
 
@@ -273,6 +279,8 @@ own account returns `422 VALIDATION_FAILED`.
 ```http
 GET /api/v1/devices
 ```
+
+`search` matches the hostname or the management IP address.
 
 Optional query parameters:
 
@@ -747,6 +755,10 @@ Response:
 ```http
 GET /api/v1/chat/sessions
 ```
+
+Returns only the caller's sessions. Users with `user.manage` see every session.
+Pass `archived=true` to list soft-deleted sessions for restore. Chat delete and
+restore emit `chat.archived` and `chat.restored` audit events.
 
 ---
 

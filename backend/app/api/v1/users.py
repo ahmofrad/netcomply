@@ -36,6 +36,14 @@ class UserCreate(BaseModel):
     roles: list[str] = Field(default_factory=lambda: ["viewer"])
 
 
+class UserUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    display_name: str | None = Field(default=None, max_length=256)
+    roles: list[str] | None = None
+    password: str | None = Field(default=None, min_length=8)
+
+
 class McpGroupCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(pattern=r"^[a-z][a-z0-9_\-]{0,63}$")
@@ -222,6 +230,63 @@ async def create_user(
     return _serialize(user)
 
 
+@router.patch("/{user_id}", response_model=UserOut)
+async def update_user(
+    user_id: uuid.UUID,
+    payload: UserUpdate,
+    current: CurrentUser = Depends(require("user.manage")),
+    session: AsyncSession = Depends(get_db),
+):
+    """Edit roles, display name, or reset a password (admin only).
+
+    An admin cannot change their own roles: that is how an account locks
+    itself out of user management. Password reset also kills no session; the
+    user's next sign-in uses the new password.
+    """
+    result = await session.execute(
+        select(User).where(User.id == user_id).options(selectinload(User.roles))
+    )
+    user = result.scalar_one_or_none()
+    if user is None:
+        raise NotFoundError("User not found.")
+
+    changed: list[str] = []
+    if payload.display_name is not None:
+        user.display_name = payload.display_name.strip() or user.username
+        changed.append("display_name")
+    if payload.roles is not None:
+        unique_roles = list(dict.fromkeys(payload.roles))
+        role_rows = (
+            (await session.execute(select(Role).where(Role.name.in_(unique_roles))))
+            .scalars()
+            .all()
+        )
+        if len(role_rows) != len(unique_roles):
+            raise NetcomplyError(
+                "One or more roles do not exist.",
+                code=ErrorCode.VALIDATION_FAILED,
+                http_status=422,
+                details={"roles": unique_roles},
+            )
+        if current.id == user.id:
+            raise ValidationFailedError("You cannot change your own roles.")
+        user.roles = list(role_rows)
+        changed.append("roles")
+    if payload.password is not None:
+        user.password_hash = hash_password(payload.password)
+        changed.append("password")
+
+    if not changed:
+        raise ValidationFailedError("Nothing to update.")
+    await AuditService(session).record(
+        AuditEventType.USER_UPDATED,
+        actor_user_id=current.id,
+        metadata={"username": user.username, "fields": changed},
+    )
+    await session.commit()
+    return _serialize(user)
+
+
 @router.post("/{user_id}/enable", response_model=UserOut)
 async def enable_user(
     user_id: uuid.UUID,
@@ -241,6 +306,11 @@ async def enable_user(
     if user is None:
         raise NotFoundError("User not found.")
     user.enabled = True
+    await AuditService(session).record(
+        AuditEventType.USER_ENABLED,
+        actor_user_id=current.id,
+        metadata={"username": user.username},
+    )
     await session.commit()
     return _serialize(user)
 
@@ -264,5 +334,10 @@ async def disable_user(
             http_status=422,
         )
     user.enabled = False
+    await AuditService(session).record(
+        AuditEventType.USER_DISABLED,
+        actor_user_id=current.id,
+        metadata={"username": user.username},
+    )
     await session.commit()
     return _serialize(user)

@@ -9,8 +9,9 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.audit.service import AuditService
 from app.core.auth import CurrentUser, require
-from app.core.enums import TaskStatus
+from app.core.enums import AuditEventType, TaskStatus
 from app.core.errors import NetcomplyError, NotFoundError
 from app.core.ratelimit import rate_limit
 from app.database.session import get_db
@@ -96,16 +97,26 @@ async def _owned_session(
 async def list_sessions(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    archived: bool = Query(default=False),
     session: AsyncSession = Depends(get_db),
     current: CurrentUser = Depends(require("task.read")),
 ):
+    """List chat sessions owned by the caller (admins see all).
+
+    `archived=true` lists soft-deleted sessions so the UI can offer a restore.
+    Ownership is enforced here, not only on delete (SECURITY.md §5.3).
+    """
     from sqlalchemy import func, select
 
-    base = select(ChatSession).where(ChatSession.archived_at.is_(None))
+    archived_filter = (
+        ChatSession.archived_at.is_not(None) if archived else ChatSession.archived_at.is_(None)
+    )
+    scope = [archived_filter]
+    if current.id is not None and "user.manage" not in current.permissions:
+        scope.append(ChatSession.owner_user_id == current.id)
+    base = select(ChatSession).where(*scope)
     total = (
-        await session.execute(
-            select(func.count(ChatSession.id)).where(ChatSession.archived_at.is_(None))
-        )
+        await session.execute(select(func.count(ChatSession.id)).where(*scope))
     ).scalar_one()
     result = await session.execute(
         base.order_by(ChatSession.updated_at.desc()).limit(limit).offset(offset)
@@ -134,6 +145,11 @@ async def delete_session(
 
     chat = await _owned_session(session_id, session, current, for_write=True)
     chat.archived_at = datetime.now(UTC)
+    await AuditService(session).record(
+        AuditEventType.CHAT_ARCHIVED,
+        actor_user_id=current.id,
+        metadata={"session_id": str(chat.id), "title": chat.title},
+    )
     await session.commit()
     return None
 
@@ -152,6 +168,11 @@ async def restore_session(
     """
     chat = await _owned_session(session_id, session, current, for_write=True)
     chat.archived_at = None
+    await AuditService(session).record(
+        AuditEventType.CHAT_RESTORED,
+        actor_user_id=current.id,
+        metadata={"session_id": str(chat.id), "title": chat.title},
+    )
     await session.commit()
     return SessionOut(
         id=str(chat.id),

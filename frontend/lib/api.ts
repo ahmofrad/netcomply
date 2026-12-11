@@ -657,7 +657,7 @@ export const api = {
     request<TaskResultsResponse>(`/api/v1/tasks/${id}/results`),
   createChatSession: () =>
     request<ChatSession>(`/api/v1/chat/sessions`, { method: "POST" }),
-  listChatSessions: (params?: { limit: string; offset: string }) =>
+  listChatSessions: (params?: { limit: string; offset: string; archived?: string }) =>
     request<{ items: ChatSession[]; page: Page }>(
       `/api/v1/chat/sessions${params ? "?" + new URLSearchParams(params).toString() : ""}`
     ),
@@ -812,6 +812,14 @@ export const api = {
   }) => request<UserRecord>(`/api/v1/users`, { method: "POST", body: JSON.stringify(payload) }),
   disableUser: (id: string) =>
     request<UserRecord>(`/api/v1/users/${id}/disable`, { method: "POST" }),
+  updateUser: (
+    id: string,
+    payload: { display_name?: string; roles?: string[]; password?: string }
+  ) =>
+    request<UserRecord>(`/api/v1/users/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
   enableUser: (id: string) =>
     request<UserRecord>(`/api/v1/users/${id}/enable`, { method: "POST" }),
   listApprovals: () => request<{ items: ApprovalRecord[] }>(`/api/v1/approvals`),

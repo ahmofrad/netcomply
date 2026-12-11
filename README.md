@@ -516,6 +516,10 @@ Commands (from `backend/`):
 
 ```text
 Test:      .\.venv\Scripts\python -m pytest tests           # unit + integration (integration needs Docker)
+Integration without a Docker client:
+           $env:NETCOMPLY_TEST_POSTGRES_URL='postgresql+psycopg2://netcomply:netcomply@localhost:5432/netcomply_test'
+           .\.venv\Scripts\python -m pytest tests/integration
+           # create the database once: docker compose exec db createdb -U netcomply netcomply_test
 Unit only: .\.venv\Scripts\python -m pytest tests/unit
 Lint:      .\.venv\Scripts\ruff check app tests
 Migrate:   .\.venv\Scripts\alembic upgrade head
