@@ -95,7 +95,12 @@ export default function ApprovalDetailPage({ params }: { params: Promise<{ id: s
               Expires <b>{new Date(plan.expires_at).toLocaleTimeString()}</b>
             </span>
             <span>
-              Capability <b className="mono">interface.shutdown</b>
+              Capability{" "}
+              <b className="mono">
+                {plan.items.length > 0
+                  ? Array.from(new Set(plan.items.map((i) => i.capability))).join(", ")
+                  : "—"}
+              </b>
             </span>
           </div>
 

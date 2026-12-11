@@ -38,7 +38,7 @@ services:
       NETCOMPLY_AI_PROVIDER: mock
       NETCOMPLY_COLLECTION_ENABLED: "false"
     ports:
-      - "18000:8000"
+      - "${E2E_BACKEND_PORT:-18000}:8000"
     depends_on:
       db:
         condition: service_healthy
@@ -50,7 +50,7 @@ services:
     environment:
       NETCOMPLY_API_URL: http://backend:8000
     ports:
-      - "13000:3000"
+      - "${E2E_FRONTEND_PORT:-13000}:3000"
     depends_on:
       - backend
 

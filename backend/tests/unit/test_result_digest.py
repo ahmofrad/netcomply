@@ -46,9 +46,7 @@ def test_firewall_policies_digest_carries_exact_utm_aggregates():
         # Legacy profile on.
         _firewall_policy(4, utm_status="enable", av_profile="legacy-av"),
     ]
-    item = _digest_result_item(
-        "firewall_policies", "SUCCESS", {"firewall_policies": policies}
-    )
+    item = _digest_result_item("firewall_policies", "SUCCESS", {"firewall_policies": policies})
 
     data = item["firewall_policies"]
     # Full count even though the sample is capped.
@@ -72,9 +70,7 @@ def test_firewall_policies_digest_carries_exact_utm_aggregates():
 
 def test_firewall_policies_digest_sample_is_capped_but_count_is_full():
     policies = [_firewall_policy(i) for i in range(40)]
-    item = _digest_result_item(
-        "firewall_policies", "SUCCESS", {"firewall_policies": policies}
-    )
+    item = _digest_result_item("firewall_policies", "SUCCESS", {"firewall_policies": policies})
     data = item["firewall_policies"]
     assert data["count"] == 40
     assert data["missing_av_profile"] == 40
@@ -84,9 +80,7 @@ def test_firewall_policies_digest_sample_is_capped_but_count_is_full():
 
 def test_firewall_policies_digest_missing_av_rows_are_capped_but_count_is_full():
     policies = [_firewall_policy(i) for i in range(150)]
-    item = _digest_result_item(
-        "firewall_policies", "SUCCESS", {"firewall_policies": policies}
-    )
+    item = _digest_result_item("firewall_policies", "SUCCESS", {"firewall_policies": policies})
     data = item["firewall_policies"]
     # Aggregates always reflect the full result...
     assert data["missing_av_profile"] == 150

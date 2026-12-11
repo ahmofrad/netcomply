@@ -162,7 +162,12 @@ class StateCollector:
         devices = list(
             (
                 await self.session.execute(
-                    select(Device).where(Device.enabled.is_(True)).order_by(Device.hostname)
+                    select(Device)
+                    .where(
+                        Device.enabled.is_(True),
+                        Device.credential_profile_id.is_not(None),
+                    )
+                    .order_by(Device.hostname)
                 )
             )
             .scalars()

@@ -26,6 +26,18 @@ def pytest_collection_modifyitems(items):
 
 @pytest.fixture(scope="session")
 def postgres_url():
+    # An explicit, isolated PostgreSQL DSN also permits a disposable test
+    # container on the Docker network (no host Docker socket is needed).
+    # It must never point at the application's persistent database.
+    external_url = os.environ.get("NETCOMPLY_TEST_POSTGRES_URL")
+    if external_url is not None:
+        from sqlalchemy.engine import make_url
+
+        if make_url(external_url).database != "netcomply_test":
+            raise RuntimeError("Integration tests require a database named netcomply_test.")
+        yield external_url
+        return
+
     docker = pytest.importorskip("docker")
     try:
         client = docker.from_env()

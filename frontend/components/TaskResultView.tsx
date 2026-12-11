@@ -61,6 +61,10 @@ export default function TaskResultView({ item }: { item: TaskResultItem }) {
       return <GenericTable rows={item.data.interfaces} columns={ERRDIS_COLUMNS} />;
     case "power":
       return <GenericTable rows={item.data.interfaces} columns={POWER_COLUMNS} />;
+    case "interfaces":
+      return <HealthSummaryTable rows={(item.data.interfaces as AnyRow[]) ?? []} />;
+    case "clock":
+      return <ClockCard clock={(item.data.clock as AnyRow) ?? {}} />;
     case "routes":
       return <GenericTable rows={item.data.routes} columns={ROUTE_COLUMNS} mono />;
     case "routing_neighbors":
