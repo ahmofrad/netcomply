@@ -189,6 +189,20 @@ label.field .hint{font-weight:400;color:var(--muted);font-size:12px}
 .errorbox{border:1px solid #ffc5c3;background:var(--red-soft);border-radius:12px;padding:12px 14px;font-size:13px;margin-top:14px;color:#7c211f}
 .infobox{border:1px solid #cdddff;background:var(--blue-soft);border-radius:12px;padding:12px 14px;font-size:13px;margin-top:14px}
 
+/* ---------- NetBox inventory import review ---------- */
+.netbox-import-result{margin-top:14px;padding-top:16px;border-top:1px solid var(--border)}
+.netbox-import-heading{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+.netbox-import-heading h3{margin:0 0 10px;font-size:16px}
+.netbox-import-counts{display:flex;gap:18px;flex-wrap:wrap;margin:14px 0;font-size:13px;color:var(--muted)}
+.netbox-import-counts strong{color:var(--text);font-size:18px;margin-right:4px}
+.netbox-import-table-wrap{max-height:360px;overflow:auto;margin:14px 0}
+.netbox-import-reason{display:block;color:var(--muted);font-size:12px;margin-top:5px;line-height:1.4}
+.netbox-import-created{list-style:none;padding:0;display:grid;gap:8px}
+.netbox-import-created li{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.netbox-import-skipped{list-style:none;padding:0;display:grid;gap:8px;margin:14px 0}
+.netbox-import-skipped li{display:grid;gap:4px;padding-left:12px;border-left:2px solid var(--amber)}
+.netbox-import-result .btn{margin-top:6px}
+
 /* ---------- States: empty / loading / error ---------- */
 .empty,.loading-state,.error-state{padding:48px 20px;text-align:center;color:var(--muted)}
 .empty h3,.error-state h3{color:var(--text);margin:10px 0 4px}

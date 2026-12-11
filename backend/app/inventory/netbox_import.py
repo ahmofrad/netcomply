@@ -1,0 +1,445 @@
+"""Previewable NetBox inventory import.
+
+This is a deterministic inventory operation, not a device-write capability.
+Only reviewed NetBox read tools supply untrusted data. The backend normalizes,
+validates, classifies conflicts, and creates only rows from an owner-bound,
+expiring preview. It never connects to or changes a network device.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+from dataclasses import dataclass
+from typing import Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, ValidationError
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.schemas import DeviceCreate
+from app.audit.service import AuditService
+from app.capabilities.registry import Capability
+from app.core.enums import AuditEventType, RiskLevel
+from app.core.errors import ErrorCode, NetcomplyError, ValidationFailedError
+from app.integrations.mcp_client import invoke_tool
+from app.integrations.mcp_service import McpIntegrationService
+from app.models.inventory import Device
+
+NETBOX_SERVER = "netbox"
+NETBOX_IMPORT_CAPABILITY = "netbox.inventory_import"
+NETBOX_IMPORT_CONFIRM_CAPABILITY = "netbox.inventory_import_confirm"
+IMPORT_PREVIEW_TTL_MINUTES = 30
+IMPORT_MAX_CANDIDATES = 100
+
+
+class NetboxImportParams(BaseModel):
+    """Only a device-kind filter is accepted from interpreted intent."""
+
+    model_config = ConfigDict(extra="forbid")
+    device_kind: Literal["switch"] = "switch"
+
+
+class NetboxImportConfirmParams(BaseModel):
+    """Confirmation is bound to a server-generated preview, never a client list."""
+
+    model_config = ConfigDict(extra="forbid")
+    preview_id: UUID
+
+
+NETBOX_IMPORT_CAPABILITY_DEFINITION = Capability(
+    name=NETBOX_IMPORT_CAPABILITY,
+    version="1.0",
+    description=(
+        "Preview importing switches from the registered NetBox MCP server. "
+        "Use for requests to list, synchronize, or add NetBox switches to local inventory. "
+        "This reads NetBox only; it never connects to network devices. New devices have no "
+        "credential profile until an administrator assigns one."
+    ),
+    operation_type="observe",
+    access="read",
+    risk=RiskLevel.LOW,
+    permission="device.create",
+    parameters_model=NetboxImportParams,
+    approval_required=False,
+    supported_platforms=frozenset(),
+)
+
+NETBOX_IMPORT_CONFIRM_CAPABILITY_DEFINITION = Capability(
+    name=NETBOX_IMPORT_CONFIRM_CAPABILITY,
+    version="1.0",
+    description=(
+        "Import the new switches in a current NetBox inventory preview. "
+        "Use only when the user explicitly confirms a preview. Requires its exact preview_id. "
+        "Creates local inventory records only; never contacts or configures network devices."
+    ),
+    operation_type="observe",
+    access="read",
+    risk=RiskLevel.LOW,
+    permission="device.create",
+    parameters_model=NetboxImportConfirmParams,
+    approval_required=False,
+    supported_platforms=frozenset(),
+)
+
+
+@dataclass(frozen=True)
+class ImportRead:
+    server: Any
+    tool: Any
+    arguments: dict[str, Any]
+    result: dict[str, Any]
+
+
+def import_capabilities() -> tuple[Capability, Capability]:
+    return NETBOX_IMPORT_CAPABILITY_DEFINITION, NETBOX_IMPORT_CONFIRM_CAPABILITY_DEFINITION
+
+
+def _text(value: Any, *, limit: int = 253) -> str | None:
+    if isinstance(value, str):
+        return value.strip()[:limit] or None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(value)[:limit]
+    if isinstance(value, dict):
+        for key in ("name", "label", "value", "slug", "display"):
+            if key in value:
+                return _text(value[key], limit=limit)
+    return None
+
+
+def _record(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _pick(row: dict[str, Any], *keys: str) -> Any:
+    for key in keys:
+        if row.get(key) not in (None, ""):
+            return row[key]
+    return None
+
+
+def _management_ip(row: dict[str, Any]) -> str | None:
+    raw = _pick(row, "management_ip", "primary_ip", "primary_ip4", "primary_ip6", "ip_address")
+    if isinstance(raw, dict):
+        raw = _pick(raw, "address", "ip", "name")
+    if not isinstance(raw, str):
+        return None
+    try:
+        interface = ipaddress.ip_interface(raw.strip())
+    except ValueError:
+        return None
+    return str(interface.ip)
+
+
+def _device_rows(structured: Any) -> list[dict[str, Any]] | None:
+    if isinstance(structured, list):
+        return [row for row in structured if isinstance(row, dict)]
+    if not isinstance(structured, dict):
+        return None
+    for key in ("devices", "results", "items"):
+        value = structured.get(key)
+        if isinstance(value, list):
+            return [row for row in value if isinstance(row, dict)]
+    # A detailed single-device response is also valid source evidence.
+    for key in ("device", "result"):
+        if isinstance(structured.get(key), dict):
+            return [structured[key]]
+    if _pick(structured, "name", "hostname"):
+        return [structured]
+    return None
+
+
+def _complete_record(row: dict[str, Any]) -> bool:
+    return _management_ip(row) is not None and _pick(row, "platform", "device_type") is not None
+
+
+def _switch_record(row: dict[str, Any]) -> bool:
+    """Require affirmative switch evidence; never infer it from a hostname."""
+    kind = (_text(_pick(row, "device_kind", "kind")) or "").lower()
+    if kind == "switch":
+        return True
+    role = (_text(_pick(row, "role", "device_role")) or "").lower().replace("-", "_")
+    return "switch" in role or role in {"access", "distribution", "core"}
+
+
+def _mapping(row: dict[str, Any]) -> DeviceCreate:
+    """Strict allow-listed mapping: unknown vendors/platforms are not guessed."""
+    name = _text(_pick(row, "name", "hostname"))
+    ip = _management_ip(row)
+    if not name or not ip:
+        raise ValueError("A hostname and primary management IP are required.")
+    device_type = _text(_pick(row, "device_type", "type")) or ""
+    model = _text(_pick(row, "model", "model_name"), limit=128)
+    if not model and isinstance(row.get("device_type"), dict):
+        model = _text(_pick(row["device_type"], "model", "display"), limit=128)
+    manufacturer = (_text(_pick(row, "manufacturer", "vendor")) or "").lower()
+    if not manufacturer and isinstance(row.get("device_type"), dict):
+        manufacturer = (_text(row["device_type"].get("manufacturer")) or "").lower()
+    platform = (_text(row.get("platform")) or "").lower().replace(" ", "").replace("-", "")
+    search = " ".join((manufacturer, platform, device_type.lower(), (model or "").lower()))
+    if any(term in search for term in ("fortinet", "fortigate", "fortios")):
+        vendor, normalized_platform = "fortinet", "fortios"
+    elif any(term in search for term in ("cisco", "iosxe", "ios_xe", "catalyst")):
+        vendor = "cisco"
+        normalized_platform = (
+            "ios" if platform in {"ios", "ciscoios"} or "ciscoios" in search else "iosxe"
+        )
+    else:
+        raise ValueError(
+            "Only supported Cisco IOS/IOS-XE and Fortinet FortiOS devices can be imported."
+        )
+    source_role = _text(_pick(row, "role", "device_role"), limit=32)
+    normalized_role = (source_role or "").lower().replace("-", "_").replace(" ", "_")
+    role_aliases = {"dist": "distribution", "distribution_switch": "distribution"}
+    role = role_aliases.get(normalized_role, normalized_role)
+    if role not in {"access", "core", "distribution", "edge", "out_of_band"}:
+        role = None
+    site = _text(row.get("site"), limit=64)
+    return DeviceCreate(
+        hostname=name,
+        management_ip=ip,
+        vendor=vendor,
+        platform=normalized_platform,
+        device_type="switch",
+        role=role,
+        site={"name": site, "create": True} if site else None,
+        location=_text(_pick(row, "location", "rack"), limit=256),
+        tags=["netbox-import"],
+        transport={"type": "https", "port": 443}
+        if vendor == "fortinet"
+        else {"type": "ssh", "port": 22},
+        credential_profile_id=None,
+        enabled=True,
+    )
+
+
+def _source_id(row: dict[str, Any], fallback: str) -> str:
+    value = _text(_pick(row, "id", "device_id", "pk"), limit=64)
+    return value or fallback
+
+
+def normalize_candidates(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return switch records with enough evidence to attempt strict mapping."""
+    selected: list[dict[str, Any]] = []
+    for row in rows:
+        if _switch_record(row) and _text(_pick(row, "name", "hostname")):
+            selected.append(row)
+    return selected
+
+
+async def preview_inventory(session: AsyncSession, actor) -> dict[str, Any]:
+    """Fetch reviewed NetBox reads, classify every candidate, but change no inventory."""
+    actor.require("mcp.invoke")
+    actor.require("device.create")
+    integrations = McpIntegrationService(session)
+    server = await integrations.by_name_for_user(NETBOX_SERVER, actor)
+    if not server.enabled:
+        raise NetcomplyError(
+            "The NetBox MCP server is disabled.",
+            code=ErrorCode.MCP_SERVER_DISABLED,
+            http_status=409,
+        )
+    _, tools = await integrations.authorized_descriptors(actor, server.id)
+    descriptors = {tool.name: tool for tool in tools}
+    list_tool = descriptors.get("netbox_device_by_role")
+    detail_tool = descriptors.get("netbox_device_full")
+    if list_tool is None:
+        raise ValidationFailedError(
+            "The reviewed netbox_device_by_role tool is required for inventory import."
+        )
+    arguments = _tool_arguments(list_tool, "switch")
+    result = await invoke_tool(server, list_tool, arguments)
+    await _audit_mcp_read(session, actor, server.id, list_tool.name, result["success"])
+    if not result["success"]:
+        raise ValidationFailedError(
+            "NetBox did not return a switch inventory. No devices were added."
+        )
+    structured = (result.get("data") or {}).get("structured")
+    rows = _device_rows(structured)
+    if rows is None:
+        raise ValidationFailedError(
+            "NetBox returned an unrecognized device-list shape. No devices were added."
+        )
+    candidates = normalize_candidates(rows)
+    if len(candidates) > IMPORT_MAX_CANDIDATES:
+        raise ValidationFailedError(
+            f"The preview has more than {IMPORT_MAX_CANDIDATES} switches; "
+            "narrow the NetBox inventory first."
+        )
+    existing = list((await session.execute(select(Device))).scalars().all())
+    by_name = {row.hostname.casefold(): row for row in existing}
+    by_ip = {str(row.management_ip): row for row in existing}
+    candidates_out: list[dict[str, Any]] = []
+    batch_by_name: dict[str, str] = {}
+    batch_by_ip: dict[str, str] = {}
+    for row in candidates:
+        name = _text(_pick(row, "name", "hostname")) or "unnamed"
+        source_id = _source_id(row, name)
+        try:
+            if not _complete_record(row):
+                if detail_tool is None:
+                    raise ValueError(
+                        "Incomplete NetBox record and no reviewed netbox_device_full tool."
+                    )
+                detail = await _read_detail(server, detail_tool, row)
+                await _audit_mcp_read(
+                    session, actor, server.id, detail_tool.name, detail["success"]
+                )
+                if not detail["success"]:
+                    raise ValueError("NetBox device details were unavailable.")
+                detail_rows = _device_rows((detail.get("data") or {}).get("structured"))
+                if not detail_rows:
+                    raise ValueError("NetBox device details have an unrecognized shape.")
+                detail_row = detail_rows[0]
+                detail_name = _text(_pick(detail_row, "name", "hostname"))
+                if detail_name is None or detail_name.casefold() != name.casefold():
+                    raise ValueError("NetBox details did not match the requested switch.")
+                row = {
+                    **row,
+                    **{key: value for key, value in detail_row.items() if value is not None},
+                }
+            payload = _mapping(row)
+            ip = str(payload.management_ip)
+            same_name = by_name.get(payload.hostname.casefold())
+            same_ip = by_ip.get(ip)
+            if same_name and str(same_name.management_ip) == ip:
+                status, reason = "existing", "Already in Netcomply; no changes made."
+            else:
+                conflicts = []
+                if same_name:
+                    conflicts.append(f"Hostname belongs to {same_name.management_ip}.")
+                if same_ip:
+                    conflicts.append(f"Management IP belongs to {same_ip.hostname}.")
+                if payload.hostname.casefold() in batch_by_name:
+                    conflicts.append(
+                        "Hostname duplicates NetBox record "
+                        f"{batch_by_name[payload.hostname.casefold()]}."
+                    )
+                if ip in batch_by_ip:
+                    conflicts.append(f"Management IP duplicates NetBox record {batch_by_ip[ip]}.")
+                if conflicts:
+                    status, reason = "conflict", " ".join(conflicts)
+                else:
+                    status, reason = "new", "Ready to import without a credential profile."
+                    batch_by_name[payload.hostname.casefold()] = source_id
+                    batch_by_ip[ip] = source_id
+            item = {
+                "source_id": source_id,
+                "hostname": payload.hostname,
+                "management_ip": ip,
+                "vendor": payload.vendor,
+                "platform": payload.platform,
+                "device_type": payload.device_type,
+                "role": payload.role,
+                "site": payload.site.name if payload.site else None,
+                "status": status,
+                "reason": reason,
+            }
+            if status == "new":
+                item["device"] = payload.model_dump(mode="json")
+        except (ValueError, ValidationError, NetcomplyError) as exc:
+            item = {
+                "source_id": source_id,
+                "hostname": name,
+                "management_ip": _management_ip(row),
+                "status": "unsupported",
+                "reason": str(exc)[:400],
+            }
+        candidates_out.append(item)
+    new_count = sum(row["status"] == "new" for row in candidates_out)
+    return {
+        "source": {"server_id": str(server.id), "server_name": server.name, "tool": list_tool.name},
+        "total_remote_devices": len(rows),
+        "total_switches": len(candidates_out),
+        "new_count": new_count,
+        "existing_count": sum(row["status"] == "existing" for row in candidates_out),
+        "conflict_count": sum(row["status"] == "conflict" for row in candidates_out),
+        "unsupported_count": sum(row["status"] == "unsupported" for row in candidates_out),
+        "credential_profile_assigned": False,
+        "device_connections_attempted": False,
+        "candidates": candidates_out,
+    }
+
+
+def _tool_arguments(tool, role: str) -> dict[str, Any]:
+    properties = tool.input_schema.get("properties", {})
+    required = tool.input_schema.get("required", [])
+    if not required:
+        return {}
+    if len(required) != 1:
+        raise ValidationFailedError(
+            "The NetBox role-list tool schema is not supported for automatic import."
+        )
+    key = required[0]
+    if properties.get(key, {}).get("type") != "string" or not re.search(r"role|type|kind", key):
+        raise ValidationFailedError("The NetBox role-list tool requires unsupported arguments.")
+    return {key: role}
+
+
+async def _read_detail(server, tool, row: dict[str, Any]) -> dict[str, Any]:
+    properties = tool.input_schema.get("properties", {})
+    required = tool.input_schema.get("required", [])
+    if len(required) != 1:
+        raise ValueError("The NetBox detail tool requires unsupported arguments.")
+    key = required[0]
+    spec = properties.get(key, {})
+    raw = (
+        _pick(row, "id", "pk")
+        if spec.get("type") == "integer"
+        else _pick(row, "name", "hostname", "id")
+    )
+    if spec.get("type") == "integer":
+        if isinstance(raw, bool) or not isinstance(raw, int):
+            raise ValueError(
+                "NetBox did not provide the numeric device identifier needed for details."
+            )
+        value: Any = raw
+    elif spec.get("type") == "string" and isinstance(raw, (str, int)):
+        value = str(raw)
+    else:
+        raise ValueError("The NetBox detail tool has an unsupported device identifier.")
+    return await invoke_tool(server, tool, {key: value})
+
+
+async def _audit_mcp_read(session, actor, server_id, tool, success: bool) -> None:
+    await AuditService(session).record(
+        AuditEventType.MCP_TOOL_CALLED,
+        actor_user_id=actor.id,
+        metadata={
+            "server_id": str(server_id),
+            "tool": tool,
+            "status": "SUCCESS" if success else "FAILED",
+        },
+    )
+
+
+def public_preview(preview: dict[str, Any]) -> dict[str, Any]:
+    """Never expose the internal create payload or preview ownership binding."""
+    return {
+        key: (
+            [{k: v for k, v in item.items() if k != "device"} for item in value]
+            if key == "candidates"
+            else value
+        )
+        for key, value in preview.items()
+        if key not in {"owner_user_id", "consumed_at"}
+    }
+
+
+def import_summary(preview: dict[str, Any], *, confirmed: bool = False) -> str:
+    if confirmed:
+        return (
+            f"Imported {preview.get('created_count', 0)} switches from NetBox; "
+            f"{preview.get('skipped_count', 0)} skipped, {preview.get('failed_count', 0)} failed. "
+            "No credentials were assigned and no device connections were attempted. "
+            "Existing devices and skipped records were not modified. "
+            "Review the result for per-row outcomes."
+        )
+    return (
+        f"NetBox preview: {preview['new_count']} new switches, "
+        f"{preview['existing_count']} existing, {preview['conflict_count']} conflicts, "
+        f"{preview['unsupported_count']} unsupported. No devices have been added yet.\n\n"
+        "Review the result, then reply **Confirm NetBox import** to add only the new switches. "
+        "Credentials will remain unassigned."
+    )

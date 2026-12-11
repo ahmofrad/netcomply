@@ -565,10 +565,18 @@ export const api = {
   getDevice: (id: string) => request<Device>(`/api/v1/devices/${id}`),
   createDevice: (payload: DeviceCreatePayload) =>
     request<Device>(`/api/v1/devices`, { method: "POST", body: JSON.stringify(payload) }),
+  previewNetboxImport: () =>
+    request<Task>("/api/v1/devices/netbox-import/preview", { method: "POST" }),
+  confirmNetboxImport: (preview_id: string) =>
+    request<Task>("/api/v1/devices/netbox-import/confirm", {
+      method: "POST", body: JSON.stringify({ preview_id }),
+    }),
   updateDevice: (id: string, payload: Partial<DeviceCreatePayload>) =>
     request<Device>(`/api/v1/devices/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
   testDevice: (id: string) =>
     request<Task>(`/api/v1/devices/${id}/test`, { method: "POST" }),
+  deleteDevice: (id: string) =>
+    request<void>(`/api/v1/devices/${id}`, { method: "DELETE" }),
   listHostKeys: (id: string) => request<HostKey[]>(`/api/v1/devices/${id}/host-keys`),
   resetHostKeys: (id: string) =>
     request<void>(`/api/v1/devices/${id}/host-keys/reset`, { method: "POST" }),

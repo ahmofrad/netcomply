@@ -1,0 +1,473 @@
+"""NetBox MCP inventory import acceptance tests; no device connections occur."""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+from sqlalchemy import delete, select
+
+from app.core.auth import CurrentUser
+from app.database.session import get_sessionmaker
+from app.models.inventory import Device
+from app.models.mcp import McpGroup, McpGroupMember, McpServer, McpServerGroupGrant
+from app.models.netbox_import import NetboxImportPreview
+from app.models.rbac import User
+
+
+def _tool(name, schema_hash, properties, required):
+    return SimpleNamespace(
+        name=name,
+        schema_hash=schema_hash,
+        input_schema={"type": "object", "properties": properties, "required": required},
+    )
+
+
+async def _wait(client, task_id):
+    for _ in range(120):
+        task = (await client.get(f"/api/v1/tasks/{task_id}")).json()
+        if task["status"] in {"SUCCESS", "PARTIAL", "FAILED"}:
+            results = (await client.get(f"/api/v1/tasks/{task_id}/results")).json()["items"]
+            if results:
+                return task
+        await asyncio.sleep(0.05)
+    raise AssertionError(task)
+
+
+async def _netbox(client, monkeypatch, rows):
+    response = await client.post(
+        "/api/v1/mcp-servers",
+        json={
+            "name": "netbox",
+            "url": "https://netbox.invalid/mcp",
+            "enabled": True,
+            "verify_tls": True,
+            "allowed_tools": ["netbox_device_by_role", "netbox_device_full"],
+        },
+    )
+    assert response.status_code in {201, 422}, response.text
+    async with get_sessionmaker()() as session:
+        server = (
+            await session.execute(select(McpServer).where(McpServer.name == "netbox"))
+        ).scalar_one()
+        everyone = (
+            await session.execute(select(McpGroup).where(McpGroup.name == "everyone"))
+        ).scalar_one()
+        admin = (await session.execute(select(User).where(User.username == "admin"))).scalar_one()
+        await session.merge(McpGroupMember(group_id=everyone.id, user_id=admin.id))
+        await session.merge(McpServerGroupGrant(server_id=server.id, group_id=everyone.id))
+        await session.commit()
+    tools = [
+        _tool("netbox_device_by_role", "a" * 64, {"role": {"type": "string"}}, ["role"]),
+        _tool("netbox_device_full", "b" * 64, {"identifier": {"type": "string"}}, ["identifier"]),
+    ]
+    monkeypatch.setattr(
+        "app.integrations.mcp_service.discover_tools", AsyncMock(return_value=tools)
+    )
+    calls = []
+
+    async def invoke(server, tool, arguments):
+        calls.append((tool.name, arguments))
+        if tool.name == "netbox_device_by_role":
+            # Summary rows may deliberately omit details needed for import.
+            structured = {
+                "devices": [
+                    {key: value for key, value in row.items() if key != "primary_ip4"}
+                    if row.get("needs_detail")
+                    else row
+                    for row in rows
+                ]
+            }
+        else:
+            row = next(row for row in rows if row["name"] == arguments["identifier"])
+            structured = {"device": {**row, "platform": None}}
+        return {"success": True, "data": {"structured": structured}}
+
+    monkeypatch.setattr("app.inventory.netbox_import.invoke_tool", invoke)
+    return calls
+
+
+async def test_chat_preview_confirm_imports_without_credentials_or_device_access(
+    client, monkeypatch
+):
+    rows = [
+        {
+            "id": 42,
+            "name": "NB-SW-01",
+            "primary_ip4": {"address": "10.250.1.10/24"},
+            "device_type": {"model": "C9200", "manufacturer": {"name": "Cisco"}},
+            "platform": {"slug": "iosxe"},
+            "role": {"slug": "access-switch"},
+            "site": {"name": "NetBox Lab"},
+        },
+        {
+            "id": 43,
+            "needs_detail": True,
+            "primary_ip4": {"address": "10.250.1.11/24"},
+            "name": "NB-SW-02",
+            "role": {"slug": "access-switch"},
+            "device_type": {"model": "C9200", "manufacturer": {"name": "Cisco"}},
+            "platform": {"slug": "iosxe"},
+        },
+    ]
+    calls = await _netbox(client, monkeypatch, rows)
+    chat = (await client.post("/api/v1/chat/sessions")).json()
+    created = await client.post(
+        f"/api/v1/chat/sessions/{chat['id']}/messages",
+        json={"content": "Import switches from NetBox"},
+    )
+    assert created.status_code == 201, created.text
+    task = await _wait(client, created.json()["task"]["id"])
+    assert task["status"] == "SUCCESS", task
+    results = (await client.get(f"/api/v1/tasks/{task['id']}/results")).json()["items"]
+    preview = results[0]["data"]
+    assert preview["new_count"] == 2
+    assert preview["credential_profile_assigned"] is False
+    assert preview["device_connections_attempted"] is False
+    assert "owner_user_id" not in preview
+    assert all("device" not in item for item in preview["candidates"])
+    assert calls[0] == ("netbox_device_by_role", {"role": "switch"})
+    assert calls[1][0] == "netbox_device_full"
+    assert (await client.get("/api/v1/devices?search=NB-SW")).json()["page"]["total"] == 0
+
+    confirmed = await client.post(
+        f"/api/v1/chat/sessions/{chat['id']}/messages",
+        json={"content": "Confirm NetBox import"},
+    )
+    confirm_task = await _wait(client, confirmed.json()["task"]["id"])
+    assert confirm_task["status"] == "SUCCESS", confirm_task
+    devices = (await client.get("/api/v1/devices?search=NB-SW")).json()
+    assert devices["page"]["total"] == 2
+    async with get_sessionmaker()() as session:
+        imported = list(
+            (await session.execute(select(Device).where(Device.hostname.like("NB-SW-%")))).scalars()
+        )
+        assert len(imported) == 2
+        assert all(device.credential_profile_id is None for device in imported)
+        assert all(device.connectivity_status == "UNKNOWN" for device in imported)
+        assert all(device.last_seen_at is None for device in imported)
+        preview_record = await session.get(NetboxImportPreview, uuid.UUID(preview["preview_id"]))
+        assert preview_record.consumed_at is not None
+    replay = await client.post(
+        "/api/v1/devices/netbox-import/confirm", json={"preview_id": preview["preview_id"]}
+    )
+    replay_task = await _wait(client, replay.json()["id"])
+    assert replay_task["error_code"] == "TASK_STATE_CONFLICT"
+    assert (await client.get("/api/v1/devices?search=NB-SW")).json()["page"]["total"] == 2
+
+
+async def test_preview_conflicts_and_expiry_never_overwrite_inventory(client, monkeypatch):
+    existing = await client.post(
+        "/api/v1/devices",
+        json={
+            "hostname": "EXISTING-SW",
+            "management_ip": "10.250.2.10",
+            "vendor": "cisco",
+            "platform": "iosxe",
+            "device_type": "switch",
+        },
+    )
+    assert existing.status_code == 201, existing.text
+    rows = [
+        {
+            "id": 50,
+            "name": "EXISTING-SW",
+            "primary_ip4": "10.250.2.99/24",
+            "manufacturer": "Cisco",
+            "platform": "iosxe",
+            "role": "access",
+        },
+        {
+            "id": 51,
+            "name": "EXPIRED-SW",
+            "primary_ip4": "10.250.2.11/24",
+            "manufacturer": "Cisco",
+            "platform": "iosxe",
+            "role": "access",
+        },
+    ]
+    await _netbox(client, monkeypatch, rows)
+    queued = await client.post("/api/v1/devices/netbox-import/preview")
+    assert queued.status_code == 202, queued.text
+    task = await _wait(client, queued.json()["id"])
+    preview = (await client.get(f"/api/v1/tasks/{task['id']}/results")).json()["items"][0]["data"]
+    assert preview["conflict_count"] == 1
+    assert preview["new_count"] == 1
+    async with get_sessionmaker()() as session:
+        preview_record = await session.get(NetboxImportPreview, uuid.UUID(preview["preview_id"]))
+        preview_record.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.commit()
+    confirmed = await client.post(
+        "/api/v1/devices/netbox-import/confirm", json={"preview_id": preview["preview_id"]}
+    )
+    expired = await _wait(client, confirmed.json()["id"])
+    assert expired["status"] == "FAILED"
+    assert expired["error_code"] == "TASK_STATE_CONFLICT"
+    assert (await client.get("/api/v1/devices?search=EXPIRED-SW")).json()["page"]["total"] == 0
+    original = (await client.get(f"/api/v1/devices/{existing.json()['id']}")).json()
+    assert original["management_ip"] == "10.250.2.10"
+
+
+async def test_chat_import_requires_inventory_create_permission(client, monkeypatch):
+    from app.core.auth import hash_password
+    from app.models.rbac import User
+
+    username = f"netbox-viewer-{uuid.uuid4().hex[:6]}"
+    async with get_sessionmaker()() as session:
+        session.add(
+            User(
+                username=username,
+                password_hash=hash_password("viewer-password"),
+                display_name="Viewer",
+            )
+        )
+        await session.commit()
+        user = (await session.execute(select(User).where(User.username == username))).scalar_one()
+        from app.models.rbac import Role, UserRole
+
+        role = (await session.execute(select(Role).where(Role.name == "viewer"))).scalar_one()
+        session.add(UserRole(user_id=user.id, role_id=role.id))
+        await session.commit()
+    token = (
+        await client.post(
+            "/api/v1/auth/login", json={"username": username, "password": "viewer-password"}
+        )
+    ).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    assert (
+        await client.post("/api/v1/devices/netbox-import/preview", headers=headers)
+    ).status_code == 403
+    chat = await client.post("/api/v1/chat/sessions", headers=headers)
+    assert chat.status_code == 403
+
+
+async def test_preview_owner_and_execution_permissions_are_enforced(client, monkeypatch):
+    await _netbox(
+        client,
+        monkeypatch,
+        [
+            {
+                "id": 70,
+                "name": "OWNER-SW",
+                "primary_ip4": "10.250.4.10/24",
+                "manufacturer": "Cisco",
+                "platform": "iosxe",
+                "role": "access",
+            }
+        ],
+    )
+    other = await client.post(
+        "/api/v1/users",
+        json={
+            "username": "other-netbox-admin",
+            "password": "other-password",
+            "roles": ["admin"],
+        },
+    )
+    assert other.status_code == 201, other.text
+    other_token = (
+        await client.post(
+            "/api/v1/auth/login",
+            json={"username": "other-netbox-admin", "password": "other-password"},
+        )
+    ).json()["access_token"]
+    other_headers = {"Authorization": f"Bearer {other_token}"}
+    queued = await client.post("/api/v1/devices/netbox-import/preview")
+    preview_task = await _wait(client, queued.json()["id"])
+    preview = (await client.get(f"/api/v1/tasks/{preview_task['id']}/results")).json()["items"][0][
+        "data"
+    ]
+    denied = await client.post(
+        "/api/v1/devices/netbox-import/confirm",
+        headers=other_headers,
+        json={"preview_id": preview["preview_id"]},
+    )
+    denied_task = await _wait(client, denied.json()["id"])
+    assert denied_task["status"] == "FAILED"
+    assert denied_task["error_code"] == "PERMISSION_DENIED"
+    assert (await client.get("/api/v1/devices?search=OWNER-SW")).json()["page"]["total"] == 0
+
+    from app.execution.runner import get_runner
+    from app.inventory.netbox_import_tasks import create_netbox_import_task
+    from app.models.rbac import Permission, RolePermission
+
+    async with get_sessionmaker()() as session:
+        admin = (await session.execute(select(User).where(User.username == "admin"))).scalar_one()
+        permission = (
+            await session.execute(select(Permission).where(Permission.name == "device.create"))
+        ).scalar_one()
+        task = await create_netbox_import_task(
+            session,
+            get_runner(),
+            CurrentUser(admin, {"device.create", "mcp.invoke", "mcp.use"}),
+            preview_id=uuid.UUID(preview["preview_id"]),
+        )
+        await session.execute(
+            delete(RolePermission).where(RolePermission.permission_id == permission.id)
+        )
+        await session.commit()
+    revoked_task = await _wait(client, task.id)
+    assert revoked_task["status"] == "FAILED"
+    assert revoked_task["error_code"] == "PERMISSION_DENIED"
+    assert (await client.get("/api/v1/devices?search=OWNER-SW")).json()["page"]["total"] == 0
+
+
+async def test_duplicate_netbox_hostnames_and_ips_are_not_imported(client, monkeypatch):
+    rows = [
+        {
+            "id": 80,
+            "name": "BATCH-SW",
+            "primary_ip4": "10.250.5.10/24",
+            "manufacturer": "Cisco",
+            "platform": "iosxe",
+            "role": "access",
+        },
+        {
+            "id": 81,
+            "name": "batch-sw",
+            "primary_ip4": "10.250.5.11/24",
+            "manufacturer": "Cisco",
+            "platform": "iosxe",
+            "role": "access",
+        },
+        {
+            "id": 82,
+            "name": "BATCH-SW-03",
+            "primary_ip4": "10.250.5.10/24",
+            "manufacturer": "Cisco",
+            "platform": "iosxe",
+            "role": "access",
+        },
+    ]
+    await _netbox(client, monkeypatch, rows)
+    queued = await client.post("/api/v1/devices/netbox-import/preview")
+    task = await _wait(client, queued.json()["id"])
+    preview = (await client.get(f"/api/v1/tasks/{task['id']}/results")).json()["items"][0]["data"]
+    assert preview["new_count"] == 1
+    assert preview["conflict_count"] == 2
+    assert all("duplicates NetBox record" in row["reason"] for row in preview["candidates"][1:])
+    stale = await client.post(
+        "/api/v1/devices",
+        json={
+            "hostname": "BATCH-SW-NEW",
+            "management_ip": "10.250.5.10",
+            "vendor": "cisco",
+            "platform": "iosxe",
+            "device_type": "switch",
+        },
+    )
+    assert stale.status_code == 201, stale.text
+    confirmed = await client.post(
+        "/api/v1/devices/netbox-import/confirm", json={"preview_id": preview["preview_id"]}
+    )
+    confirmation = await _wait(client, confirmed.json()["id"])
+    assert confirmation["status"] == "SUCCESS"
+    result = (await client.get(f"/api/v1/tasks/{confirmation['id']}/results")).json()["items"][0]
+    assert result["status"] == "SUCCESS"
+    assert result["data"]["created_count"] == 0
+    assert result["data"]["skipped_count"] == 1
+    devices = (await client.get("/api/v1/devices?search=BATCH-SW")).json()
+    assert devices["page"]["total"] == 1
+    assert devices["items"][0]["hostname"] == "BATCH-SW-NEW"
+
+
+async def test_scheduled_collection_skips_credential_less_devices(client):
+    device = await client.post(
+        "/api/v1/devices",
+        json={
+            "hostname": "NO-CREDENTIALS-SW",
+            "management_ip": "10.250.6.10",
+            "vendor": "cisco",
+            "platform": "iosxe",
+            "device_type": "switch",
+        },
+    )
+    assert device.status_code == 201
+    from app.inventory.collector import StateCollector
+
+    async with get_sessionmaker()() as session:
+        collect = AsyncMock(return_value=False)
+        collector = StateCollector(session)
+        collector._collect_device = collect
+        run = await collector.collect_all(trigger="scheduled")
+        hostnames = [call.args[0].hostname for call in collect.await_args_list]
+        assert "NO-CREDENTIALS-SW" not in hostnames
+        assert run.devices_total == len(hostnames)
+
+
+async def test_per_row_create_failure_reports_partial_and_preserves_created_rows(
+    client, monkeypatch
+):
+    from app.core.errors import ValidationFailedError
+    from app.inventory.netbox_import_tasks import _confirm_preview
+    from app.inventory.service import InventoryService
+
+    async with get_sessionmaker()() as session:
+        admin = (await session.execute(select(User).where(User.username == "admin"))).scalar_one()
+        server = (
+            await session.execute(select(McpServer).where(McpServer.name == "netbox"))
+        ).scalar_one()
+        preview_id = uuid.uuid4()
+        rows = [
+            {
+                "source_id": str(index),
+                "hostname": hostname,
+                "management_ip": ip,
+                "status": "new",
+                "reason": "Ready to import without a credential profile.",
+                "device": {
+                    "hostname": hostname,
+                    "management_ip": ip,
+                    "vendor": "cisco",
+                    "platform": "iosxe",
+                    "device_type": "switch",
+                    "credential_profile_id": None,
+                },
+            }
+            for index, (hostname, ip) in enumerate(
+                [("PARTIAL-OK", "10.250.7.10"), ("PARTIAL-FAIL", "10.250.7.11")]
+            )
+        ]
+        session.add(
+            NetboxImportPreview(
+                id=preview_id,
+                owner_user_id=admin.id,
+                source_server_id=server.id,
+                source_tool="netbox_device_by_role",
+                candidates_json=rows,
+                expires_at=datetime.now(UTC) + timedelta(minutes=30),
+                created_at=datetime.now(UTC),
+            )
+        )
+        await session.commit()
+        original = InventoryService.create_device
+
+        async def create_one(self, data):
+            if data["hostname"] == "PARTIAL-FAIL":
+                raise ValidationFailedError("Simulated inventory create rejection.")
+            return await original(self, data)
+
+        monkeypatch.setattr(InventoryService, "create_device", create_one)
+        _, result = await _confirm_preview(
+            session, CurrentUser(admin, {"device.create", "mcp.invoke", "mcp.use"}), preview_id
+        )
+        assert result["status"] == "partial"
+        assert result["created_count"] == 1
+        assert result["failed_count"] == 1
+        assert result["failed"][0]["hostname"] == "PARTIAL-FAIL"
+        assert (
+            await session.execute(select(Device).where(Device.hostname == "PARTIAL-OK"))
+        ).scalar_one()
+
+
+async def test_netbox_server_with_import_history_requires_disable_not_delete(client):
+    async with get_sessionmaker()() as session:
+        server_id = (
+            await session.execute(select(McpServer.id).where(McpServer.name == "netbox"))
+        ).scalar_one()
+    response = await client.delete(f"/api/v1/mcp-servers/{server_id}")
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "MCP_SERVER_HAS_HISTORY"

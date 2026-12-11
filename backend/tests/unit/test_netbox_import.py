@@ -1,0 +1,143 @@
+"""Deterministic NetBox import mapping and request-boundary tests."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from pydantic import ValidationError
+
+from app.inventory.netbox_import import (
+    NetboxImportConfirmParams,
+    NetboxImportParams,
+    _management_ip,
+    _mapping,
+    _switch_record,
+    normalize_candidates,
+    public_preview,
+)
+from app.inventory.netbox_import_tasks import netbox_import_request
+
+
+def test_switch_requires_structured_role_not_hostname():
+    assert _switch_record({"name": "SW-01", "role": {"slug": "access-switch"}})
+    assert not _switch_record({"name": "SW-01", "role": {"slug": "server"}})
+    assert not _switch_record({"name": "core-switch-01"})
+
+
+async def test_real_netbox_string_detail_identifier_uses_hostname(monkeypatch):
+    invoke = AsyncMock(return_value={"success": True, "data": {"structured": {}}})
+    monkeypatch.setattr("app.inventory.netbox_import.invoke_tool", invoke)
+    from app.inventory.netbox_import import _read_detail
+
+    tool = SimpleNamespace(
+        input_schema={
+            "type": "object",
+            "properties": {"identifier": {"type": "string"}},
+            "required": ["identifier"],
+        }
+    )
+    await _read_detail(SimpleNamespace(), tool, {"id": 10852, "name": "Ahvaz-SW"})
+    invoke.assert_awaited_once()
+    assert invoke.await_args.args[2] == {"identifier": "Ahvaz-SW"}
+
+
+def test_primary_ip_prefix_is_removed_and_invalid_addresses_fail():
+    assert _management_ip({"primary_ip4": {"address": "10.20.30.40/24"}}) == "10.20.30.40"
+    assert _management_ip({"primary_ip": "not-an-address"}) is None
+
+
+def test_cisco_netbox_record_maps_without_credentials():
+    payload = _mapping(
+        {
+            "id": 42,
+            "name": "SW-HQ-02",
+            "primary_ip4": {"address": "10.20.30.40/24"},
+            "device_type": {
+                "model": "C9200L-24P-4G",
+                "manufacturer": {"name": "Cisco"},
+            },
+            "platform": {"slug": "iosxe"},
+            "role": {"slug": "distribution"},
+            "site": {"name": "HQ"},
+        }
+    )
+    assert payload.vendor == "cisco"
+    assert payload.platform == "iosxe"
+    assert payload.role == "distribution"
+    assert payload.credential_profile_id is None
+    assert payload.tags == ["netbox-import"]
+
+
+def test_unknown_role_does_not_create_a_risk_classification():
+    payload = _mapping(
+        {
+            "name": "SW-HQ-02",
+            "primary_ip4": "10.20.30.40/24",
+            "manufacturer": "Cisco",
+            "platform": "ios",
+            "role": "top-of-rack",
+        }
+    )
+    assert payload.role is None
+    assert payload.platform == "ios"
+
+
+def test_unsupported_platform_is_not_guessed():
+    with pytest.raises(ValueError, match="Only supported"):
+        _mapping(
+            {
+                "name": "SW-HQ-02",
+                "primary_ip4": "10.20.30.40/24",
+                "manufacturer": "Juniper",
+                "platform": "junos",
+            }
+        )
+
+
+def test_duplicate_switch_names_remain_visible_for_conflict_classification():
+    rows = [
+        {"name": "SW-HQ-01", "role": "access"},
+        {"name": "sw-hq-01", "role": "access"},
+    ]
+    assert len(normalize_candidates(rows)) == 2
+
+
+def test_public_preview_excludes_owner_and_consumption_binding():
+    preview = public_preview(
+        {
+            "preview_id": "p",
+            "owner_user_id": "private",
+            "consumed_at": "private",
+            "expires_at": "public",
+            "candidates": [{"hostname": "SW-01", "device": {"hostname": "private"}}],
+        }
+    )
+    assert "owner_user_id" not in preview
+    assert "consumed_at" not in preview
+    assert preview["expires_at"] == "public"
+    assert preview["candidates"] == [{"hostname": "SW-01"}]
+
+
+def test_intent_params_forbid_arbitrary_records_and_credentials():
+    with pytest.raises(ValidationError):
+        NetboxImportParams.model_validate({"device_kind": "switch", "devices": []})
+    with pytest.raises(ValidationError):
+        NetboxImportConfirmParams.model_validate(
+            {"preview_id": "00000000-0000-0000-0000-000000000000", "credential_profile_id": "x"}
+        )
+
+
+@pytest.mark.parametrize(
+    "message,expected",
+    [
+        ("Import switches from NetBox", True),
+        ("Add NetBox switches to devices", True),
+        ("Confirm NetBox import", False),
+        ("List devices from NetBox", None),
+        ("Import switches from another CMDB", None),
+    ],
+)
+def test_explicit_chat_workflow_recognition(message, expected):
+    assert netbox_import_request(message) is expected

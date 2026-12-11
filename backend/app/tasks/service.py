@@ -128,6 +128,36 @@ class TaskService:
         requester_id: uuid.UUID | None = None,
         current_user: CurrentUser | None = None,
     ) -> Task:
+        self.current_user = current_user
+        from app.inventory.netbox_import_tasks import netbox_import_request
+
+        import_request = netbox_import_request(message)
+        if import_request is not None:
+            if current_user is None or not current_user.is_authenticated:
+                raise NetcomplyError(
+                    "Authentication is required for NetBox inventory import.",
+                    code=ErrorCode.PERMISSION_DENIED,
+                    http_status=403,
+                )
+            if import_request is False:
+                from app.inventory.netbox_import_tasks import latest_preview_id
+
+                import_request = await latest_preview_id(self.session, current_user.id)
+                if import_request is None:
+                    raise ValidationFailedError(
+                        "No current NetBox import preview was found. "
+                        "Ask to import switches from NetBox first."
+                    )
+            from app.inventory.netbox_import_tasks import create_netbox_import_task
+
+            return await create_netbox_import_task(
+                self.session,
+                self.runner,
+                current_user,
+                preview_id=import_request,
+                chat_session_id=session_id,
+                original_prompt=message,
+            )
         ai = AIService()
         digest = await self.resolver.inventory_digest()
         context = await self._build_context(session_id) if session_id else []

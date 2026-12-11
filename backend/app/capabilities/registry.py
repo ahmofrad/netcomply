@@ -350,6 +350,21 @@ def register(capability: Capability) -> None:
 
 
 def get(name: str) -> Capability:
+    if name == "external.mcp.invoke":
+        from app.integrations.mcp_intent import EXTERNAL_CAPABILITY
+
+        return EXTERNAL_CAPABILITY
+    if name in {"netbox.inventory_import", "netbox.inventory_import_confirm"}:
+        from app.inventory.netbox_import import (
+            NETBOX_IMPORT_CAPABILITY_DEFINITION,
+            NETBOX_IMPORT_CONFIRM_CAPABILITY_DEFINITION,
+        )
+
+        return (
+            NETBOX_IMPORT_CAPABILITY_DEFINITION
+            if name == "netbox.inventory_import"
+            else NETBOX_IMPORT_CONFIRM_CAPABILITY_DEFINITION
+        )
     try:
         return _REGISTRY[name]
     except KeyError as exc:

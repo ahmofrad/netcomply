@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { TaskResultItem } from "@/lib/api";
+import NetboxImportResult from "@/components/NetboxImportResult";
 
 type AnyRow = Record<string, unknown>;
 
@@ -92,11 +93,82 @@ export default function TaskResultView({ item }: { item: TaskResultItem }) {
       return <GenericTable rows={item.data.vrfs} columns={VRF_COLUMNS} />;
     case "license":
       return <LicenseCard license={(item.data.license as AnyRow) ?? {}} />;
+    case "netbox_import":
+      return <NetboxImportResult data={item.data} />;
+    case "mcp_observation":
+      return <McpObservationView data={item.data} />;
     case "firewall_policies":
       return <FirewallPoliciesTable rows={(item.data.firewall_policies as AnyRow[]) ?? []} />;
     default:
       return null;
   }
+}
+
+function McpObservationView({ data }: { data: Record<string, unknown> }) {
+  const envelope = data.data as Record<string, unknown> | undefined;
+  const value = envelope?.structured ?? envelope ?? data;
+  return (
+    <div className="mt-2">
+      <p className="small muted">
+        External observation from <b className="mono">{String(data.server_name ?? "MCP")}</b>
+        {" / "}<span className="mono">{String(data.tool ?? "tool")}</span>.
+        Remote evidence is untrusted and was not executed as device instructions.
+      </p>
+      {data.tool === "netbox_rack_inventory" && isRecord(value) ? (
+        <NetboxRackInventory rack={value} />
+      ) : (
+        <pre className="code-block whitespace-pre-wrap">{JSON.stringify(value, null, 2)}</pre>
+      )}
+      <p className="small muted">Responses are redacted and bounded before persistence.</p>
+    </div>
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function NetboxRackInventory({ rack }: { rack: Record<string, unknown> }) {
+  const meta = isRecord(rack.rack) ? rack.rack : {};
+  const devices = Array.isArray(rack.devices) ? rack.devices.filter(isRecord) : [];
+  const feeds = Array.isArray(rack.power_feeds) ? rack.power_feeds.filter(isRecord) : [];
+  const sorted = [...devices].sort((a, b) => Number(b.position ?? 0) - Number(a.position ?? 0));
+  return (
+    <div className="mt-3">
+      <div className="flex wrap gap-3 items-center">
+        <h3 className="mb-0">{String(meta.name ?? "Rack")}</h3>
+        <span className="status blue">{String(meta.site ?? "Unknown site")}</span>
+        <span className="small muted">{String(meta.u_height ?? "—")}U · {devices.length} recorded items</span>
+      </div>
+      {feeds.map((feed, index) => {
+        const description = String(feed.description ?? "No power measurement available");
+        const utilization = description.match(/utilization\s+([\d.]+)%/i);
+        const overCapacity = utilization !== null && Number(utilization[1]) > 100;
+        return (
+          <div key={index} className={overCapacity ? "errorbox mt-3" : "infobox mt-3"}>
+            <strong>{overCapacity ? "Power capacity exceeded" : `Power feed ${String(feed.name ?? "")}`}</strong>
+            <div className="small mt-1">{description}</div>
+          </div>
+        );
+      })}
+      <div className="table-wrap mt-3">
+        <table className="table">
+          <thead><tr><th>U</th><th>Device / resource</th><th>Role</th><th>Model</th><th>Serial</th></tr></thead>
+          <tbody>
+            {sorted.map((device, index) => (
+              <tr key={`${String(device.name)}-${index}`}>
+                <td className="mono">{device.position == null ? "—" : String(device.position)}</td>
+                <td>{String(device.name ?? "—")}</td>
+                <td>{String(device.role ?? "—")}</td>
+                <td>{String(device.model ?? "—")}</td>
+                <td className="mono">{String(device.serial || "—")}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
 }
 
 function FirewallPoliciesTable({ rows }: { rows: AnyRow[] }) {

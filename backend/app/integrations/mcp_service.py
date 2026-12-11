@@ -310,10 +310,7 @@ class McpIntegrationService:
         )
 
     async def delete(self, server_id: uuid.UUID, actor) -> None:
-        try:
-            from app.models.netbox_import import NetboxImportPreview
-        except ImportError:  # NetBox import lands in a later commit (0016).
-            NetboxImportPreview = None  # type: ignore[assignment]
+        from app.models.netbox_import import NetboxImportPreview
         from app.models.tasks import TaskTarget
 
         async with lock_mcp_server_lifecycle(self.session, server_id):
@@ -330,15 +327,13 @@ class McpIntegrationService:
                     .limit(1)
                 )
             ).scalar_one_or_none()
-            import_history = None
-            if NetboxImportPreview is not None:
-                import_history = (
-                    await self.session.execute(
-                        select(NetboxImportPreview)
-                        .where(NetboxImportPreview.source_server_id == server_id)
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
+            import_history = (
+                await self.session.execute(
+                    select(NetboxImportPreview)
+                    .where(NetboxImportPreview.source_server_id == server_id)
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
             if history is not None or import_history is not None:
                 raise NetcomplyError(
                     "This server has task history. Disable it instead of deleting history.",

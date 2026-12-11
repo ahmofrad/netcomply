@@ -374,6 +374,26 @@ class TaskRunner:
             if task.status in TERMINAL_TASK_STATES:
                 return
             if task.task_type == TaskType.OBSERVE.value:
+                if any(
+                    action.get("capability")
+                    in {
+                        "netbox.inventory_import",
+                        "netbox.inventory_import_confirm",
+                    }
+                    for action in (task.intent_json or {}).get("actions", [])
+                ):
+                    from app.inventory.netbox_import_tasks import execute_netbox_import_task
+
+                    await execute_netbox_import_task(session, task, self)
+                    return
+                if any(
+                    action.get("capability") == "external.mcp.invoke"
+                    for action in (task.intent_json or {}).get("actions", [])
+                ):
+                    from app.tasks.external_mcp import execute_external_task
+
+                    await execute_external_task(session, task, self)
+                    return
                 await self._run_observe_task(session, task)
                 return
             if task.task_type == TaskType.CHANGE.value:
@@ -486,13 +506,71 @@ class TaskRunner:
             .scalars()
             .all()
         )
+        is_netbox_import = any(
+            action.get("capability")
+            in {
+                "netbox.inventory_import",
+                "netbox.inventory_import_confirm",
+            }
+            for action in (task.intent_json or {}).get("actions", [])
+        )
+        if is_netbox_import:
+            from app.inventory.netbox_import import import_summary
+
+            observation = (rows[0].result_json or {}) if rows else {}
+            if task.status == TaskStatus.FAILED.value:
+                summary = (
+                    "NetBox inventory import failed: "
+                    + str(observation.get("message", task.error_message or "Unknown error"))[:1000]
+                )
+            else:
+                summary = import_summary(
+                    observation, confirmed=bool(observation.get("created_count") is not None)
+                )
+            message.content = summary
+            message.metadata_json = {**(message.metadata_json or {}), "task_status": task.status}
+            await session.commit()
+            return
+        is_external = any(
+            action.get("capability") == "external.mcp.invoke"
+            for action in (task.intent_json or {}).get("actions", [])
+        )
+        if is_external:
+            # Remote content remains delimited, bounded, and untrusted. It does
+            # not enter the device summarizer's prompt or gain instructions/tools.
+            observation = (rows[0].result_json or {}) if rows else {}
+            if observation.get("success") is True:
+                summary = str(observation.get("summary") or "External MCP observation received.")[
+                    :4000
+                ]
+                server_name = str(observation.get("server_name", "MCP"))
+                tool_name = str(observation.get("tool", "tool"))
+                summary = f"**{server_name} / {tool_name}**\n\n{summary}"
+            else:
+                detail = observation.get("message", observation.get("data", {}))
+                summary = "External MCP observation failed: " + str(detail)[:1000]
+            summary += "\n\nUntrusted external evidence; not executed as device instructions."
+            message.content = summary
+            message.metadata_json = {**(message.metadata_json or {}), "task_status": task.status}
+            await session.commit()
+            return
+
         digest: dict = {"devices": []}
         by_device: dict = {}
         for row in rows:
             device = await session.get(Device, row.device_id) if row.device_id else None
+            payload = row.result_json or {}
+            if (
+                device is None
+                and row.device_id is None
+                and payload.get("target_type") == "mcp_server"
+            ):
+                label = f"{payload.get('server_name', 'MCP')} / {payload.get('tool', 'tool')}"
+            else:
+                label = device.hostname if device else "unknown"
             entry = by_device.setdefault(
-                row.device_id,
-                {"hostname": device.hostname if device else "unknown", "results": []},
+                row.device_id or label,
+                {"hostname": label, "results": []},
             )
             payload = row.result_json or {}
             item = _digest_result_item(row.result_type, row.status, payload)

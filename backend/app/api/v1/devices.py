@@ -98,6 +98,40 @@ async def create_device(
     return out
 
 
+class NetboxImportConfirm(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    preview_id: uuid.UUID
+
+
+@router.post("/netbox-import/preview", status_code=202, response_model=TaskOut)
+async def preview_netbox_import(
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("device.create")),
+    _limit: None = Depends(rate_limit("mcp.invoke", per_minute=20)),
+):
+    from app.execution.runner import get_runner
+    from app.inventory.netbox_import_tasks import create_netbox_import_task
+
+    task = await create_netbox_import_task(session, get_runner(), current)
+    return _serialize_task(task)
+
+
+@router.post("/netbox-import/confirm", status_code=202, response_model=TaskOut)
+async def confirm_netbox_import(
+    payload: NetboxImportConfirm,
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("device.create")),
+    _limit: None = Depends(rate_limit("mcp.invoke", per_minute=20)),
+):
+    from app.execution.runner import get_runner
+    from app.inventory.netbox_import_tasks import create_netbox_import_task
+
+    task = await create_netbox_import_task(
+        session, get_runner(), current, preview_id=payload.preview_id
+    )
+    return _serialize_task(task)
+
+
 @router.get("", response_model=DeviceListOut)
 async def list_devices(
     vendor: str | None = None,

@@ -15,6 +15,14 @@ from app.models.history import (
 from app.models.idempotency import IdempotencyKey
 from app.models.inventory import CredentialProfile, Device, DeviceHostKey, DeviceTag, Tag
 from app.models.ldap import LdapConfig, LdapGroupMapping
+from app.models.mcp import (
+    McpGroup,
+    McpGroupMember,
+    McpServer,
+    McpServerGroupGrant,
+    McpUserPreference,
+)
+from app.models.netbox_import import NetboxImportPreview
 from app.models.planning import Approval, ChangeItem, ChangePlan
 from app.models.policies import Finding, Policy, PolicyRun
 from app.models.rbac import Permission, Role, RolePermission, User, UserRole
@@ -46,7 +54,13 @@ __all__ = [
     "InterfaceStateHistory",
     "LdapConfig",
     "LdapGroupMapping",
+    "McpGroup",
+    "McpGroupMember",
+    "McpServer",
+    "McpServerGroupGrant",
+    "McpUserPreference",
     "Snapshot",
+    "NetboxImportPreview",
     "Permission",
     "Policy",
     "PolicyRun",
