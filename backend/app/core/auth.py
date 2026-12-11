@@ -369,6 +369,7 @@ def issue_token(user: User) -> str:
         "sub": str(user.id),
         "username": user.username,
         "iat": int(now.timestamp()),
+        "tv": user.token_version,
         "exp": int((now + timedelta(minutes=settings.jwt_ttl_minutes)).timestamp()),
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm="HS256")
@@ -435,6 +436,13 @@ async def get_current_user(
     if user is None or not user.enabled:
         raise NetcomplyError(
             "Account not found or disabled.",
+            code=ErrorCode.PERMISSION_DENIED,
+            http_status=401,
+        )
+    # A password reset bumps token_version: tokens issued before it are dead.
+    if int(payload.get("tv", 0)) != user.token_version:
+        raise NetcomplyError(
+            "Your session has ended. Sign in again.",
             code=ErrorCode.PERMISSION_DENIED,
             http_status=401,
         )

@@ -53,6 +53,16 @@ export default function CommandPalette() {
     return () => clearTimeout(timer);
   }, [query]);
 
+  function moveFocus(delta: number) {
+    const links = Array.from(
+      panelRef.current?.querySelectorAll<HTMLAnchorElement>("a") ?? []
+    );
+    if (links.length === 0) return;
+    const current = links.indexOf(document.activeElement as HTMLAnchorElement);
+    const next = current === -1 ? 0 : (current + delta + links.length) % links.length;
+    links[next].focus();
+  }
+
   function close() {
     setOpen(false);
     setQuery("");
@@ -91,13 +101,35 @@ export default function CommandPalette() {
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Escape") close();
+              else if (event.key === "ArrowDown") {
+                event.preventDefault();
+                moveFocus(1);
+              } else if (event.key === "ArrowUp") {
+                event.preventDefault();
+                moveFocus(-1);
+              }
             }}
           />
           <button type="button" className="btn btn-secondary" onClick={close}>
             Close
           </button>
         </div>
-        <div className="command-palette-results" role="listbox" aria-label="Search results">
+        <div
+          className="command-palette-results"
+          role="listbox"
+          aria-label="Search results"
+          onKeyDown={(event) => {
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              moveFocus(1);
+            } else if (event.key === "ArrowUp") {
+              event.preventDefault();
+              moveFocus(-1);
+            } else if (event.key === "Escape") {
+              close();
+            }
+          }}
+        >
           {!query.trim() && <p className="small muted">Type a hostname, IP, task id, or chat title.</p>}
           {loading && <p className="small muted">Searching…</p>}
           {!loading && empty && <p className="small muted">No matches for “{query.trim()}”.</p>}

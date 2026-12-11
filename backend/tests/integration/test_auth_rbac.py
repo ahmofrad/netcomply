@@ -201,6 +201,25 @@ async def test_admin_can_change_roles_and_reset_password(client):
     await _restore_admin(client)
 
 
+async def test_password_reset_invalidates_old_tokens(client):
+    username = f"rotate-{uuid.uuid4().hex[:6]}"
+    await _create_user(client, username, ["engineer"])
+    old_token = await _login(client, username, "passw0rd!23")
+    users = (await client.get("/api/v1/users")).json()
+    user_id = next(u["id"] for u in users if u["username"] == username)
+
+    reset = await client.patch(f"/api/v1/users/{user_id}", json={"password": "n3w-passw0rd!"})
+    assert reset.status_code == 200, reset.text
+
+    client.headers["Authorization"] = f"Bearer {old_token}"
+    try:
+        assert (await client.get("/api/v1/devices")).status_code == 401
+    finally:
+        await _restore_admin(client)
+    await _login(client, username, "n3w-passw0rd!")
+    await _restore_admin(client)
+
+
 async def test_admin_cannot_change_own_roles(client):
     me = (await client.get("/api/v1/auth/me")).json()
     resp = await client.patch(f"/api/v1/users/{me['id']}", json={"roles": ["viewer"]})

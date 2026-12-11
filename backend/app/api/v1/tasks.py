@@ -67,6 +67,7 @@ def _serialize_task(task: Task) -> TaskOut:
         id=str(task.id),
         task_type=task.task_type,
         status=task.status,
+        original_prompt=task.original_prompt,
         error_code=task.error_code,
         error_message=task.error_message,
         created_at=task.created_at.isoformat() if task.created_at else None,
@@ -121,7 +122,6 @@ async def get_task(
     task = await service.get(task_id)
     return TaskDetailOut(
         **_serialize_task(task).model_dump(),
-        original_prompt=task.original_prompt,
         intent=task.intent_json,
         targets=[
             {

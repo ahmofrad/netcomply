@@ -15,7 +15,16 @@ export default function ApprovalsPage() {
   const [pending, setPending] = useState<Task[] | null>(null);
   const [history, setHistory] = useState<ApprovalRecord[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [expires, setExpires] = useState<Record<string, string>>({});
   const [tab, setTab] = useState<"pending" | "history">("pending");
+
+  function remainingLabel(iso: string | undefined) {
+    if (!iso) return "—";
+    const ms = new Date(iso).getTime() - Date.now();
+    if (ms <= 0) return "Expired";
+    const minutes = Math.round(ms / 60000);
+    return minutes < 1 ? "Under a minute" : `${minutes} min`;
+  }
 
   const load = useCallback(async (): Promise<boolean> => {
     try {
@@ -25,6 +34,13 @@ export default function ApprovalsPage() {
       ]);
       setPending(t.items);
       setHistory(a.items);
+      // Plans carry the expiry; fetch them so a late approval is visible.
+      const plans = await Promise.allSettled(t.items.map((task) => api.getTaskPlan(task.id)));
+      const byTask: Record<string, string> = {};
+      plans.forEach((plan, index) => {
+        if (plan.status === "fulfilled") byTask[t.items[index].id] = plan.value.expires_at;
+      });
+      setExpires(byTask);
       setError(null);
       return t.items.length === 0;
     } catch (e) {
@@ -83,6 +99,7 @@ export default function ApprovalsPage() {
                     <th>Type</th>
                     <th>Status</th>
                     <th>Created</th>
+                    <th>Expires</th>
                     <th></th>
                   </tr>
                 </thead>
@@ -95,6 +112,7 @@ export default function ApprovalsPage() {
                         <StatusBadge status={t.status} />
                       </td>
                       <td className="small muted">{t.created_at?.slice(0, 19).replace("T", " ")}</td>
+                      <td className="small muted">{remainingLabel(expires[t.id])}</td>
                       <td>
                         <Link className="btn btn-primary" href={`/approvals/${t.id}`}>
                           Review

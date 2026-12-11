@@ -159,6 +159,7 @@ class TaskOut(BaseModel):
     id: str
     task_type: str
     status: str
+    original_prompt: str | None = None
     error_code: str | None = None
     error_message: str | None = None
     created_at: str | None = None

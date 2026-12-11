@@ -15,6 +15,8 @@ import { api, type Device, type Site } from "@/lib/api";
 
 type SortKey = "hostname" | "management_ip" | "vendor" | "site" | "status";
 
+const DEVICE_PAGE_SIZE = 100;
+
 const STATUS_OPTIONS = ["REACHABLE", "UNREACHABLE", "AUTH_FAILED", "UNKNOWN"];
 
 function DevicesPageInner() {
@@ -30,6 +32,8 @@ function DevicesPageInner() {
   const [testingId, setTestingId] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState<SortKey>("hostname");
   const [sortDir, setSortDir] = useState<1 | -1>(1);
+  const [offset, setOffset] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const search = searchParams.get("search") ?? "";
   const vendor = searchParams.get("vendor") ?? "";
@@ -53,20 +57,43 @@ function DevicesPageInner() {
     if (vendor) params.vendor = vendor;
     if (site) params.site = site;
     if (role) params.role = role;
-    params.limit = "200";
     return params;
   }, [role, search, site, vendor]);
 
   const load = useCallback(async () => {
     try {
-      const res = await api.listDevices(filterParams);
+      const res = await api.listDevices({
+        ...filterParams,
+        limit: String(DEVICE_PAGE_SIZE),
+        offset: "0",
+      });
       setDevices(res.items);
       setTotal(res.page.total);
+      setOffset(res.items.length);
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load devices");
     }
   }, [filterParams]);
+
+  async function loadMore() {
+    if (loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const res = await api.listDevices({
+        ...filterParams,
+        limit: String(DEVICE_PAGE_SIZE),
+        offset: String(offset),
+      });
+      setDevices((current) => [...(current ?? []), ...res.items]);
+      setTotal(res.page.total);
+      setOffset((current) => current + res.items.length);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to load more devices");
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   useEffect(() => {
     const t = setTimeout(load, 250);
@@ -297,6 +324,19 @@ function DevicesPageInner() {
               <tbody>{visible.map(renderRow)}</tbody>
             </table>
           </div>
+        )}
+
+        {devices !== null && total !== null && devices.length < total && (
+          <button
+            type="button"
+            className="btn btn-secondary w-full mt-3"
+            disabled={loadingMore}
+            onClick={() => void loadMore()}
+          >
+            {loadingMore
+              ? "Loading…"
+              : `Load more devices (${total - devices.length} remaining)`}
+          </button>
         )}
       </section>
     </>

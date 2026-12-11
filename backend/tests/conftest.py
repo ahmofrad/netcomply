@@ -44,6 +44,13 @@ def postgres_url():
         client = docker.from_env()
         client.ping()
     except Exception:
+        import warnings
+
+        warnings.warn(
+            "Docker is unavailable, so integration tests are skipped. Point "
+            "NETCOMPLY_TEST_POSTGRES_URL at a netcomply_test database to run them.",
+            stacklevel=2,
+        )
         pytest.skip("Docker is not available for integration tests")
 
     from testcontainers.community.postgres import PostgresContainer

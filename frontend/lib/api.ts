@@ -112,6 +112,7 @@ export interface Task {
   id: string;
   task_type: string;
   status: string;
+  original_prompt?: string | null;
   error_code: string | null;
   error_message: string | null;
   created_at: string | null;
@@ -362,16 +363,29 @@ export function setToken(token: string | null): void {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export type ApiRequestInit = RequestInit & { idempotent?: boolean };
+
+async function request<T>(path: string, init?: ApiRequestInit): Promise<T> {
   const token = getToken();
-  const res = await fetch(path, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(init?.headers ?? {}),
-    },
-  });
+  const { idempotent = false, ...fetchInit } = init ?? {};
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...((fetchInit.headers as Record<string, string> | undefined) ?? {}),
+  };
+  // A retry can only duplicate work the backend can deduplicate. Mark those
+  // calls explicitly and give them one key per logical call.
+  if (idempotent && !headers["Idempotency-Key"]) {
+    headers["Idempotency-Key"] = crypto.randomUUID();
+  }
+  let res: Response;
+  try {
+    res = await fetch(path, { ...fetchInit, headers });
+  } catch (error) {
+    // Network failure: retry once, only with an idempotency key.
+    if (!idempotent) throw error;
+    res = await fetch(path, { ...fetchInit, headers });
+  }
   if (res.status === 401 && typeof window !== "undefined" && !path.includes("/auth/login")) {
     setToken(null);
     window.location.href = "/login";
@@ -583,7 +597,11 @@ export const api = {
   },
   getDevice: (id: string) => request<Device>(`/api/v1/devices/${id}`),
   createDevice: (payload: DeviceCreatePayload) =>
-    request<Device>(`/api/v1/devices`, { method: "POST", body: JSON.stringify(payload) }),
+    request<Device>(`/api/v1/devices`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      idempotent: true,
+    }),
   previewNetboxImport: () =>
     request<Task>("/api/v1/devices/netbox-import/preview", { method: "POST" }),
   confirmNetboxImport: (preview_id: string) =>
@@ -634,6 +652,7 @@ export const api = {
     request<CredentialProfile>(`/api/v1/credential-profiles`, {
       method: "POST",
       body: JSON.stringify(payload),
+      idempotent: true,
     }),
   updateCredentialProfile: (
     id: string,
@@ -717,11 +736,17 @@ export const api = {
     const tasks =
       tasksRes.status === "fulfilled"
         ? tasksRes.value.items
-            .filter((t) => t.id.toLowerCase().includes(q.toLowerCase()))
+            .filter((t) =>
+              [t.id, t.original_prompt ?? "", t.task_type, t.status]
+                .join(" ")
+                .toLowerCase()
+                .includes(q.toLowerCase())
+            )
+            .slice(0, 8)
             .map((t) => ({
               id: t.id,
-              name: `Task ${t.id.slice(0, 8)}`,
-              detail: `${t.task_type} · ${t.status}`,
+              name: t.original_prompt?.slice(0, 60) || `Task ${t.id.slice(0, 8)}`,
+              detail: `${t.task_type} · ${t.status} · ${t.id.slice(0, 8)}`,
               href: `/tasks/${t.id}`,
             }))
         : [];

@@ -99,6 +99,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     };
   }, [bare, pathname]);
 
+  // The tab title carries the approval count, so a waiting plan is visible
+  // from any browser tab.
+  useEffect(() => {
+    if (bare) return;
+    const waiting = approvalCount ?? 0;
+    document.title = waiting > 0 ? `(${waiting}) Approvals · Netcomply` : "Netcomply";
+  }, [approvalCount, bare]);
+
   // Keyboard shortcut: "c" starts a new chat.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {

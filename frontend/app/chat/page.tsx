@@ -48,7 +48,10 @@ function ChatPageInner() {
   const [deleteTarget, setDeleteTarget] = useState<ChatSession | null>(null);
   const [deletingSession, setDeletingSession] = useState(false);
   const [removed, setRemoved] = useState<ChatSession[]>([]);
+  const [removedTotal, setRemovedTotal] = useState(0);
+  const [removedQuery, setRemovedQuery] = useState("");
   const [showRemoved, setShowRemoved] = useState(false);
+  const [loadingRemoved, setLoadingRemoved] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [quickDevices, setQuickDevices] = useState<Device[]>([]);
   const [stoppingTaskId, setStoppingTaskId] = useState<string | null>(null);
@@ -92,12 +95,20 @@ function ChatPageInner() {
     }
   }, []);
 
-  const loadRemoved = useCallback(async () => {
+  const loadRemoved = useCallback(async (offset = 0) => {
+    setLoadingRemoved(true);
     try {
-      const res = await api.listChatSessions({ limit: "50", offset: "0", archived: "true" });
-      setRemoved(res.items);
+      const res = await api.listChatSessions({
+        limit: "50",
+        offset: String(offset),
+        archived: "true",
+      });
+      setRemoved((current) => (offset === 0 ? res.items : [...current, ...res.items]));
+      setRemovedTotal(res.page.total);
     } catch {
       /* removed list is best-effort */
+    } finally {
+      setLoadingRemoved(false);
     }
   }, []);
 
@@ -632,11 +643,29 @@ function ChatPageInner() {
             >
               {showRemoved ? "Hide recently removed ▾" : "Recently removed ▸"}
             </button>
-            {showRemoved && removed.length === 0 && (
-              <p className="small muted">Nothing removed in the last 50 chats.</p>
+            {showRemoved && (
+              <input
+                className="input input-compact"
+                placeholder="Search removed chats…"
+                aria-label="Search removed chats"
+                value={removedQuery}
+                onChange={(event) => setRemovedQuery(event.target.value)}
+              />
             )}
             {showRemoved &&
-              removed.map((s) => (
+              removed.filter((s) =>
+                (s.title ?? "").toLowerCase().includes(removedQuery.trim().toLowerCase())
+              ).length === 0 && (
+                <p className="small muted">
+                  {loadingRemoved ? "Loading…" : "No removed chats match."}
+                </p>
+              )}
+            {showRemoved &&
+              removed
+                .filter((s) =>
+                  (s.title ?? "").toLowerCase().includes(removedQuery.trim().toLowerCase())
+                )
+                .map((s) => (
                 <div key={s.id} className="removed-row">
                   <span>{s.title ?? "Untitled chat"}</span>
                   <button
@@ -649,6 +678,18 @@ function ChatPageInner() {
                   </button>
                 </div>
               ))}
+            {showRemoved && removed.length < removedTotal && (
+              <button
+                type="button"
+                className="small link link-btn"
+                disabled={loadingRemoved}
+                onClick={() => void loadRemoved(removed.length)}
+              >
+                {loadingRemoved
+                  ? "Loading…"
+                  : `Load more removed (${removedTotal - removed.length})`}
+              </button>
+            )}
           </div>
         </div>
       </aside>

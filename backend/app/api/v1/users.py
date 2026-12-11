@@ -6,7 +6,7 @@ import uuid
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -270,10 +270,23 @@ async def update_user(
             )
         if current.id == user.id:
             raise ValidationFailedError("You cannot change your own roles.")
+        was_admin = any(role.name == "admin" for role in user.roles)
+        if was_admin and "admin" not in unique_roles:
+            admin_count = (
+                await session.execute(
+                    select(func.count(User.id))
+                    .join(User.roles)
+                    .where(Role.name == "admin", User.enabled.is_(True))
+                )
+            ).scalar_one()
+            if admin_count <= 1:
+                raise ValidationFailedError("At least one administrator must remain.")
         user.roles = list(role_rows)
         changed.append("roles")
     if payload.password is not None:
         user.password_hash = hash_password(payload.password)
+        # Invalidate every token issued before the reset.
+        user.token_version = (user.token_version or 0) + 1
         changed.append("password")
 
     if not changed:

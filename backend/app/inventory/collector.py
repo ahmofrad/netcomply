@@ -100,7 +100,21 @@ class StateCollector:
                 else:
                     raise ValueError("Unsupported observation capability")
             except Exception as exc:
-                await self._fail_stage(device, state, exc)
+                # A failed flush poisons the transaction. Roll back first and
+                # reload the rows, so the failure is recorded instead of
+                # surfacing as PendingRollbackError on the next call.
+                device_id = device.id
+                stage = state.stage
+                await self.session.rollback()
+                fresh_state = await self.session.get(
+                    DeviceCollectionState, (device_id, stage)
+                )
+                if fresh_state is None:
+                    fresh_state = DeviceCollectionState(device_id=device_id, stage=stage)
+                    self.session.add(fresh_state)
+                fresh_device = await self.session.get(Device, device_id)
+                if fresh_device is not None:
+                    await self._fail_stage(fresh_device, fresh_state, exc)
                 return True
             self._succeed_stage(state, now)
             return False

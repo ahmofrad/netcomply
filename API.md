@@ -267,8 +267,13 @@ own account returns `422 VALIDATION_FAILED`.
 
 `PATCH` changes `display_name`, `roles`, or `password` (min 8 characters). An
 admin cannot change their own roles (`422 VALIDATION_FAILED`), which prevents an
-accidental lock-out. An empty body is also `422`. Disable, enable, and update
-each emit `user.disabled`, `user.enabled`, and `user.updated` audit events.
+accidental lock-out. Changing roles cannot remove the last enabled admin. An
+empty body is also `422`. Disable, enable, and update each emit `user.disabled`,
+`user.enabled`, and `user.updated` audit events.
+
+A password reset bumps the account's token version. Every JWT issued before the
+reset stops working at once with `401`, so a stolen token does not outlive the
+new password.
 
 ---
 
@@ -908,6 +913,8 @@ created_before
 limit
 offset
 ```
+
+Each item also carries `original_prompt`, so a client can search by text.
 
 ---
 
