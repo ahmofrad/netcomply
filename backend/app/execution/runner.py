@@ -794,7 +794,17 @@ class TaskRunner:
             await self._transition(session, task, TaskStatus.SUCCESS)
             task.completed_at = datetime.now(UTC)
         else:
+            # Auto-approval policy (ADR-0008): deterministic, config-driven.
+            # Only flips the plan to APPROVED when every rule in
+            # AutoApprovalPolicy holds; otherwise the normal human gate
+            # applies. Task stays READY→AWAITING_APPROVAL either way the
+            # operator can inspect the plan.
+            from app.approvals.auto_policy import AutoApprovalPolicy
+
             await self._transition(session, task, TaskStatus.AWAITING_APPROVAL)
+            auto = AutoApprovalPolicy(session, get_settings().auto_approve_capabilities)
+            if await auto.apply(task, plan):
+                await self._submit_approved(session, task, plan)
         await session.commit()
         log.info(
             "plan_created",
@@ -802,6 +812,54 @@ class TaskRunner:
             plan_id=str(plan.id),
             version=plan.version,
             risk=plan.risk,
+        )
+
+    async def _submit_approved(self, session: AsyncSession, task: Task, plan) -> None:
+        """Queue execution of a freshly auto-approved plan (ADR-0008).
+
+        Mirrors ExecutionSubmissionService.submit_approved's invariants —
+        task APPROVED, plan APPROVED, no active execution — without needing
+        an HTTP actor. The plan was already committed as APPROVED by
+        AutoApprovalPolicy.apply; the execution row is created here and
+        submitted on the next runner cycle.
+        """
+        from app.core.enums import ExecutionStatus
+        from app.models.execution import Execution
+
+        active = (
+            await session.execute(
+                select(Execution).where(
+                    Execution.task_id == task.id,
+                    Execution.status.in_(
+                        [
+                            ExecutionStatus.QUEUED.value,
+                            ExecutionStatus.PRECHECK.value,
+                            ExecutionStatus.EXECUTING.value,
+                            ExecutionStatus.VERIFYING.value,
+                        ]
+                    ),
+                )
+            )
+        ).scalar_one_or_none()
+        if active is not None:
+            return
+        attempt = (
+            await session.execute(
+                select(func.max(Execution.attempt_number)).where(Execution.task_id == task.id)
+            )
+        ).scalar_one_or_none() or 0
+        execution = Execution(
+            task_id=task.id,
+            change_plan_id=plan.id,
+            attempt_number=attempt + 1,
+        )
+        session.add(execution)
+        await session.flush()
+        self.submit(task.id, execution.id)
+        log.info(
+            "auto_approved_execution_submitted",
+            task_id=str(task.id),
+            execution_id=str(execution.id),
         )
 
     async def _cancel_requested(self, session: AsyncSession, task: Task) -> bool:

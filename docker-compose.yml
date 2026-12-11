@@ -32,6 +32,7 @@ services:
       NETCOMPLY_AI_BASE_URL: ${NETCOMPLY_AI_BASE_URL:-https://api.openai.com/v1}
       NETCOMPLY_AI_MODEL: ${NETCOMPLY_AI_MODEL:-gpt-4o-mini}
       NETCOMPLY_AI_TIMEOUT_SECONDS: ${NETCOMPLY_AI_TIMEOUT_SECONDS:-30}
+      NETCOMPLY_AUTO_APPROVE: ${NETCOMPLY_AUTO_APPROVE:-}
     ports:
       - "8000:8000"
     extra_hosts:

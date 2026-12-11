@@ -37,6 +37,13 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = 60
     mcp_enabled: bool = False
 
+    # Auto-approval policy (ADR-0008): comma-separated capability names whose
+    # LOW-risk change plans execute without a human approval click. Empty
+    # (default) = every write requires explicit approval. Plans are still
+    # generated, persisted, risk-checked, and audited as task.auto_approved.
+    # Example: NETCOMPLY_AUTO_APPROVE=interface.set_description,interface.clear_counters
+    auto_approve: str = ""
+
     max_global_concurrency: int = 10
     max_per_site_concurrency: int = 1  # write executions per site at a time
     write_plan_ttl_minutes: int = 30
@@ -44,6 +51,12 @@ class Settings(BaseSettings):
 
     ssh_connect_timeout_seconds: int = 15
     ssh_command_timeout_seconds: int = 60
+
+    @property
+    def auto_approve_capabilities(self) -> frozenset[str]:
+        from app.approvals.auto_policy import parse_auto_approve_setting
+
+        return parse_auto_approve_setting(self.auto_approve)
 
     # v0.2: periodic interface state collection (PRD §42)
     collection_enabled: bool = True
