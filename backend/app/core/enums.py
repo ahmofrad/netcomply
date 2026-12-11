@@ -26,6 +26,28 @@ class TaskType(StrEnum):
     VERIFY = "VERIFY"
 
 
+class DeviceRole(StrEnum):
+    """Predefined device roles (DATA_MODEL.md §9).
+
+    Roles drive risk classification (safety/risk.py escalates `core`) and
+    are the vocabulary the AI may use in device_filters. Free-text roles are
+    rejected at the API boundary.
+    """
+
+    CORE = "core"
+    DISTRIBUTION = "distribution"
+    ACCESS = "access"
+    EDGE = "edge"
+    FIREWALL = "firewall"
+    WIRELESS_CONTROLLER = "wireless_controller"
+    LOAD_BALANCER = "load_balancer"
+    STORAGE = "storage"
+    OUT_OF_BAND = "out_of_band"
+
+
+DEVICE_ROLES: tuple[str, ...] = tuple(r.value for r in DeviceRole)
+
+
 class TaskStatus(StrEnum):
     CREATED = "CREATED"
     INTERPRETING = "INTERPRETING"
@@ -171,6 +193,8 @@ class AuditEventType(StrEnum):
     USER_LOGOUT = "user.logout"
     USER_CREATED = "user.created"
     SYSTEM_ADMIN_SEEDED = "system.admin_seeded"
+    CAPABILITY_UPDATED = "capability.updated"
+    CAPABILITY_DEFAULTS_RESTORED = "capability.defaults_restored"
     POLICY_CREATED = "policy.created"
     POLICY_UPDATED = "policy.updated"
     POLICY_EVALUATED = "policy.evaluated"
@@ -180,8 +204,22 @@ class AuditEventType(StrEnum):
     DEVICE_ADDED = "device.added"
     DEVICE_UPDATED = "device.updated"
     DEVICE_DISABLED = "device.disabled"
+    DEVICE_DELETED = "device.deleted"
     DEVICE_CONNECTION_TESTED = "device.connection_tested"
     DEVICE_HOST_KEY_ENROLLED = "device.host_key_enrolled"
+    DEVICE_DIAGNOSTIC_SESSION = "device.diagnostic_session"
+    MCP_SERVER_CREATED = "mcp_server.created"
+    MCP_SERVER_UPDATED = "mcp_server.updated"
+    MCP_SERVER_DELETED = "mcp_server.deleted"
+    MCP_SERVER_DISCOVERED = "mcp_server.discovered"
+    MCP_ACCESS_GROUP_CREATED = "mcp_access_group.created"
+    MCP_ACCESS_GROUP_MEMBERS_UPDATED = "mcp_access_group.members_updated"
+    MCP_TOOL_CALLED = "mcp_tool.called"
+    NETBOX_INVENTORY_PREVIEWED = "netbox_inventory.previewed"
+    NETBOX_INVENTORY_IMPORTED = "netbox_inventory.imported"
+    SITE_CREATED = "site.created"
+    SITE_UPDATED = "site.updated"
+    SITE_DELETED = "site.deleted"
     CREDENTIAL_PROFILE_CREATED = "credential_profile.created"
     CREDENTIAL_PROFILE_UPDATED = "credential_profile.updated"
     TASK_CREATED = "task.created"
@@ -189,6 +227,7 @@ class AuditEventType(StrEnum):
     TASK_TARGETS_RESOLVED = "task.targets_resolved"
     TASK_PLAN_CREATED = "task.plan_created"
     TASK_APPROVED = "task.approved"
+    TASK_AUTO_APPROVED = "task.auto_approved"
     TASK_REJECTED = "task.rejected"
     TASK_CANCELLED = "task.cancelled"
     TASK_EXPIRED = "task.expired"

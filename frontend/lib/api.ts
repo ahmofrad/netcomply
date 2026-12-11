@@ -13,6 +13,13 @@ export interface Page {
   total: number;
 }
 
+export interface Site {
+  id: string;
+  name: string;
+  description: string | null;
+  device_count: number;
+}
+
 export interface Device {
   id: string;
   hostname: string;
@@ -24,9 +31,10 @@ export interface Device {
   os_version: string | null;
   device_type: string;
   role: string | null;
-  site: string | null;
+  site: Site | null;
   tags: string[];
   transport: { type: string; port: number };
+  credential_profile_id: string | null;
   enabled: boolean;
   protected: boolean;
   protected_reason: string | null;
@@ -53,7 +61,13 @@ export interface Task {
 export interface TaskDetail extends Task {
   original_prompt: string | null;
   intent: Record<string, unknown> | null;
-  targets: { device_id: string; status: string }[];
+  targets: {
+    device_id: string | null;
+    status: string;
+    target_type?: "device" | "mcp_server";
+    server_name?: string | null;
+    tool?: string | null;
+  }[];
 }
 
 export interface TaskListResponse {
@@ -213,6 +227,7 @@ export interface TopologyGraph {
     managed: boolean;
     platform: string | null;
     role: string | null;
+    site: string | null;
     device_id: string | null;
   }[];
   edges: {
@@ -288,6 +303,72 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+export interface ChatStreamTaskEvent {
+  task_id: string;
+  status: string;
+  task_type: string;
+}
+
+export interface ChatStreamDoneEvent extends ChatStreamTaskEvent {
+  results: Array<{
+    id: string;
+    device_id: string | null;
+    result_type: string;
+    status: string;
+    data: Record<string, unknown>;
+    created_at: string | null;
+  }>;
+}
+
+/**
+ * Subscribe to a chat session's task stream (SSE, API.md §11a).
+ *
+ * Returns a disposer. `onTask` fires on every state change of the session's
+ * latest task; `onDone` fires once when it reaches a terminal state and
+ * carries the final results. Errors (including auth) surface via onError;
+ * callers should fall back to polling when the stream fails.
+ *
+ * The stream endpoint requires the Bearer token; EventSource cannot set
+ * headers, so the token rides in the query string — the backend accepts
+ * either. Transport errors close the stream; callers fall back to polling.
+ */
+export function streamChatSession(
+  sessionId: string,
+  handlers: {
+    onTask: (event: ChatStreamTaskEvent) => void;
+    onDone: (event: ChatStreamDoneEvent) => void;
+    onError?: (err: unknown) => void;
+  }
+): () => void {
+  const token = getToken();
+  const qs = token ? `?token=${encodeURIComponent(token)}` : "";
+  const es = new EventSource(`/api/v1/chat/sessions/${sessionId}/stream${qs}`);
+  es.addEventListener("task", (ev) => {
+    try {
+      handlers.onTask(JSON.parse((ev as MessageEvent).data));
+    } catch (err) {
+      handlers.onError?.(err);
+    }
+  });
+  es.addEventListener("done", (ev) => {
+    try {
+      handlers.onDone(JSON.parse((ev as MessageEvent).data));
+    } catch (err) {
+      handlers.onError?.(err);
+    } finally {
+      es.close();
+    }
+  });
+  es.addEventListener("timeout", () => es.close());
+  es.onerror = (err) => {
+    // EventSource auto-reconnects; surface the first error so the caller can
+    // decide to fall back to polling, then let it retry once before closing.
+    handlers.onError?.(err);
+    es.close();
+  };
+  return () => es.close();
+}
+
 export interface HostKey {
   id: string;
   key_type: string;
@@ -303,7 +384,8 @@ export interface DeviceCreatePayload {
   platform: string;
   device_type: "switch" | "firewall";
   role: string | null;
-  site: string | null;
+  /** Site reference resolved server-side; create=true provisions inline. */
+  site: { name: string; create: boolean } | null;
   tags: string[];
   transport: { type: "ssh" | "https" | "netconf" | "restconf"; port: number };
   credential_profile_id: string | null;
@@ -461,6 +543,7 @@ export const api = {
     }),
   listChatMessages: (sessionId: string) =>
     request<ChatMessage[]>(`/api/v1/chat/sessions/${sessionId}/messages`),
+  streamChatSession,
   getTaskPlan: (id: string) => request<Plan>(`/api/v1/tasks/${id}/plan`),
   approveTask: (id: string, planVersion: number, comment?: string) =>
     request(`/api/v1/tasks/${id}/approve`, {
@@ -543,4 +626,16 @@ export const api = {
     const qs = params ? "?" + new URLSearchParams(params).toString() : "";
     return request<{ items: AuditEvent[]; page: Page }>(`/api/v1/audit-events${qs}`);
   },
+  listSites: () => request<Site[]>(`/api/v1/sites`),
+  createSite: (name: string, description?: string) =>
+    request<Site>(`/api/v1/sites`, {
+      method: "POST",
+      body: JSON.stringify({ name, description: description ?? null }),
+    }),
+  updateSite: (id: string, name: string, description?: string) =>
+    request<Site>(`/api/v1/sites/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name, description: description ?? null }),
+    }),
+  deleteSite: (id: string) => request<void>(`/api/v1/sites/${id}`, { method: "DELETE" }),
 };

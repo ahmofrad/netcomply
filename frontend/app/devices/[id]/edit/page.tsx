@@ -13,10 +13,11 @@ function toFormValues(d: Device): DeviceFormValues {
     platform: d.platform,
     transport: d.transport.type as "ssh" | "https" | "netconf",
     role: d.role ?? "",
-    site: d.site ?? "",
+    site: d.site?.name ?? "",
+    site_create: false,
     tags: d.tags.join(", "),
     ssh_port: d.transport.port,
-    credential_profile_id: "",
+    credential_profile_id: d.credential_profile_id ?? "",
     protected: d.protected,
     protected_reason: d.protected_reason ?? "",
   };
@@ -48,12 +49,13 @@ export default function EditDevicePage({ params }: { params: Promise<{ id: strin
         management_ip: values.management_ip,
         platform: values.platform,
         role: values.role || null,
-        site: values.site || null,
+        site: values.site ? { name: values.site, create: values.site_create } : null,
         tags: values.tags ? values.tags.split(",").map((t) => t.trim()).filter(Boolean) : [],
         transport: {
           type: values.transport,
           port: values.ssh_port,
         },
+        credential_profile_id: values.credential_profile_id || null,
         protected: values.protected,
         protected_reason: values.protected_reason || null,
       });

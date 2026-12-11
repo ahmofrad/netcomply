@@ -26,7 +26,7 @@ async def test_execution_connection_is_bounded_and_lock_is_renewed(monkeypatch):
     execution_id, device_id = uuid4(), uuid4()
     execution = SimpleNamespace(id=execution_id, task_id=uuid4())
     task = SimpleNamespace(id=execution.task_id)
-    device = SimpleNamespace(id=device_id, enabled=True, site="lab")
+    device = SimpleNamespace(id=device_id, enabled=True, site_id=None)
     engine = ExecutionEngine(SimpleNamespace(get=AsyncMock(return_value=device)))
     engine.locks.acquire = AsyncMock()
     engine.locks.renew = AsyncMock()
@@ -49,7 +49,7 @@ async def test_execution_connection_is_bounded_and_lock_is_renewed(monkeypatch):
 async def test_execution_connection_timeout_fails_items_and_releases_lock(monkeypatch):
     execution = SimpleNamespace(id=uuid4(), task_id=uuid4())
     task = SimpleNamespace(id=execution.task_id)
-    device = SimpleNamespace(id=uuid4(), enabled=True, site="lab")
+    device = SimpleNamespace(id=uuid4(), enabled=True, site_id=None)
     item = SimpleNamespace()
     engine = ExecutionEngine(SimpleNamespace(get=AsyncMock(return_value=device)))
     engine.locks.acquire = AsyncMock()

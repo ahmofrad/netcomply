@@ -78,7 +78,7 @@ export default function DeviceDetailPage({ params }: { params: Promise<{ id: str
                 {device.protected && <span className="status violet">Protected</span>}
               </h1>
               <p>
-                {device.vendor} {device.platform} &middot; {device.site ?? "—"} &middot;{" "}
+                {device.vendor} {device.platform} &middot; {device.site?.name ?? "—"} &middot;{" "}
                 {device.role ?? "—"}
               </p>
             </div>

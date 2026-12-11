@@ -39,7 +39,7 @@ async def _create_device(
             "vendor": "fake",
             "platform": "fake",
             "device_type": "switch",
-            "site": "lab",
+            "site": {"name": "lab", "create": True},
             "role": "access",
             "tags": ["test"],
             "credential_profile_id": profile_id,
@@ -56,9 +56,14 @@ async def test_create_and_get_device(client):
     assert body["connectivity_status"] == "UNKNOWN"
     assert body["protected"] is False
     assert body["tags"] == ["test"]
+    # Site is an object and must be present on the create response itself —
+    # a lazy-load failure here would surface as a 500 (regression guard for
+    # the insert-path relationship load).
+    assert body["site"]["name"] == "lab"
 
     get_resp = await client.get(f"/api/v1/devices/{body['id']}")
     assert get_resp.status_code == 200
+    assert get_resp.json()["site"]["name"] == "lab"
 
 
 async def test_duplicate_hostname_case_insensitive_rejected(client):
@@ -112,10 +117,14 @@ async def test_update_and_disable_device(client):
 
     patch = await client.patch(
         f"/api/v1/devices/{created['id']}",
-        json={"site": "branch", "protected": True, "protected_reason": "uplink-heavy"},
+        json={
+            "site": {"name": "branch", "create": True},
+            "protected": True,
+            "protected_reason": "uplink-heavy",
+        },
     )
     assert patch.status_code == 200
-    assert patch.json()["site"] == "branch"
+    assert patch.json()["site"]["name"] == "branch"
     assert patch.json()["protected"] is True
 
     disable = await client.post(f"/api/v1/devices/{created['id']}/disable")

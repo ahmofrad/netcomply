@@ -177,8 +177,11 @@ class ExecutionEngine:
             device_id=device_id,
         )
         # Per-site write concurrency (TESTING.md §31): serialize writers that
-        # share a failure domain across concurrent executions.
-        site_sem = self._site_locks.for_site(device.site)
+        # share a failure domain across concurrent executions. Sites are
+        # objects now; key the lock on the site_id (stable across renames).
+        site_sem = self._site_locks.for_site(
+            str(device.site_id) if device.site_id is not None else None
+        )
         async with site_sem:
             try:
                 try:

@@ -144,7 +144,7 @@ def test_device_metadata_task_actions_and_capability_catalog_are_bounded():
         platform="fake",
         model="m" * 2000,
         device_type="switch",
-        site="s" * 2000,
+        site=SimpleNamespace(name="s" * 2000, description=None),
         role="r" * 2000,
         enabled=True,
         protected=False,

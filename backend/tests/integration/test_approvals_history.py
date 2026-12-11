@@ -27,7 +27,7 @@ async def test_approvals_history_includes_approver(client):
             "vendor": "fake",
             "platform": "fake",
             "device_type": "switch",
-            "site": "HQ",
+            "site": {"name": "HQ", "create": True},
             "role": "access",
             "credential_profile_id": profile.json()["id"],
         },

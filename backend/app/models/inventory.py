@@ -16,11 +16,26 @@ from app.core.enums import ConnectivityStatus, SecretProviderType
 from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
 
+class Site(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """A physical or logical site devices belong to (DATA_MODEL.md §9.2).
+
+    Replaces the free-text `devices.site` string: sites are first-class
+    objects so they can carry a description and be managed (CRUD) without
+    touching device rows. Deleting a site nulls devices' site_id — devices
+    are never deleted by site removal.
+    """
+
+    __tablename__ = "sites"
+
+    name: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class Device(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "devices"
     __table_args__ = (
         Index("uq_devices_hostname_ci", func.lower("hostname"), unique=True),
-        Index("ix_devices_site", "site"),
+        Index("ix_devices_site_id", "site_id"),
         Index("ix_devices_role", "role"),
         Index("ix_devices_enabled", "enabled"),
     )
@@ -33,9 +48,12 @@ class Device(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     serial_number: Mapped[str | None] = mapped_column(String(64), nullable=True)
     os_version: Mapped[str | None] = mapped_column(String(128), nullable=True)
     device_type: Mapped[str] = mapped_column(String(32), nullable=False, default="switch")
-    role: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    site: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    role: Mapped[str | None] = mapped_column(String(32), nullable=True)
     location: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    site_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("sites.id", ondelete="SET NULL"), nullable=True
+    )
+    site: Mapped[Site | None] = relationship(lazy="selectin")
     transport_type: Mapped[str] = mapped_column(String(16), nullable=False, default="ssh")
     transport_port: Mapped[int] = mapped_column(Integer, nullable=False, default=22)
     credential_profile_id: Mapped[uuid.UUID | None] = mapped_column(

@@ -99,7 +99,7 @@ class ObservationService:
                     "serial_number": device.serial_number,
                     "os_version": device.os_version,
                     "device_type": device.device_type,
-                    "site": device.site,
+                    "site": device.site.name if device.site is not None else None,
                     "role": device.role,
                     "enabled": device.enabled,
                     "connectivity_status": device.connectivity_status,

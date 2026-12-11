@@ -17,6 +17,7 @@ import asyncio
 import itertools
 import time
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 
@@ -39,7 +40,7 @@ async def _device(client, hostname: str, ip: str) -> str:
             "vendor": "fake",
             "platform": "fake",
             "device_type": "switch",
-            "site": "HQ",
+            "site": {"name": "HQ", "create": True},
             "role": "access",
             "credential_profile_id": profile.json()["id"],
         },
@@ -86,6 +87,62 @@ async def test_concurrent_reads_across_devices_all_succeed(client):
     # 10 tasks across 4 runner workers on an instant fake driver — a generous
     # bound that still catches serialization regressions.
     assert elapsed < 60.0, f"concurrent reads took {elapsed:.1f}s"
+
+
+@pytest.mark.asyncio
+async def test_read_result_survives_locked_shared_evidence(client):
+    """A concurrent evidence lock is partial coverage, not an internal error."""
+    from sqlalchemy import select
+
+    from app.database.session import get_sessionmaker
+    from app.execution.locks import DeviceLockService
+    from app.models.chat import TaskResult
+    from app.models.history import CollectionRun
+    from app.models.tasks import Task
+
+    device_id = await _device(client, "SW-LS-LOCKED-EVIDENCE", "10.89.250.250")
+    async with get_sessionmaker()() as session:
+        run = CollectionRun(started_at=datetime.now(UTC), trigger="observe_task")
+        session.add(run)
+        await session.flush()
+        await DeviceLockService(session).acquire_collection(uuid.UUID(device_id), run.id)
+        await session.commit()
+        held_run_id = run.id
+    task = (
+        await client.post(
+            "/api/v1/tasks",
+            json={
+                "type": "OBSERVE",
+                "targets": {"device_ids": [device_id]},
+                "actions": [{"capability": "interface.list", "parameters": {}}],
+            },
+        )
+    ).json()
+    final = await _wait_task(client, task["id"], {"SUCCESS", "FAILED"})
+    assert final["status"] == "SUCCESS", final
+    # The session-scoped integration DB includes prior tests' observation runs.
+    async with get_sessionmaker()() as session:
+        task_row = await session.get(Task, uuid.UUID(task["id"]))
+        started_at = task_row.created_at
+        result = (
+            await session.execute(select(TaskResult).where(TaskResult.task_id == task["id"]))
+        ).scalar_one()
+        assert result.status == "SUCCESS"
+        assert len(result.result_json["interfaces"]) == 48
+        scoped = (
+            await session.execute(
+                select(CollectionRun).where(
+                    CollectionRun.trigger == "observe_task",
+                    CollectionRun.id != held_run_id,
+                    CollectionRun.started_at >= started_at,
+                )
+            )
+        ).scalar_one()
+        assert scoped.id != held_run_id
+        assert scoped.devices_partial == 1
+        assert scoped.finished_at is not None
+        await DeviceLockService(session).release_collection(uuid.UUID(device_id), held_run_id)
+        await session.commit()
 
 
 @pytest.mark.asyncio
@@ -186,7 +243,7 @@ async def test_hundred_switch_read_batch(client):
                 "vendor": "fake",
                 "platform": "fake",
                 "device_type": "switch",
-                "site": "HQ",
+                "site": {"name": "HQ", "create": True},
                 "role": "access",
                 "credential_profile_id": profile_id,
             },

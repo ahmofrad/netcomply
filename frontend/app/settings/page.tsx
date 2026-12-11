@@ -1,115 +1,48 @@
 "use client";
 
-import Link from "next/link";
-import { useEffect, useState } from "react";
-import ErrorAlert from "@/components/ErrorAlert";
-import PageHeader from "@/components/PageHeader";
-import { api, type CollectionStatus } from "@/lib/api";
+import { useSettingsIdentity } from "@/components/SettingsAccess";
+import LoadingSkeleton from "@/components/LoadingSkeleton";
+import { useTheme } from "@/hooks/useTheme";
 
-interface Me {
-  id: string | null;
-  username: string;
-  permissions: string[];
-}
-
+/** Browser-local appearance preferences; administrative sections live in their own tabs. */
 export default function SettingsPage() {
-  const [me, setMe] = useState<Me | null>(null);
-  const [collection, setCollection] = useState<CollectionStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [caps, setCaps] = useState<{ name: string; access: string; risk: string }[]>([]);
+  const identity = useSettingsIdentity();
+  const { theme, setTheme } = useTheme();
+  const dark = theme === "dark";
 
-  useEffect(() => {
-    api.me().then(setMe).catch((e) => setError(e.message));
-    api.collectionStatus().then(setCollection).catch(() => setCollection(null));
-    api
-      .listCapabilities()
-      .then((res) => setCaps(res.items))
-      .catch(() => setCaps([]));
-  }, []);
-
-  const isAdmin = me?.permissions.includes("user.manage") ?? false;
+  if (identity === null) return <LoadingSkeleton />;
 
   return (
-    <>
-      <PageHeader title="Settings" subtitle="System status and administration." />
-
-      {error && <ErrorAlert message={error} />}
-
-      <div className="grid grid-2">
-        <section className="card panel">
-          <h2 className="card-title">Account</h2>
-          {me ? (
-            <dl className="kv">
-              <dt>Signed in as</dt>
-              <dd className="mono">{me.username}</dd>
-              <dt>Permissions</dt>
-              <dd>{me.permissions.length} granted</dd>
-            </dl>
-          ) : (
-            <div className="loading-state" aria-busy="true">
-              <div className="skeleton" skl-row-sm skl-w-60 />
-            </div>
-          )}
-        </section>
-
-        <section className="card panel">
-          <h2 className="card-title">State collection</h2>
-          {collection?.status === "ok" && collection.last_run ? (
-            <dl className="kv">
-              <dt>Last sweep</dt>
-              <dd>{collection.last_run.finished_at?.slice(0, 19).replace("T", " ") ?? "—"}</dd>
-              <dt>Devices</dt>
-              <dd>
-                {collection.last_run.devices_succeeded} ok / {collection.last_run.devices_failed} failed
-              </dd>
-            </dl>
-          ) : (
-            <p className="small muted">No collection sweep has run yet.</p>
-          )}
-        </section>
-      </div>
-
-      <section className="card panel mt-6">
-        <h2 className="card-title">Capabilities</h2>
-        <div className="table-wrap">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Capability</th>
-                <th>Access</th>
-                <th>Risk</th>
-              </tr>
-            </thead>
-            <tbody>
-              {caps.map((c) => (
-                <tr key={c.name}>
-                  <td className="mono">{c.name}</td>
-                  <td>{c.access}</td>
-                  <td>{c.risk}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+    <section className="card panel narrow" aria-labelledby="appearance-heading">
+      <h2 className="card-title" id="appearance-heading">Appearance</h2>
+      <p className="small muted settings-preference-intro">
+        Customize the interface for your browser.
+      </p>
+      <div className="settings-preference-row">
+        <div className="settings-preference-copy">
+          <h3 id="dark-mode-label">Dark mode</h3>
+          <p className="small muted" id="dark-mode-description">
+            Use a darker color palette for the entire interface.
+          </p>
         </div>
-      </section>
-
-      {isAdmin && (
-        <section className="card panel mt-6">
-          <h2 className="card-title">Administration</h2>
-          <p className="small muted">Manage Netcomply accounts, roles, and device credentials.</p>
-          <div className="flex">
-            <Link className="btn btn-primary" href="/users">
-              Manage users
-            </Link>
-            <Link className="btn btn-secondary" href="/credentials">
-              Credential profiles
-            </Link>
-            <Link className="btn btn-secondary" href="/settings/identity">
-              Identity (LDAP)
-            </Link>
-          </div>
-        </section>
-      )}
-    </>
+        <button
+          className={`theme-switch${dark ? " is-on" : ""}`}
+          type="button"
+          role="switch"
+          aria-checked={dark}
+          aria-labelledby="dark-mode-label"
+          aria-describedby="dark-mode-description"
+          onClick={() => setTheme(dark ? "light" : "dark")}
+        >
+          <span className="theme-switch-track" aria-hidden="true">
+            <span className="theme-switch-thumb" />
+          </span>
+          <span className="theme-switch-state">{dark ? "On" : "Off"}</span>
+        </button>
+      </div>
+      <p className="small muted settings-preference-note">
+        Your choice is saved in this browser and applies immediately.
+      </p>
+    </section>
   );
 }

@@ -19,6 +19,8 @@ from app.audit.service import AuditService
 from app.core.enums import AuditEventType, ConnectivityStatus, TaskStatus, TaskType
 from app.core.errors import (
     DeviceAlreadyExistsError,
+    DeviceHasHistoryError,
+    ErrorCode,
     NetcomplyError,
     NotFoundError,
     ValidationFailedError,
@@ -28,7 +30,7 @@ from app.credentials.provider import LocalEncryptedSecretProvider
 from app.devices import registry
 from app.devices.base.driver import ConnectionTarget
 from app.devices.base.hostkeys import HostKeyPolicy
-from app.models.inventory import CredentialProfile, Device, Tag
+from app.models.inventory import CredentialProfile, Device, Site, Tag
 from app.models.tasks import Task, TaskAction, TaskTarget
 
 log = get_logger(__name__)
@@ -48,6 +50,8 @@ class InventoryService:
 
         await self._assert_unique(hostname=hostname, management_ip=management_ip)
 
+        site_id = await self._resolve_site(data.get("site"))
+
         device = Device(
             hostname=hostname,
             management_ip=management_ip,
@@ -55,7 +59,7 @@ class InventoryService:
             platform=data["platform"].lower(),
             device_type=data.get("device_type", "switch"),
             role=data.get("role"),
-            site=data.get("site"),
+            site_id=site_id,
             location=data.get("location"),
             transport_type=data.get("transport", {}).get("type", "ssh"),
             transport_port=data.get("transport", {}).get("port", 22),
@@ -79,6 +83,10 @@ class InventoryService:
         # Refresh only column defaults; refreshing everything would expire the
         # eagerly-loaded tags relationship and trigger lazy IO in async context.
         await self.session.refresh(device, attribute_names=["created_at", "updated_at"])
+        # lazy="selectin" only fires on queries, not inserts — the serializer
+        # reads device.site, so load it explicitly (async lazy-load raises).
+        if device.site_id is not None:
+            await self.session.refresh(device, attribute_names=["site"])
         return device
 
     async def list_devices(
@@ -101,9 +109,17 @@ class InventoryService:
         if platform:
             filters.append(Device.platform == platform.lower())
         if site:
-            filters.append(Device.site == site)
+            # Sites are objects: resolve the name case-insensitively to the
+            # site row, then filter by FK. Unknown site = empty result set.
+            site_result = await self.session.execute(
+                select(Site).where(func.lower(Site.name) == site.lower())
+            )
+            site_row = site_result.scalar_one_or_none()
+            if site_row is None:
+                return [], 0
+            filters.append(Device.site_id == site_row.id)
         if role:
-            filters.append(Device.role == role)
+            filters.append(Device.role == role.lower())
         if enabled is not None:
             filters.append(Device.enabled == enabled)
         if search:
@@ -136,13 +152,16 @@ class InventoryService:
                 management_ip=str(data.get("management_ip", device.management_ip)),
                 exclude_id=device.id,
             )
+        if "site" in data:
+            # Site is an object reference resolved (or created) server-side.
+            site_ref = data.pop("site")
+            device.site_id = await self._resolve_site(site_ref)
         simple_fields = [
             "hostname",
             "vendor",
             "platform",
             "device_type",
             "role",
-            "site",
             "location",
             "enabled",
             "protected",
@@ -169,6 +188,10 @@ class InventoryService:
         )
         await self.session.commit()
         await self.session.refresh(device, attribute_names=["created_at", "updated_at"])
+        # Same as create_device: site is only loaded on queries; if the update
+        # repointed site_id the stale relationship must be reloaded explicitly.
+        if device.site_id is not None:
+            await self.session.refresh(device, attribute_names=["site"])
         return device
 
     async def disable_device(self, device_id: uuid.UUID) -> Device:
@@ -177,6 +200,55 @@ class InventoryService:
         await self.audit.record(AuditEventType.DEVICE_DISABLED, device_id=device.id)
         await self.session.commit()
         return device
+
+    async def delete_device(self, device_id: uuid.UUID) -> None:
+        """Guarded hard delete (PRD DEV-003a): only history-free devices.
+
+        Task targets and change items are RESTRICT by FK (DATA_MODEL.md §16/§20)
+        — any task or plan that ever named this device pins it. Such a device
+        must be disabled instead; history is the audit spine and is never
+        erased to make deletion convenient.
+        """
+        device = await self.get_device(device_id)
+        from sqlalchemy import func
+
+        from app.models.planning import ChangeItem
+
+        tasks_named = (
+            await self.session.execute(
+                select(func.count(TaskTarget.id)).where(TaskTarget.device_id == device.id)
+            )
+        ).scalar_one() or 0
+        plans_named = (
+            await self.session.execute(
+                select(func.count(ChangeItem.id)).where(ChangeItem.device_id == device.id)
+            )
+        ).scalar_one() or 0
+        if tasks_named or plans_named:
+            raise DeviceHasHistoryError(
+                "Device has task or plan history and cannot be deleted. "
+                "Disable it instead — history must remain reconstructable.",
+                details={
+                    "device_id": str(device.id),
+                    "tasks_named": tasks_named,
+                    "plans_named": plans_named,
+                },
+            )
+        if device.enabled:
+            raise ValidationFailedError(
+                "Device is enabled. Disable it before deleting.",
+                details={"device_id": str(device.id)},
+            )
+        await self.session.delete(device)
+        await self.audit.record(
+            AuditEventType.DEVICE_DELETED,
+            metadata={
+                "hostname": device.hostname,
+                "management_ip": str(device.management_ip),
+                "device_id": str(device.id),
+            },
+        )
+        await self.session.commit()
 
     # -------------------------------------------------------- connectivity
 
@@ -190,6 +262,11 @@ class InventoryService:
         if not device.enabled:
             raise ValidationFailedError(
                 "Device is disabled and cannot be targeted.", details={"device_id": str(device.id)}
+            )
+        if device.credential_profile_id is None:
+            raise ValidationFailedError(
+                "Assign a credential profile before testing connectivity.",
+                details={"device_id": str(device.id)},
             )
 
         task = Task(
@@ -275,6 +352,108 @@ class InventoryService:
             await driver.close()
 
     # ------------------------------------------------------------- helpers
+
+    async def _resolve_site(self, site_ref: dict[str, Any] | None) -> uuid.UUID | None:
+        """Resolve a site reference ({name, create}) to a site id.
+
+        A missing site is created only when the reference explicitly asks
+        for it (`create: true`); otherwise an unknown site name is a
+        validation error. Name matching is case-insensitive; canonical
+        casing comes from the first-created row.
+        """
+        if not site_ref:
+            return None
+        name = str(site_ref.get("name") or "").strip()
+        if not name:
+            return None
+        result = await self.session.execute(
+            select(Site).where(func.lower(Site.name) == name.lower())
+        )
+        site = result.scalar_one_or_none()
+        if site is not None:
+            return site.id
+        if not site_ref.get("create"):
+            raise ValidationFailedError(
+                f"Site '{name}' does not exist. Create it first or pass site.create=true.",
+                details={"site": name},
+            )
+        site = Site(name=name, description=site_ref.get("description"))
+        self.session.add(site)
+        await self.session.flush()
+        await self.audit.record(
+            AuditEventType.SITE_CREATED,
+            metadata={"name": site.name, "provisioned_inline": True},
+        )
+        return site.id
+
+    async def create_site(self, name: str, description: str | None = None) -> Site:
+        result = await self.session.execute(
+            select(Site).where(func.lower(Site.name) == name.strip().lower())
+        )
+        existing = result.scalar_one_or_none()
+        if existing is not None:
+            raise NetcomplyError(
+                f"Site '{name}' already exists.",
+                code=ErrorCode.DEVICE_ALREADY_EXISTS,
+                http_status=409,
+                details={"site": name},
+            )
+        site = Site(name=name.strip(), description=description)
+        self.session.add(site)
+        await self.session.flush()
+        await self.audit.record(AuditEventType.SITE_CREATED, metadata={"name": site.name})
+        await self.session.commit()
+        return site
+
+    async def list_sites(self) -> list[dict[str, Any]]:
+        """Sites with device counts (devices joined via site_id)."""
+        result = await self.session.execute(
+            select(
+                Site,
+                func.count(func.coalesce(Device.id, None)).label("device_count"),
+            )
+            .outerjoin(Device, Device.site_id == Site.id)
+            .group_by(Site.id)
+            .order_by(Site.name)
+        )
+        return [
+            {
+                "id": str(site.id),
+                "name": site.name,
+                "description": site.description,
+                "device_count": count or 0,
+            }
+            for site, count in result.all()
+        ]
+
+    async def update_site(self, site_id: uuid.UUID, name: str, description: str | None) -> Site:
+        site = await self.session.get(Site, site_id)
+        if site is None:
+            raise NotFoundError("Site not found.")
+        result = await self.session.execute(
+            select(Site).where(func.lower(Site.name) == name.strip().lower(), Site.id != site_id)
+        )
+        if result.scalar_one_or_none() is not None:
+            raise NetcomplyError(
+                f"Site '{name}' already exists.",
+                code=ErrorCode.DEVICE_ALREADY_EXISTS,
+                http_status=409,
+                details={"site": name},
+            )
+        site.name = name.strip()
+        site.description = description
+        await self.audit.record(AuditEventType.SITE_UPDATED, metadata={"name": site.name})
+        await self.session.commit()
+        return site
+
+    async def delete_site(self, site_id: uuid.UUID) -> None:
+        site = await self.session.get(Site, site_id)
+        if site is None:
+            raise NotFoundError("Site not found.")
+        # Devices survive with site_id=NULL (FK is SET NULL); history is kept.
+        await self.audit.record(AuditEventType.SITE_DELETED, metadata={"name": site.name})
+        await self.session.delete(site)
+        await self.session.commit()
 
     async def _assert_unique(
         self,

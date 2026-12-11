@@ -95,6 +95,9 @@ class TopologyService:
                 "managed": True,
                 "platform": device.platform,
                 "role": device.role,
+                # Site name for frontend grouping/legend (v0.10 sites are
+                # objects; unmanaged peers have none).
+                "site": device.site.name if device.site is not None else None,
                 "device_id": str(device.id),
             }
 

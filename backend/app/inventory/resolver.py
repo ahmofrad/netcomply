@@ -93,9 +93,24 @@ class TargetResolver:
         return device
 
     async def _resolve_filters(self, filters) -> list[Device]:
+        from app.models.inventory import Site
+
         stmt = select(Device).where(Device.enabled.is_(True))
         if filters.site:
-            stmt = stmt.where(func.lower(Device.site) == filters.site.lower())
+            # Sites are objects: resolve the name to the site row, then match
+            # by FK. Case-insensitive to be operator-friendly.
+            site_result = await self.session.execute(
+                select(Site).where(func.lower(Site.name) == filters.site.lower())
+            )
+            site = site_result.scalar_one_or_none()
+            if site is None:
+                raise NetcomplyError(
+                    f"Site '{filters.site}' does not exist.",
+                    code=ErrorCode.TARGET_NOT_FOUND,
+                    http_status=422,
+                    details={"site": filters.site},
+                )
+            stmt = stmt.where(Device.site_id == site.id)
         if filters.role:
             stmt = stmt.where(func.lower(Device.role) == filters.role.lower())
         if filters.tag:
@@ -134,7 +149,7 @@ class TargetResolver:
         return [
             {
                 "hostname": d.hostname,
-                "site": d.site,
+                "site": d.site.name if d.site else None,
                 "role": d.role,
                 "platform": d.platform,
                 "enabled": d.enabled,

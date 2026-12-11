@@ -22,7 +22,7 @@ async def _device(client, hostname: str, ip: str) -> None:
             "vendor": "fake",
             "platform": "fake",
             "device_type": "switch",
-            "site": "HQ",
+            "site": {"name": "HQ", "create": True},
             "role": "access",
             "credential_profile_id": profile.json()["id"],
         },

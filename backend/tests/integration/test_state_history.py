@@ -63,7 +63,7 @@ async def _device(client, hostname: str, ip: str) -> str:
             "vendor": "fake",
             "platform": "fake",
             "device_type": "switch",
-            "site": "HQ",
+            "site": {"name": "HQ", "create": True},
             "role": "access",
             "credential_profile_id": profile.json()["id"],
         },
@@ -274,7 +274,13 @@ async def test_mock_parses_unused_ports_request():
         "Find unused ports down for 45 days on SW-X",
         context=[],
         inventory_digest=[
-            {"hostname": "SW-X", "site": "HQ", "role": "access", "platform": "fake", "tags": []}
+            {
+                "hostname": "SW-X",
+                "site": {"name": "HQ", "create": True},
+                "role": "access",
+                "platform": "fake",
+                "tags": [],
+            }
         ],
     )
     assert intent.actions[0].capability == "interface.unused_ports"

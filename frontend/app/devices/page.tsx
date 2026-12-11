@@ -41,6 +41,17 @@ export default function DevicesPage() {
     return () => clearTimeout(t);
   }, [load]);
 
+  const applyConnectivityResult = useCallback(
+    (deviceId: string, outcome: "REACHABLE" | "UNREACHABLE" | "AUTH_FAILED") => {
+      setDevices((current) => current?.map((device) =>
+        device.id === deviceId
+          ? { ...device, connectivity_status: outcome, last_seen_at: outcome === "REACHABLE" ? new Date().toISOString() : device.last_seen_at }
+          : device,
+      ) ?? current);
+    },
+    [],
+  );
+
   async function testDevice(id: string) {
     setTestingId(id);
     try {
@@ -86,6 +97,7 @@ export default function DevicesPage() {
         {devices !== null && devices.length > 0 && (
           <div className="table-wrap mt-4">
             <table className="table">
+              <caption className="sr-only">Network device inventory and connectivity status</caption>
               <thead>
                 <tr>
                   <th>Hostname</th>
@@ -110,7 +122,7 @@ export default function DevicesPage() {
                     <td className="mono">{d.management_ip}</td>
                     <td>{d.vendor}</td>
                     <td>{d.device_type}</td>
-                    <td>{d.site ?? "—"}</td>
+                    <td>{d.site?.name ?? "—"}</td>
                     <td>{d.role ?? "—"}</td>
                     <td>
                       <span className={statusClass(d.connectivity_status)}>
@@ -120,7 +132,14 @@ export default function DevicesPage() {
                     <td>
                       <button
                         className="btn btn-secondary"
-                        disabled={testingId === d.id || !d.enabled}
+                        disabled={testingId === d.id || !d.enabled || !d.credential_profile_id}
+                        title={
+                          !d.enabled
+                            ? "Disabled devices cannot be tested"
+                            : !d.credential_profile_id
+                              ? "Assign a credential profile before testing"
+                              : "Queue a read-only connectivity test"
+                        }
                         onClick={() => testDevice(d.id)}
                       >
                         {testingId === d.id ? "Testing…" : "Test"}

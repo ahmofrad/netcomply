@@ -18,6 +18,7 @@ class ErrorCode(StrEnum):
     TARGET_AMBIGUOUS = "TARGET_AMBIGUOUS"
     TARGET_NOT_FOUND = "TARGET_NOT_FOUND"
     DEVICE_ALREADY_EXISTS = "DEVICE_ALREADY_EXISTS"
+    DEVICE_HAS_HISTORY = "DEVICE_HAS_HISTORY"
     DEVICE_DISABLED = "DEVICE_DISABLED"
     DEVICE_UNREACHABLE = "DEVICE_UNREACHABLE"
     AUTHENTICATION_FAILED = "AUTHENTICATION_FAILED"
@@ -25,6 +26,7 @@ class ErrorCode(StrEnum):
     HOST_KEY_MISMATCH = "HOST_KEY_MISMATCH"
     COMMAND_TIMEOUT = "COMMAND_TIMEOUT"
     COMMAND_REJECTED = "COMMAND_REJECTED"
+    SAFETY_BLOCKED = "SAFETY_BLOCKED"
     PARSING_FAILED = "PARSING_FAILED"
     VERIFICATION_FAILED = "VERIFICATION_FAILED"
     PLAN_VERSION_MISMATCH = "PLAN_VERSION_MISMATCH"
@@ -79,6 +81,14 @@ class ValidationFailedError(NetcomplyError):
 
 class DeviceAlreadyExistsError(NetcomplyError):
     code = ErrorCode.DEVICE_ALREADY_EXISTS
+    http_status = 409
+
+
+class DeviceHasHistoryError(NetcomplyError):
+    """Guarded hard delete: the device has task/evidence history (DATA_MODEL.md
+    §9.4). History is the audit spine and is never erased; disable instead."""
+
+    code = ErrorCode.DEVICE_HAS_HISTORY
     http_status = 409
 
 

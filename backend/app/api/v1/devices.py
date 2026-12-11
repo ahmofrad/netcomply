@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, Header, Query
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import (
@@ -14,6 +15,9 @@ from app.api.schemas import (
     DeviceUpdate,
     HostKeyOut,
     Page,
+    SiteCreate,
+    SiteOut,
+    SiteUpdate,
     TaskOut,
 )
 from app.core.auth import CurrentUser, require
@@ -25,6 +29,7 @@ from app.models.inventory import Device
 from app.models.tasks import Task
 
 router = APIRouter(prefix="/devices", tags=["devices"])
+sites_router = APIRouter(prefix="/sites", tags=["sites"])
 
 
 def _serialize_device(device: Device) -> DeviceOut:
@@ -39,9 +44,20 @@ def _serialize_device(device: Device) -> DeviceOut:
         os_version=device.os_version,
         device_type=device.device_type,
         role=device.role,
-        site=device.site,
+        site=(
+            SiteOut(
+                id=str(device.site.id),
+                name=device.site.name,
+                description=device.site.description,
+            )
+            if device.site
+            else None
+        ),
         tags=[t.name for t in device.tags],
         transport={"type": device.transport_type, "port": device.transport_port},
+        credential_profile_id=(
+            str(device.credential_profile_id) if device.credential_profile_id else None
+        ),
         enabled=device.enabled,
         protected=device.protected,
         protected_reason=device.protected_reason,
@@ -122,6 +138,51 @@ async def get_device(
     return _serialize_device(await service.get_device(device_id))
 
 
+# ---------------------------------------------------------------- sites
+
+
+@sites_router.get("", response_model=list[SiteOut])
+async def list_sites(
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("device.read")),
+):
+    """Sites are first-class objects with device counts."""
+    return await InventoryService(session).list_sites()
+
+
+@sites_router.post("", status_code=201, response_model=SiteOut)
+async def create_site(
+    payload: SiteCreate,
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("device.create")),
+):
+    service = InventoryService(session)
+    site = await service.create_site(payload.name, payload.description)
+    return SiteOut(id=str(site.id), name=site.name, description=site.description)
+
+
+@sites_router.patch("/{site_id}", response_model=SiteOut)
+async def update_site(
+    site_id: uuid.UUID,
+    payload: SiteUpdate,
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("device.update")),
+):
+    service = InventoryService(session)
+    site = await service.update_site(site_id, payload.name, payload.description)
+    return SiteOut(id=str(site.id), name=site.name, description=site.description)
+
+
+@sites_router.delete("/{site_id}", status_code=204)
+async def delete_site(
+    site_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("device.update")),
+):
+    await InventoryService(session).delete_site(site_id)
+    return None
+
+
 @router.patch("/{device_id}", response_model=DeviceOut)
 async def update_device(
     device_id: uuid.UUID,
@@ -142,6 +203,19 @@ async def disable_device(
 ):
     service = InventoryService(session)
     return _serialize_device(await service.disable_device(device_id))
+
+
+@router.delete("/{device_id}", status_code=204)
+async def delete_device(
+    device_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("device.delete")),
+):
+    """Guarded hard delete (PRD DEV-003a). 409 DEVICE_HAS_HISTORY when any
+    task or change plan ever named the device — disable it instead."""
+    service = InventoryService(session)
+    await service.delete_device(device_id)
+    return None
 
 
 @router.post("/{device_id}/test", status_code=202, response_model=TaskOut)

@@ -33,6 +33,7 @@ ALL_PERMISSIONS = [
     "device.create",
     "device.update",
     "device.disable",
+    "device.delete",
     "device.test",
     "credential.read",
     "credential.create",

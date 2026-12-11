@@ -45,7 +45,7 @@ async function seedFakeDevice(
         vendor: "fake",
         platform: "fake",
         device_type: "switch",
-        site: "E2E",
+        site: { name: "E2E", create: true },
         role: "access",
         credential_profile_id: (await profile.json()).id,
       },

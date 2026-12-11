@@ -37,7 +37,7 @@ def _device():
         serial_number="FAKE123456",
         os_version="0.1",
         device_type="switch",
-        site="HQ",
+        site=SimpleNamespace(name="HQ", description=None),
         role="access",
         enabled=True,
         connectivity_status="REACHABLE",

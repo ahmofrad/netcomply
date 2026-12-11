@@ -1,7 +1,9 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
+import ErrorAlert from "@/components/ErrorAlert";
+import LoadingSkeleton from "@/components/LoadingSkeleton";
+import { useSettingsIdentity } from "@/components/SettingsAccess";
 import { api, type LdapConfigPayload, type LdapEntry } from "@/lib/api";
 
 const EMPTY: LdapConfigPayload = {
@@ -19,6 +21,8 @@ const EMPTY: LdapConfigPayload = {
 const ROLES = ["viewer", "operator", "engineer", "approver", "admin"];
 
 export default function IdentitySettingsPage() {
+  const identity = useSettingsIdentity();
+  const canManage = identity?.permissions.includes("user.manage") ?? false;
   const [config, setConfig] = useState<LdapConfigPayload>(EMPTY);
   const [bindPasswordSet, setBindPasswordSet] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
@@ -33,6 +37,7 @@ export default function IdentitySettingsPage() {
   const [imported, setImported] = useState<Set<string>>(new Set());
 
   useEffect(() => {
+    if (!canManage) return;
     api
       .getLdapConfig()
       .then((c) => {
@@ -53,7 +58,10 @@ export default function IdentitySettingsPage() {
       })
       .catch(() => {});
     api.listLdapGroupMappings().then((r) => setMappings(r.items)).catch(() => {});
-  }, []);
+  }, [canManage]);
+
+  if (identity === null) return <LoadingSkeleton />;
+  if (!canManage) return <ErrorAlert message="You need user.manage to manage directory identity." />;
 
   async function save() {
     setBusy(true);
@@ -128,16 +136,6 @@ export default function IdentitySettingsPage() {
 
   return (
     <>
-      <Link href="/settings" className="small muted">
-        &larr; Back to Settings
-      </Link>
-      <div className="topbar mt-4">
-        <div className="title">
-          <h1>Identity (LDAP)</h1>
-          <p>Directory sign-in: import users or groups and assign Netcomply roles.</p>
-        </div>
-      </div>
-
       {error && (
         <div className="errorbox" role="alert">
           {error}

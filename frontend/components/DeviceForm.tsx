@@ -1,7 +1,20 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, type CredentialProfile } from "@/lib/api";
+import { api, type CredentialProfile, type Site } from "@/lib/api";
+
+/** Predefined device roles (mirrors backend DeviceRole enum). */
+export const DEVICE_ROLES: { value: string; label: string }[] = [
+  { value: "core", label: "Core" },
+  { value: "distribution", label: "Distribution" },
+  { value: "access", label: "Access" },
+  { value: "edge", label: "Edge" },
+  { value: "firewall", label: "Firewall" },
+  { value: "wireless_controller", label: "Wireless Controller" },
+  { value: "load_balancer", label: "Load Balancer" },
+  { value: "storage", label: "Storage" },
+  { value: "out_of_band", label: "Out-of-Band Management" },
+];
 
 export interface DeviceFormValues {
   hostname: string;
@@ -10,6 +23,7 @@ export interface DeviceFormValues {
   transport: "ssh" | "https" | "netconf" | "restconf";
   role: string;
   site: string;
+  site_create: boolean;
   tags: string;
   ssh_port: number;
   credential_profile_id: string;
@@ -24,6 +38,7 @@ export const EMPTY_DEVICE_FORM: DeviceFormValues = {
   transport: "ssh",
   role: "access",
   site: "",
+  site_create: false,
   tags: "",
   ssh_port: 22,
   credential_profile_id: "",
@@ -46,6 +61,7 @@ export default function DeviceForm({
 }) {
   const [form, setForm] = useState(initial);
   const [profiles, setProfiles] = useState<CredentialProfile[]>([]);
+  const [sites, setSites] = useState<Site[]>([]);
 
   useEffect(() => {
     setForm(initial);
@@ -56,6 +72,10 @@ export default function DeviceForm({
       .listCredentialProfiles()
       .then((res) => setProfiles(res.items))
       .catch(() => setProfiles([]));
+    api
+      .listSites()
+      .then(setSites)
+      .catch(() => setSites([]));
   }, []);
 
   return (
@@ -177,11 +197,33 @@ export default function DeviceForm({
         </label>
         <label className="field">
           Site
-          <input
-            className="input"
+          <select
+            className="select"
             value={form.site}
             onChange={(e) => setForm({ ...form, site: e.target.value })}
-          />
+          >
+            <option value="">No site</option>
+            {sites.map((s) => (
+              <option key={s.id} value={s.name}>
+                {s.name}
+              </option>
+            ))}
+            {form.site && !sites.some((s) => s.name === form.site) && (
+              <option value={form.site}>{form.site}</option>
+            )}
+          </select>
+          <span className="hint">Sites are managed objects; create new ones on the Sites page or inline.</span>
+        </label>
+        <label className="field">
+          <span>
+            <input
+              type="checkbox"
+              className="mr-2"
+              checked={form.site_create}
+              onChange={(e) => setForm({ ...form, site_create: e.target.checked })}
+            />
+            Create this site if missing
+          </span>
         </label>
       </div>
       <div className="form-row">
@@ -192,10 +234,13 @@ export default function DeviceForm({
             value={form.role}
             onChange={(e) => setForm({ ...form, role: e.target.value })}
           >
-            <option value="access">Access</option>
-            <option value="distribution">Distribution</option>
-            <option value="core">Core</option>
+            {DEVICE_ROLES.map((r) => (
+              <option key={r.value} value={r.value}>
+                {r.label}
+              </option>
+            ))}
           </select>
+          <span className="hint">Roles are predefined and drive risk classification.</span>
         </label>
         <label className="field">
           Tags

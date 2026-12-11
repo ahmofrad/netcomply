@@ -17,6 +17,9 @@ class SiteLockRegistry:
         self._semaphores: dict[str, asyncio.Semaphore] = {}
 
     def for_site(self, site: str | None) -> asyncio.Semaphore:
+        # Callers pass a stable site identifier (site UUID string, or the
+        # device's site_id). Legacy device.site string callers are handled
+        # by execution/service.py passing site_id.
         key = (site or "").lower() or "__none__"
         sem = self._semaphores.get(key)
         if sem is None:

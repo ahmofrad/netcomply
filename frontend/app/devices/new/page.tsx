@@ -23,7 +23,7 @@ export default function AddDevicePage() {
         platform: values.platform,
         device_type: isFortios ? "firewall" : "switch",
         role: values.role || null,
-        site: values.site || null,
+        site: values.site ? { name: values.site, create: values.site_create } : null,
         tags: values.tags ? values.tags.split(",").map((t) => t.trim()).filter(Boolean) : [],
         transport: { type: values.transport, port: values.ssh_port },
         credential_profile_id: values.credential_profile_id || null,

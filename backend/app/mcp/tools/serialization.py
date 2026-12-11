@@ -42,7 +42,7 @@ def serialize_device(device) -> dict[str, Any]:
             "platform": device.platform,
             "model": device.model,
             "device_type": device.device_type,
-            "site": device.site,
+            "site": device.site.name if device.site is not None else None,
             "role": device.role,
             "enabled": device.enabled,
             "protected": device.protected,

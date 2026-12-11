@@ -28,7 +28,7 @@ async def test_assistant_message_updated_with_summary(client):
             "vendor": "fake",
             "platform": "fake",
             "device_type": "switch",
-            "site": "HQ",
+            "site": {"name": "HQ", "create": True},
             "role": "access",
             "credential_profile_id": profile.json()["id"],
         },
