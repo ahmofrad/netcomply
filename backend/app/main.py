@@ -20,6 +20,7 @@ from app.api.v1 import (
     devices,
     executions,
     identity,
+    mcp_servers,
     policies,
     runbooks,
     tasks,
@@ -82,13 +83,24 @@ def create_app() -> FastAPI:
     async def validation_error_handler(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
+        # exc.errors() can embed the raw (bytes) input for malformed bodies;
+        # echoing it breaks JSONResponse serialization and would turn a 422
+        # into a 500. Echo only JSON-safe scalar fields, never the payload.
+        errors = [
+            {
+                "type": e.get("type"),
+                "loc": [str(part) for part in e.get("loc", [])],
+                "msg": e.get("msg"),
+            }
+            for e in exc.errors()
+        ]
         return JSONResponse(
             status_code=422,
             content=_error_envelope(
                 ErrorCode.VALIDATION_FAILED.value,
                 "Request validation failed.",
                 request,
-                {"errors": exc.errors()},
+                {"errors": errors},
             ),
         )
 
@@ -106,6 +118,7 @@ def create_app() -> FastAPI:
     app.include_router(users.router, prefix="/api/v1")
     app.include_router(devices.router, prefix="/api/v1")
     app.include_router(devices.sites_router, prefix="/api/v1")
+    app.include_router(mcp_servers.router, prefix="/api/v1")
     app.include_router(credentials.router, prefix="/api/v1")
     app.include_router(tasks.router, prefix="/api/v1")
     app.include_router(approvals.router, prefix="/api/v1")

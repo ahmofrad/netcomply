@@ -40,5 +40,11 @@ def test_decrypt_with_wrong_key_fails(monkeypatch):
 def test_missing_key_fails_closed(monkeypatch):
     monkeypatch.delenv("NETCOMPLY_SECRET_ENCRYPTION_KEY", raising=False)
     get_settings.cache_clear()
-    with pytest.raises(crypto.SecretEncryptionError):
-        crypto.encrypt("anything")
+    try:
+        with pytest.raises(crypto.SecretEncryptionError):
+            crypto.encrypt("anything")
+    finally:
+        # Restore the env var and rebuild the cached settings so later test
+        # modules don't inherit the cleared-key state (suite-order coupling).
+        monkeypatch.setenv("NETCOMPLY_SECRET_ENCRYPTION_KEY", Fernet.generate_key().decode())
+        get_settings.cache_clear()

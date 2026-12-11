@@ -64,8 +64,10 @@ class TaskTarget(UUIDPrimaryKeyMixin, Base):
     task_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    device_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("devices.id", ondelete="RESTRICT"), nullable=False
+    # NULL only for an explicitly resolved outbound MCP target (source_metadata
+    # records server/tool identity); it is never treated as a device row.
+    device_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("devices.id", ondelete="RESTRICT"), nullable=True
     )
     selector_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     resolved_at: Mapped[datetime] = mapped_column(

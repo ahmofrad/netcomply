@@ -31,8 +31,11 @@ class TaskDetailOut(TaskOut):
 
 
 class TaskTargetOut(BaseModel):
-    device_id: str
+    device_id: str | None
     status: str
+    target_type: str = "device"
+    server_name: str | None = None
+    tool: str | None = None
 
 
 class ExplicitActionIn(BaseModel):
@@ -120,7 +123,18 @@ async def get_task(
         **_serialize_task(task).model_dump(),
         original_prompt=task.original_prompt,
         intent=task.intent_json,
-        targets=[{"device_id": str(t.device_id), "status": t.status} for t in task.targets],
+        targets=[
+            {
+                "device_id": str(t.device_id) if t.device_id else None,
+                "status": t.status,
+                **(
+                    t.selector_metadata
+                    if (t.selector_metadata or {}).get("target_type") == "mcp_server"
+                    else {}
+                ),
+            }
+            for t in task.targets
+        ],
     )
 
 

@@ -65,6 +65,18 @@ class AIService:
         raw = await self.provider.interpret(
             message, context=context, inventory_digest=inventory_digest
         )
+        actions = raw.get("actions") if isinstance(raw, dict) else None
+        if actions and actions[0].get("capability", "").startswith("mcp:"):
+            resolver = getattr(self.provider, "_resolve", None)
+            if resolver is None:
+                from app.core.errors import ErrorCode, NetcomplyError
+
+                raise NetcomplyError(
+                    "The external MCP catalog is not configured for this request.",
+                    code=ErrorCode.MCP_TOOL_NOT_ALLOWED,
+                    http_status=403,
+                )
+            raw = await resolver(raw)
         intent = parse_intent(raw)  # raises INTENT_SCHEMA_INVALID on bad shape
         self.validate_capabilities(intent)  # AI-003: allow-list + parameters
         self._normalize(intent)  # canonical enums after validation

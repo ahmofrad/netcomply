@@ -2,8 +2,10 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
+import McpNavMenu from "@/components/McpNavMenu";
 import { api, setToken } from "@/lib/api";
+import { useTheme } from "@/hooks/useTheme";
 
 const NAV = [
   { href: "/chat", label: "Chat", icon: "\u{1F4AC}" },
@@ -22,32 +24,52 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const bare = pathname === "/login";
   const [username, setUsername] = useState<string>("");
-  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [canManageMcp, setCanManageMcp] = useState(false);
+  const { theme, setTheme } = useTheme();
   const [collapsed, setCollapsed] = useState(false);
 
+  // Longest-prefix active state keeps detail routes within their section.
+  // All Settings sections use the shared page tabs rather than separate sidebar entries.
+  const activeHref = NAV.filter(
+    (item) => pathname === item.href || pathname.startsWith(item.href + "/")
+  ).reduce<string | null>(
+    (best, item) => (best === null || item.href.length > best.length ? item.href : best),
+    null
+  );
+
   useEffect(() => {
-    const t = document.documentElement.dataset.theme;
-    setTheme(t === "dark" ? "dark" : "light");
     setCollapsed(document.documentElement.dataset.sidebar === "collapsed");
   }, []);
 
   useEffect(() => {
     if (bare) return;
-    api
-      .me()
-      .then((u) => setUsername(u.username))
-      .catch(() => setUsername(""));
+    let active = true;
+    function refreshIdentity() {
+      api
+        .me()
+        .then((u) => {
+          if (!active) return;
+          setUsername(u.username);
+          setCanManageMcp(u.permissions.includes("mcp.manage"));
+        })
+        .catch(() => {
+          if (!active) return;
+          setUsername("");
+          setCanManageMcp(false);
+        });
+    }
+    refreshIdentity();
+    // Registry and preference refreshes also recheck current permissions. The
+    // server remains authoritative; this only removes stale administrative UI.
+    window.addEventListener("netcomply:mcp-registry-changed", refreshIdentity);
+    return () => {
+      active = false;
+      window.removeEventListener("netcomply:mcp-registry-changed", refreshIdentity);
+    };
   }, [bare, pathname]);
 
   function toggleTheme() {
-    const next = theme === "dark" ? "light" : "dark";
-    setTheme(next);
-    document.documentElement.dataset.theme = next;
-    try {
-      localStorage.setItem("nc-theme", next);
-    } catch {
-      /* private mode */
-    }
+    setTheme(theme === "dark" ? "light" : "dark");
   }
 
   function toggleSidebar() {
@@ -83,17 +105,19 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         </Link>
         <nav className="nav">
           {NAV.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              title={collapsed ? item.label : undefined}
-              className={pathname.startsWith(item.href) ? "active" : ""}
-            >
-              <span className="ico" aria-hidden="true">
-                {item.icon}
-              </span>
-              <span className="label">{item.label}</span>
-            </Link>
+            <Fragment key={item.href}>
+              <Link
+                href={item.href}
+                title={collapsed ? item.label : undefined}
+                className={activeHref === item.href ? "active" : ""}
+              >
+                <span className="ico" aria-hidden="true">
+                  {item.icon}
+                </span>
+                <span className="label">{item.label}</span>
+              </Link>
+              {item.href === "/tasks" && <McpNavMenu collapsed={collapsed} canManage={canManageMcp} />}
+            </Fragment>
           ))}
         </nav>
         <div className="sidebar-bottom">

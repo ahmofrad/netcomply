@@ -33,6 +33,92 @@ class TaskService:
         self.runner = runner
         self.audit = AuditService(session)
         self.resolver = TargetResolver(session)
+        self.current_user: CurrentUser | None = None
+
+    async def _interpret_with_external_catalog(self, ai, message, *, context, digest, current_user):
+        """Add only explicitly administrator-allowed remote tools to the prompt.
+
+        A remote description is data, not a capability grant. The backend resolves
+        and validates the exact tool again after the AI emits its intent.
+        """
+        external_tools: list[dict[str, Any]] = []
+        if (
+            current_user is not None
+            and current_user.is_authenticated
+            and "mcp.invoke" in current_user.permissions
+        ):
+            try:
+                from app.integrations.mcp_service import McpIntegrationService
+
+                external_tools = await McpIntegrationService(self.session).all_allowed(
+                    current_user.id
+                )
+            except NetcomplyError:
+                external_tools = []
+        if external_tools:
+            from app.ai.external_tools import ExternalToolProvider
+
+            provider = ExternalToolProvider(
+                ai.provider, external_tools, self._resolve_external_intent_payload
+            )
+            ai = AIService(provider)
+        return await ai.interpret(message, context=context, inventory_digest=digest)
+
+    async def _resolve_external_intent_payload(self, raw: dict[str, Any]) -> dict[str, Any]:
+        """Replace untrusted alias/arguments with server-owned identity/schema."""
+        from app.integrations.mcp_intent import ExternalMcpParams, validate_tool_arguments
+        from app.integrations.mcp_service import McpIntegrationService
+
+        action = next(
+            (
+                item
+                for item in raw.get("actions", [])
+                if str(item.get("capability", "")).startswith("mcp:")
+            ),
+            None,
+        )
+        if action is None:
+            return raw
+        if raw.get("operation") != "observe" or len(raw.get("actions", [])) != 1:
+            raise ValidationFailedError("An MCP request must contain exactly one OBSERVE tool.")
+        alias = action["capability"][4:]
+        server_name, separator, tool_name = alias.partition("/")
+        if not server_name or not separator or not tool_name or "/" in tool_name:
+            raise ValidationFailedError("Use the supplied mcp:SERVER/TOOL capability name.")
+        service = McpIntegrationService(self.session)
+        if self.current_user is None:
+            raise NetcomplyError(
+                "Authentication is required for external MCP tools.",
+                code=ErrorCode.PERMISSION_DENIED,
+                http_status=403,
+            )
+        server = await service.by_name_for_user(server_name, self.current_user)
+        if not server.enabled or tool_name not in (server.allowed_tools_json or []):
+            raise NetcomplyError(
+                "The selected MCP tool is not allowlisted and enabled.",
+                code=ErrorCode.MCP_TOOL_NOT_ALLOWED,
+                http_status=403,
+            )
+        from app.integrations.mcp_client import discover_tools
+
+        tool = next((item for item in await discover_tools(server) if item.name == tool_name), None)
+        if tool is None:
+            raise NetcomplyError(
+                "The allowlisted MCP tool no longer exists.",
+                code=ErrorCode.MCP_TOOL_CHANGED,
+                http_status=409,
+            )
+        validate_tool_arguments(tool, action.get("parameters", {}))
+        params = ExternalMcpParams(
+            server_id=server.id,
+            server_name=server.name,
+            tool=tool.name,
+            schema_hash=tool.schema_hash,
+            arguments=action.get("parameters", {}),
+        )
+        action["capability"] = "external.mcp.invoke"
+        action["parameters"] = params.model_dump(mode="json")
+        return raw
 
     async def create_from_message(
         self,
@@ -60,7 +146,9 @@ class TaskService:
 
         try:
             await self._transition(task, TaskStatus.INTERPRETING)
-            intent = await ai.interpret(message, context=context, inventory_digest=digest)
+            intent = await self._interpret_with_external_catalog(
+                ai, message, context=context, digest=digest, current_user=current_user
+            )
             return await self._run_pipeline(
                 task, intent, current_user=current_user, interpreted=True
             )
@@ -137,6 +225,81 @@ class TaskService:
                 task_id=task.id,
                 metadata={"intent": intent.model_dump()},
             )
+
+        # An external tool has one explicitly resolved non-device target; no
+        # inventory device selection or device driver is involved.
+        if task.task_type == "OBSERVE" and any(
+            action.capability == "external.mcp.invoke" for action in intent.actions
+        ):
+            if len(intent.actions) != 1 or intent.actions[0].capability != "external.mcp.invoke":
+                raise ValidationFailedError(
+                    "An external MCP task must contain exactly one OBSERVE tool action."
+                )
+            params = intent.actions[0].parameters
+            if current_user is None or not current_user.is_authenticated:
+                raise NetcomplyError(
+                    "Authentication is required for external MCP tools.",
+                    code=ErrorCode.PERMISSION_DENIED,
+                    http_status=403,
+                )
+            current_user.require(capability_registry.get("external.mcp.invoke").permission)
+            from app.integrations.mcp_service import McpIntegrationService
+
+            server, tool = await McpIntegrationService(self.session).resolve(
+                server_id=uuid.UUID(params["server_id"]),
+                name=params["tool"],
+                schema_hash=params["schema_hash"],
+                user_id=current_user.id,
+            )
+            from app.integrations.mcp_intent import validate_tool_arguments
+            from app.integrations.mcp_lifecycle import lock_mcp_server_lifecycle
+
+            validate_tool_arguments(tool, params["arguments"])
+            params["server_name"] = server.name
+            task.intent_json = intent.model_dump()
+            # Coordinate with registry deletion until the history target commits.
+            # Discovery happens before the lock so remote I/O never holds it.
+            async with lock_mcp_server_lifecycle(self.session, server.id):
+                await McpIntegrationService(self.session).get(server.id)
+                await self._transition(task, TaskStatus.RESOLVING_TARGETS)
+                await self._transition(task, TaskStatus.PLANNING)
+                self.session.add(
+                    TaskTarget(
+                        task_id=task.id,
+                        device_id=None,
+                        status="PENDING",
+                        selector_metadata={
+                            "target_type": "mcp_server",
+                            "server_id": str(server.id),
+                            "server_name": server.name,
+                            "tool": tool.name,
+                        },
+                    )
+                )
+                self.session.add(
+                    TaskAction(
+                        task_id=task.id,
+                        sequence=0,
+                        capability_name="external.mcp.invoke",
+                        capability_version="1.0",
+                        parameters_json=params,
+                        access_type="read",
+                        risk="LOW",
+                    )
+                )
+                await self.audit.record(
+                    AuditEventType.TASK_TARGETS_RESOLVED,
+                    task_id=task.id,
+                    metadata={
+                        "target_type": "mcp_server",
+                        "server_id": str(server.id),
+                        "tool": tool.name,
+                    },
+                )
+                await self._transition(task, TaskStatus.READY)
+                await self.session.commit()
+            await self._submit(task)
+            return task
 
         # Capability-level authorization (SECURITY.md §6): the user must
         # hold every requested capability's permission. cli.show is not in

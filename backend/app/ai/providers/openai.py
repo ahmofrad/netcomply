@@ -154,6 +154,24 @@ class OpenAIProvider:
             http_status=503,
         )
 
+    @staticmethod
+    def _extract_intent_body(body: dict[str, Any]) -> dict[str, Any]:
+        try:
+            parsed = _extract_json_object(str(body["choices"][0]["message"]["content"]))
+        except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
+            raise NetcomplyError(
+                "The AI provider returned a malformed response.",
+                code=ErrorCode.AI_PROVIDER_ERROR,
+                http_status=503,
+            ) from exc
+        if not isinstance(parsed, dict):
+            raise NetcomplyError(
+                "The AI provider returned a non-object response.",
+                code=ErrorCode.AI_PROVIDER_ERROR,
+                http_status=503,
+            )
+        return parsed
+
     async def interpret(
         self,
         message: str,

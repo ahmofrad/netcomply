@@ -40,8 +40,13 @@ ALL_PERMISSIONS = [
     "task.create",
     "task.read",
     "task.approve",
+    "mcp.use",
+    "mcp.read",
+    "mcp.manage",
+    "mcp.invoke",
     "audit.read",
     "user.manage",
+    "capability.manage",
     "device.get_facts",
     "device.get_config",
     "device.get_users",
@@ -123,7 +128,7 @@ ALL_PERMISSIONS = [
 ]
 
 ROLE_PERMISSIONS: dict[str, list[str]] = {
-    "viewer": ["device.read", "task.read", "audit.read", "policy.read"],
+    "viewer": ["device.read", "task.read", "audit.read", "policy.read", "mcp.use", "mcp.read"],
     "operator": [
         "device.read",
         "task.read",
@@ -375,7 +380,9 @@ class CurrentUser:
         self.user = user
         self.id = user.id if user else None
         self.username = user.username if user else "system"
-        self.permissions = permissions
+        self.permissions = (
+            permissions | frozenset({"mcp.read"}) if "mcp.use" in permissions else permissions
+        )
 
     @property
     def is_authenticated(self) -> bool:

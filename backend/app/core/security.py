@@ -6,6 +6,7 @@ LLM prompt should pass through these helpers first.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -52,7 +53,16 @@ _LINE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
             r"(\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s,;\"'}]+)",
             re.IGNORECASE,
         ),
-        lambda match: match.group(0)[: match.start(2) - match.start(0)] + REDACTED,
+        lambda match: (
+            match.group(0)[: match.start(2) - match.start(0)]
+            + (
+                json.dumps(REDACTED)
+                if match.group(2).startswith('"')
+                else f"'{REDACTED}'"
+                if match.group(2).startswith("'")
+                else REDACTED
+            )
+        ),
     ),
     (re.compile(r"(://[^:/\s]+:)[^@\s]+(@)"), r"\1" + REDACTED + r"\2"),
 ]

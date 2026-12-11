@@ -13,13 +13,6 @@ export interface Page {
   total: number;
 }
 
-export interface Site {
-  id: string;
-  name: string;
-  description: string | null;
-  device_count: number;
-}
-
 export interface Device {
   id: string;
   hostname: string;
@@ -43,9 +36,56 @@ export interface Device {
   created_at: string | null;
 }
 
+export interface Site {
+  id: string;
+  name: string;
+  description: string | null;
+  device_count: number;
+}
+
 export interface DeviceListResponse {
   items: Device[];
   page: Page;
+}
+
+export interface McpServer {
+  id: string;
+  name: string;
+  url: string;
+  enabled: boolean;
+  verify_tls: boolean;
+  has_token: boolean;
+  allowed_tools: string[];
+  group_ids: string[];
+  user_enabled: boolean;
+  accessible: boolean;
+}
+
+export interface McpAccessGroup {
+  id: string;
+  name: string;
+  description: string | null;
+  user_ids: string[];
+  built_in: boolean;
+}
+
+export interface McpTool {
+  name: string;
+  description: string;
+  input_schema: { properties?: Record<string, unknown>; required?: string[] };
+  schema_hash: string;
+  allowlisted: boolean;
+}
+
+export interface McpServerInput {
+  name?: string;
+  url?: string;
+  enabled?: boolean;
+  verify_tls?: boolean;
+  bearer_token?: string;
+  clear_token?: boolean;
+  allowed_tools?: string[];
+  group_ids?: string[];
 }
 
 export interface Task {
@@ -626,6 +666,32 @@ export const api = {
     const qs = params ? "?" + new URLSearchParams(params).toString() : "";
     return request<{ items: AuditEvent[]; page: Page }>(`/api/v1/audit-events${qs}`);
   },
+  listMcpServers: () => request<{ items: McpServer[] }>("/api/v1/mcp-servers"),
+  createMcpServer: (payload: McpServerInput) =>
+    request<McpServer>("/api/v1/mcp-servers", { method: "POST", body: JSON.stringify(payload) }),
+  updateMcpServer: (id: string, payload: McpServerInput) =>
+    request<McpServer>(`/api/v1/mcp-servers/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  deleteMcpServer: (id: string) =>
+    request<void>(`/api/v1/mcp-servers/${id}`, { method: "DELETE" }),
+  discoverMcpTools: (id: string) =>
+    request<{ items: McpTool[]; discovered_total: number }>(`/api/v1/mcp-servers/${id}/discover`, { method: "POST" }),
+  authorizedMcpTools: (id: string) =>
+    request<{ items: McpTool[]; discovered_total: number }>(`/api/v1/mcp-servers/${id}/tools`, { method: "POST" }),
+  invokeMcpTool: (id: string, payload: { tool: string; arguments: Record<string, unknown>; schema_hash?: string }) =>
+    request<{ task_id: string; status: string }>(`/api/v1/mcp-servers/${id}/invoke`, {
+      method: "POST", body: JSON.stringify(payload),
+    }),
+  setMcpPreference: (id: string, enabled: boolean) =>
+    request<McpServer>(`/api/v1/mcp-servers/${id}/preference`, {
+      method: "PATCH", body: JSON.stringify({ enabled }),
+    }),
+  listMcpGroups: () => request<{ items: McpAccessGroup[] }>("/api/v1/mcp-groups"),
+  createMcpGroup: (payload: { name: string; description: string | null; user_ids: string[] }) =>
+    request<McpAccessGroup>("/api/v1/mcp-groups", { method: "POST", body: JSON.stringify(payload) }),
+  updateMcpGroupMembers: (id: string, userIds: string[]) =>
+    request<McpAccessGroup>(`/api/v1/mcp-groups/${id}/members`, {
+      method: "PUT", body: JSON.stringify({ user_ids: userIds }),
+    }),
   listSites: () => request<Site[]>(`/api/v1/sites`),
   createSite: (name: string, description?: string) =>
     request<Site>(`/api/v1/sites`, {
