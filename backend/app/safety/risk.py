@@ -28,6 +28,43 @@ def assess_shutdown_item(device: Device, interface: InterfaceState | None) -> Ri
     return risk
 
 
+# Interface-family edits that never touch forwarding: they change documentation
+# (description) or reset counters. An uplink/trunk is no riskier for those, so
+# topology role must not escalate them — otherwise a doc-only edit on a trunk
+# plans as HIGH and can never qualify for policy auto-approval (ADR-0008).
+_NON_CONNECTIVITY_CAPS = frozenset(
+    {
+        "interface.set_description",
+        "interface.clear_counters",
+    }
+)
+
+
+def maximum_risk(base: RiskLevel, minimum: RiskLevel | None = None) -> RiskLevel:
+    return _max(base, minimum) if minimum is not None else base
+
+
+def assess_interface_item(
+    device: Device,
+    interface: InterfaceState | None,
+    capability: str,
+    base: RiskLevel | None = None,
+) -> RiskLevel:
+    """Per-item risk for an interface-family change (PRD §24).
+
+    Base risk always comes from the capability's own registry entry; the
+    topology-aware escalation from `assess_shutdown_item` applies only to
+    capabilities that can interrupt forwarding. Protected/core devices
+    escalate every interface write.
+    """
+    base = base or capability_registry.get(capability).risk
+    if capability in _NON_CONNECTIVITY_CAPS:
+        if device.protected or (device.role or "").lower() == "core":
+            return _max(base, RiskLevel.MEDIUM)
+        return base
+    return _max(assess_shutdown_item(device, interface), base)
+
+
 def assess_plan(item_risks: list[RiskLevel], device_count: int, item_count: int) -> RiskLevel:
     """Plan-level blast radius (PRD §24, SECURITY.md §13)."""
     if not item_risks:

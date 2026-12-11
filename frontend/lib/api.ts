@@ -259,6 +259,33 @@ export interface CollectionStatus {
   };
 }
 
+export type CapabilityRisk = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+export type CapabilityAccess = "read" | "write";
+
+/** One registered capability as returned by GET /api/v1/capabilities (enriched). */
+export interface CapabilityRecord {
+  name: string;
+  version: string;
+  description: string;
+  operation_type: string;
+  access: CapabilityAccess;
+  risk: CapabilityRisk;
+  permission: string;
+  approval_required: boolean;
+  supported_platforms: string[];
+  /** True when the description or base risk differs from the code default. */
+  customized: boolean;
+  default: { description: string; risk: CapabilityRisk; approval_required: boolean };
+  updated_at: string | null;
+}
+
+/** Partial update accepted by PATCH /api/v1/capabilities/{name}. */
+export interface CapabilityUpdatePayload {
+  description?: string;
+  risk?: CapabilityRisk;
+  updated_at?: string | null;
+}
+
 export interface TopologyGraph {
   nodes: {
     id: string;
@@ -698,8 +725,14 @@ export const api = {
     request<UserRecord>(`/api/v1/users/${id}/disable`, { method: "POST" }),
   listApprovals: () => request<{ items: ApprovalRecord[] }>(`/api/v1/approvals`),
   collectionStatus: () => request<CollectionStatus>(`/api/v1/collection/status`),
-  listCapabilities: () =>
-    request<{ items: { name: string; access: string; risk: string }[] }>(`/api/v1/capabilities`),
+  listCapabilities: () => request<{ items: CapabilityRecord[] }>(`/api/v1/capabilities`),
+  updateCapability: (name: string, payload: CapabilityUpdatePayload) =>
+    request<CapabilityRecord>(`/api/v1/capabilities/${encodeURIComponent(name)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  restoreCapabilityDefaults: () =>
+    request<{ items: CapabilityRecord[] }>(`/api/v1/capabilities/restore-defaults`, { method: "POST" }),
   listAuditEvents: (params?: Record<string, string>) => {
     const qs = params ? "?" + new URLSearchParams(params).toString() : "";
     return request<{ items: AuditEvent[]; page: Page }>(`/api/v1/audit-events${qs}`);

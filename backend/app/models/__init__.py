@@ -2,6 +2,7 @@
 
 from app.models.audit import AuditEvent
 from app.models.base import Base
+from app.models.capabilities import CapabilityMetadataOverride
 from app.models.chat import ChatMessage, ChatSession, TaskResult
 from app.models.collection_coordination import CollectionLease
 from app.models.execution import DeviceLock, Execution, ExecutionStep, Snapshot
@@ -24,6 +25,7 @@ __all__ = [
     "Approval",
     "AuditEvent",
     "Base",
+    "CapabilityMetadataOverride",
     "ChangeItem",
     "ChangePlan",
     "ChatMessage",

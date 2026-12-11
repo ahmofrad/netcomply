@@ -15,6 +15,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.service import AuditService
+from app.capabilities.administration import apply_metadata
+from app.capabilities.registry import Capability
 from app.capabilities.registry import get as registry_get
 from app.core.config import get_settings
 from app.core.enums import AuditEventType, ChangeItemStatus, ChangePlanStatus
@@ -26,7 +28,7 @@ from app.models.inventory import Device
 from app.models.planning import ChangeItem, ChangePlan
 from app.models.tasks import Task, TaskAction, TaskTarget
 from app.safety.interface_safety import evaluate_interface_shutdown
-from app.safety.risk import assess_plan, assess_shutdown_item
+from app.safety.risk import assess_interface_item, assess_plan
 
 log = get_logger(__name__)
 
@@ -47,6 +49,19 @@ class PlanningService:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
         self.audit = AuditService(session)
+        self._capability_metadata: dict[str, Capability] = {}
+
+    async def _effective_capability(self, name: str) -> Capability:
+        """Resolve administrator base risk in this planning transaction."""
+        if name not in self._capability_metadata:
+            resolved = await apply_metadata(self.session, [registry_get(name)])
+            self._capability_metadata[name] = resolved[0]
+        return self._capability_metadata[name]
+
+    def _risk(self, name: str, minimum=None) -> str:
+        from app.safety.risk import maximum_risk
+
+        return maximum_risk(self._capability_metadata[name].risk, minimum).value
 
     async def build_plan(self, task: Task) -> ChangePlan:
         targets = (
@@ -122,7 +137,7 @@ class PlanningService:
     ) -> list[ChangeItem]:
         # Platform gate (deterministic): a capability unsupported on this
         # device platform plans as BLOCKED, never as a deferred execution error.
-        capability = registry_get(action.capability_name)
+        capability = await self._effective_capability(action.capability_name)
         if device.platform.lower() not in capability.supported_platforms:
             return [
                 self._item(
@@ -276,7 +291,9 @@ class PlanningService:
         proposed = (
             {"vlan_id": vlan_id, "name": name} if capability == "vlan.create" else {"absent": True}
         )
-        risk = "HIGH" if capability == "vlan.delete" else "MEDIUM"
+        from app.core.enums import RiskLevel
+
+        risk = self._risk(capability, RiskLevel.HIGH if capability == "vlan.delete" else None)
         return [
             self._item(
                 plan,
@@ -360,7 +377,7 @@ class PlanningService:
                 ChangeItemStatus.PLANNED.value,
                 task.original_prompt or "Persist running config",
                 [],
-                risk="MEDIUM",
+                risk=self._risk(action.capability_name),
             )
         ]
 
@@ -393,7 +410,7 @@ class PlanningService:
                         "status": "FAIL" if device.protected else "PASS",
                     }
                 ],
-                risk="CRITICAL",
+                risk=self._risk(action.capability_name),
             )
         ]
 
@@ -410,9 +427,12 @@ class PlanningService:
         status,
         reason,
         prechecks,
-        risk="MEDIUM",
+        risk: str | None = None,
     ) -> ChangeItem:
         from app.models.planning import ChangeItem as _CI
+
+        # Preserve specialized safety floors while applying effective base risk.
+        risk = risk or self._risk(action.capability_name)
 
         item = _CI(
             change_plan_id=plan.id,
@@ -461,7 +481,7 @@ class PlanningService:
                         "status": "FAIL" if device.protected else "PASS",
                     }
                 ],
-                risk="HIGH" if capability == "snmp.set_community" else "MEDIUM",
+                risk=self._risk(capability),
             )
         ]
 
@@ -505,7 +525,7 @@ class PlanningService:
                         "status": "FAIL" if device.protected else "PASS",
                     }
                 ],
-                risk="MEDIUM",
+                risk=self._risk(action.capability_name),
             )
         ]
 
@@ -589,7 +609,7 @@ class PlanningService:
                         "status": "FAIL" if device.protected else "PASS",
                     }
                 ],
-                risk="HIGH" if capability == "address.delete" else "MEDIUM",
+                risk=self._risk(capability),
             )
         ]
 
@@ -730,7 +750,7 @@ class PlanningService:
                 status,
                 " ".join(blocked) or (task.original_prompt or "Requested change"),
                 prechecks,
-                risk="HIGH",
+                risk=self._risk(capability),
             )
         ]
 
@@ -847,7 +867,7 @@ class PlanningService:
                         "status": "FAIL" if missing_members else "PASS",
                     }
                 ],
-                risk="HIGH" if capability == "address_group.delete" else "MEDIUM",
+                risk=self._risk(capability),
             )
         ]
 
@@ -902,7 +922,9 @@ class PlanningService:
                 prechecks=evaluation.prechecks
                 + ({"name": "interface_is_trunk", "status": "PASS"},),
             )
-        item_risk = assess_shutdown_item(device, interface)
+        item_risk = assess_interface_item(
+            device, interface, capability, self._capability_metadata[capability].risk
+        )
 
         proposed = self._proposed_state(capability, action.parameters_json)
 
