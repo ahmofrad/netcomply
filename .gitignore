@@ -11,8 +11,14 @@ node_modules/
 .next/
 out/
 
-# Environment & secrets — never commit real keys
+# Environment & secrets - never commit real keys
 .env
+
+# NetBox integration sandbox runtime state (docs/netbox/)
+docs/netbox/sandbox/.env
+docs/netbox/sandbox/plugin/venv/
+docs/netbox/sandbox/plugin/*.egg-info/
+docs/netbox/sandbox/*.log
 *.local
 
 # OS / editors
