@@ -27,8 +27,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               "try{var t=localStorage.getItem('nc-theme');" +
               "if(!t)t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';" +
               "document.documentElement.dataset.theme=t;" +
-              "var c=localStorage.getItem('nc-sidebar');" +
-              "if(c==='collapsed')document.documentElement.dataset.sidebar='collapsed';}catch(e){}",
+              "}catch(e){}",
           }}
         />
         <AppShell>{children}</AppShell>

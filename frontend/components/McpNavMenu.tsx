@@ -6,7 +6,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type McpServer } from "@/lib/api";
 
 interface McpNavMenuProps {
-  collapsed: boolean;
   canManage: boolean;
 }
 
@@ -24,7 +23,7 @@ export function mcpEndpointHost(url: string): string {
 }
 
 /** A disclosure menu for the caller's authorized MCP objects; never a route link. */
-export default function McpNavMenu({ collapsed, canManage }: McpNavMenuProps) {
+export default function McpNavMenu({ canManage }: McpNavMenuProps) {
   const pathname = usePathname();
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -203,7 +202,6 @@ export default function McpNavMenu({ collapsed, canManage }: McpNavMenuProps) {
         ref={triggerRef}
         className={`mcp-nav-trigger nav-item${active ? " active" : ""}${open ? " expanded" : ""}`}
         type="button"
-        title={collapsed ? "MCP connections" : undefined}
         aria-label="MCP connections"
         aria-haspopup="menu"
         aria-expanded={open}

@@ -3,13 +3,11 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Fragment, useEffect, useState } from "react";
-import GlobalSearch from "@/components/GlobalSearch";
 import McpNavMenu from "@/components/McpNavMenu";
 import NavIcon from "@/components/NavIcon";
 import { ToastProvider } from "@/components/Toast";
 import { api, setToken } from "@/lib/api";
 import { RUNNING_STATUSES } from "@/lib/status";
-import { useTheme } from "@/hooks/useTheme";
 
 const NAV = [
   { href: "/chat", label: "Chat", icon: "chat" },
@@ -31,8 +29,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const [canManageMcp, setCanManageMcp] = useState(false);
   const [approvalCount, setApprovalCount] = useState<number | null>(null);
   const [runningCount, setRunningCount] = useState<number | null>(null);
-  const { theme, setTheme } = useTheme();
-  const [collapsed, setCollapsed] = useState(false);
 
   // Longest-prefix active state keeps detail routes within their section.
   // All Settings sections use the shared page tabs rather than separate sidebar entries.
@@ -42,10 +38,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     (best, item) => (best === null || item.href.length > best.length ? item.href : best),
     null
   );
-
-  useEffect(() => {
-    setCollapsed(document.documentElement.dataset.sidebar === "collapsed");
-  }, []);
 
   useEffect(() => {
     if (bare) return;
@@ -100,7 +92,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     };
   }, [bare, pathname]);
 
-  // Keyboard shortcuts: "c" starts a new chat, "/" focuses search (GlobalSearch).
+  // Keyboard shortcut: "c" starts a new chat.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -121,25 +113,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     return () => document.removeEventListener("keydown", onKey);
   }, [bare, pathname, router]);
 
-  function toggleTheme() {
-    setTheme(theme === "dark" ? "light" : "dark");
-  }
-
-  function toggleSidebar() {
-    const next = !collapsed;
-    setCollapsed(next);
-    if (next) {
-      document.documentElement.dataset.sidebar = "collapsed";
-    } else {
-      delete document.documentElement.dataset.sidebar;
-    }
-    try {
-      localStorage.setItem("nc-sidebar", next ? "collapsed" : "expanded");
-    } catch {
-      /* private mode */
-    }
-  }
-
   function logout() {
     setToken(null);
     router.push("/login");
@@ -157,13 +130,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <ToastProvider>
-      <div className={`app${collapsed ? " sidebar-collapsed" : ""}`}>
+      <div className="app">
         <aside className="sidebar">
           <Link className="brand" href="/chat">
             <div className="logo">N</div>
             <span>Netcomply</span>
           </Link>
-          <GlobalSearch />
           <nav className="nav" aria-label="Main">
             {NAV.map((item) => {
               const count = badgeFor(item);
@@ -172,7 +144,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 <Fragment key={item.href}>
                   <Link
                     href={item.href}
-                    title={collapsed ? item.label : undefined}
+                    title={item.label}
                     className={activeHref === item.href ? "active" : ""}
                     aria-current={activeHref === item.href ? "page" : undefined}
                   >
@@ -189,42 +161,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                       </span>
                     )}
                   </Link>
-                  {item.href === "/tasks" && <McpNavMenu collapsed={collapsed} canManage={canManageMcp} />}
+                  {item.href === "/tasks" && <McpNavMenu canManage={canManageMcp} />}
                 </Fragment>
               );
             })}
           </nav>
           <div className="sidebar-bottom">
-            <button
-              className="small settings-label shell-btn"
-              onClick={toggleTheme}
-              title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-            >
-              <span className="ico" aria-hidden="true">
-                <NavIcon name={theme === "dark" ? "sun" : "moon"} />
-              </span>{" "}
-              <span className="label">{theme === "dark" ? "Light mode" : "Dark mode"}</span>
-            </button>
-            <button
-              className="small settings-label shell-btn"
-              onClick={toggleSidebar}
-              title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            >
-              <span className="ico" aria-hidden="true">
-                <NavIcon name={collapsed ? "expand" : "collapse"} />
-              </span>{" "}
-              <span className="label">Collapse</span>
-            </button>
-            <button
-              className="small settings-label shell-btn"
-              onClick={logout}
-              title="Sign out"
-            >
-              <span aria-hidden="true">
-                <NavIcon name="logout" />
-              </span>{" "}
-              <span className="label">Sign out</span>
-            </button>
             <div className="user-card">
               <div className="avatar" aria-hidden="true">
                 {username ? username.slice(0, 2).toUpperCase() : ".."}
@@ -233,6 +175,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 {username || "Not signed in"}
                 <small>Netcomply user</small>
               </div>
+              <button
+                className="user-signout"
+                onClick={logout}
+                title="Sign out"
+                aria-label="Sign out"
+              >
+                <NavIcon name="logout" />
+              </button>
             </div>
           </div>
         </aside>

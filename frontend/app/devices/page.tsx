@@ -30,7 +30,6 @@ function DevicesPageInner() {
   const [testingId, setTestingId] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState<SortKey>("hostname");
   const [sortDir, setSortDir] = useState<1 | -1>(1);
-  const [collapsedSites, setCollapsedSites] = useState<Set<string>>(new Set());
 
   const search = searchParams.get("search") ?? "";
   const vendor = searchParams.get("vendor") ?? "";
@@ -100,18 +99,6 @@ function DevicesPageInner() {
     return [...filtered].sort((a, b) => keyOf(a).localeCompare(keyOf(b)) * sortDir);
   }, [devices, status, sortKey, sortDir]);
 
-  const groups = useMemo(() => {
-    if (visible === null) return null;
-    const map = new Map<string, Device[]>();
-    for (const d of visible) {
-      const name = d.site?.name ?? "No site";
-      const list = map.get(name) ?? [];
-      list.push(d);
-      map.set(name, list);
-    }
-    return [...map.entries()].sort(([a], [b]) => a.localeCompare(b));
-  }, [visible]);
-
   function toggleSort(key: SortKey) {
     if (sortKey === key) setSortDir((d) => (d === 1 ? -1 : 1));
     else {
@@ -129,15 +116,6 @@ function DevicesPageInner() {
         </button>
       </th>
     );
-  }
-
-  function toggleGroup(name: string) {
-    setCollapsedSites((current) => {
-      const next = new Set(current);
-      if (next.has(name)) next.delete(name);
-      else next.add(name);
-      return next;
-    });
   }
 
   const applyConnectivityResult = useCallback(
@@ -300,45 +278,26 @@ function DevicesPageInner() {
           </EmptyState>
         )}
 
-        {groups !== null &&
-          groups.map(([name, rows]) => {
-            const collapsed = collapsedSites.has(name);
-            return (
-              <div key={name} className="mt-4">
-                <button
-                  type="button"
-                  className="section-toggle"
-                  aria-expanded={!collapsed}
-                  onClick={() => toggleGroup(name)}
-                >
-                  <span aria-hidden="true">{collapsed ? "▸" : "▾"}</span>
-                  {name} <span className="tagchip">{rows.length}</span>
-                </button>
-                {!collapsed && (
-                  <div className="table-wrap mt-2">
-                    <table className={`table ${density === "compact" ? "table-compact" : ""}`}>
-                      <caption className="sr-only">
-                        Devices in {name} with connectivity status
-                      </caption>
-                      <thead>
-                        <tr>
-                          {sortHeader("hostname", "Hostname")}
-                          {sortHeader("management_ip", "IP Address")}
-                          {sortHeader("vendor", "Vendor")}
-                          <th>Type</th>
-                          {sortHeader("site", "Site")}
-                          <th>Role</th>
-                          {sortHeader("status", "Status")}
-                          <th>Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody>{rows.map(renderRow)}</tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            );
-          })}
+        {visible !== null && visible.length > 0 && (
+          <div className="table-wrap mt-4">
+            <table className={`table ${density === "compact" ? "table-compact" : ""}`}>
+              <caption className="sr-only">Devices with connectivity status</caption>
+              <thead>
+                <tr>
+                  {sortHeader("hostname", "Hostname")}
+                  {sortHeader("management_ip", "IP Address")}
+                  {sortHeader("vendor", "Vendor")}
+                  <th>Type</th>
+                  {sortHeader("site", "Site")}
+                  <th>Role</th>
+                  {sortHeader("status", "Status")}
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>{visible.map(renderRow)}</tbody>
+            </table>
+          </div>
+        )}
       </section>
     </>
   );
