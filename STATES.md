@@ -33,7 +33,7 @@ Tasks represent user intent and lifecycle state. Execution attempts are tracked 
 | `AWAITING_APPROVAL` | No | A write plan exists and is waiting for an approval decision. |
 | `APPROVED` | No | An authorized user approved the exact current plan version. |
 | `PRECHECK` | No | Post-approval, pre-execution state refresh is running. |
-| `EXECUTING` | No | Task is actively interacting with devices. |
+| `EXECUTING` | No | Task is actively performing its device operation, governed external MCP observation, or fixed inventory import workflow. |
 | `VERIFYING` | No | Post-execution verification is running. |
 | `SUCCESS` | Yes | All required operations completed successfully or returned a valid `NO_CHANGE`. |
 | `PARTIAL` | Yes | Some items succeeded; others failed or were skipped. |
@@ -58,10 +58,32 @@ Invalid transitions are rejected server-side with `TASK_STATE_CONFLICT`.
 
 | Value | Description |
 |---|---|
-| `OBSERVE` | Reads network state. |
+| `OBSERVE` | Reads device/network state or a governed external MCP observation; the fixed NetBox inventory import workflow also runs as an OBSERVE task. |
 | `PLAN` | Calculates a potential change without applying it. |
 | `CHANGE` | Modifies network state. Requires approval in v0.1. |
 | `VERIFY` | Confirms a known condition or post-change state. |
+
+## 4a. Device Role (predefined vocabulary, v0.10)
+
+`devices.role` is constrained to this enum (CHECK constraint in migration
+`0012`); NULL is allowed — a role is optional. The API rejects unknown roles
+and normalizes spelling ("Wireless Controller" → `wireless_controller`).
+
+| Value | Description |
+|---|---|
+| `core` | Core/distribution backbone; risk-escalating in `safety/risk.py`. |
+| `distribution` | Aggregation layer. |
+| `access` | Access-layer switches (default). |
+| `edge` | WAN/edge or DMZ device. |
+| `firewall` | Security device (FortiGate family). |
+| `wireless_controller` | WLC / wireless management. |
+| `load_balancer` | Traffic distribution appliances. |
+| `storage` | SAN/NAS switches and storage networking. |
+| `out_of_band` | OOB management devices. |
+
+Sites (the former free-text `devices.site` column) are first-class objects —
+see DATA_MODEL.md §9.1; no enum is defined for them (operators create sites
+freely through `/api/v1/sites`).
 
 ---
 
@@ -252,11 +274,27 @@ user.login
 user.logout
 user.created
 system.admin_seeded
+capability.updated
+capability.defaults_restored
 device.added
 device.updated
 device.disabled
+device.deleted
 device.connection_tested
 device.host_key_enrolled
+device.diagnostic_session
+mcp_server.created
+mcp_server.updated
+mcp_server.deleted
+mcp_server.discovered
+mcp_access_group.created
+mcp_access_group.members_updated
+mcp_tool.called
+netbox_inventory.previewed
+netbox_inventory.imported
+site.created
+site.updated
+site.deleted
 credential_profile.created
 credential_profile.updated
 task.created
@@ -264,6 +302,7 @@ task.intent_interpreted
 task.targets_resolved
 task.plan_created
 task.approved
+task.auto_approved
 task.rejected
 task.cancelled
 task.expired
@@ -294,6 +333,27 @@ collection.completed
 
 New event types may be added, but existing types must not change meaning.
 
+Outbound MCP registry create/update/delete/discover and tool calls use the
+`mcp_server.*` / `mcp_tool.called` events above, alongside normal task and
+execution-start/completion events. Metadata is bounded and secret-free.
+
+External MCP targets use the existing `PENDING`/`SUCCESS`/`FAILED` per-target
+outcome vocabulary. Their persisted result type is the non-enum identifier
+`mcp_observation`, not a new task, execution, or capability-result status.
+Exactly one action/target/call completes as `SUCCESS` or `FAILED`, so the task
+cannot be `PARTIAL`. See TASK_LIFECYCLE.md §3a and DATA_MODEL.md §16–§18.
+
+The NetBox inventory import (CAPABILITIES.md §7b) emits `netbox_inventory.previewed`
+when a preview is stored and `netbox_inventory.imported` when a confirmation
+finishes, on the same task as the regular `task.created`,
+`execution.started/completed` events, one `mcp_tool.called` per NetBox read, and
+`device.added` per created device. Its persisted result type is the non-enum
+identifier `netbox_import`. It uses the existing per-target `SUCCESS`/`FAILED`
+vocabulary and the existing task statuses: `PARTIAL` only when a confirmation
+both created devices and skipped collisions (TASK_LIFECYCLE.md §3b). Candidate
+classification values `new`, `existing`, `conflict`, `unsupported` are import
+result data, not task, execution, or capability-result states.
+
 ---
 
 ## 16. Error Codes (initial stable set)
@@ -309,6 +369,7 @@ AI_PROVIDER_ERROR
 TARGET_AMBIGUOUS
 TARGET_NOT_FOUND
 DEVICE_ALREADY_EXISTS
+DEVICE_HAS_HISTORY
 DEVICE_DISABLED
 DEVICE_UNREACHABLE
 AUTHENTICATION_FAILED
@@ -316,6 +377,7 @@ HOST_KEY_UNKNOWN
 HOST_KEY_MISMATCH
 COMMAND_TIMEOUT
 COMMAND_REJECTED
+SAFETY_BLOCKED
 PARSING_FAILED
 VERIFICATION_FAILED
 PLAN_VERSION_MISMATCH
@@ -328,9 +390,25 @@ EXECUTION_INTERRUPTED
 PERMISSION_DENIED
 RATE_LIMITED
 IDEMPOTENCY_CONFLICT
+COLLECTION_ALREADY_RUNNING
+COLLECTION_QUEUE_UNAVAILABLE
+MCP_SERVER_UNAVAILABLE
+MCP_TOOL_NOT_ALLOWED
+MCP_TOOL_CHANGED
+MCP_SERVER_DISABLED
+MCP_SERVER_HAS_HISTORY
+NOT_FOUND
+VALIDATION_FAILED
+INTERNAL_ERROR
 ```
 
 Additional error codes may be added, but existing codes must remain stable.
+The MCP codes above apply to outbound integrations, not the nine inbound `/mcp`
+tool names: `MCP_SERVER_UNAVAILABLE` means unavailable/invalid upstream, `MCP_TOOL_NOT_ALLOWED`
+means disabled-at-submission or non-exact allowlist selection, `MCP_TOOL_CHANGED`
+means missing/different pinned descriptor, `MCP_SERVER_DISABLED` prevents queued
+execution, and `MCP_SERVER_HAS_HISTORY` prevents registry deletion. API.md §18b
+lists their HTTP statuses.
 
 ---
 

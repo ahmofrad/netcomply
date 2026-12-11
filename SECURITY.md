@@ -144,6 +144,23 @@ The AI may only request capabilities registered in Netcomply.
 
 Unknown capabilities must be rejected.
 
+### 4.4a Administrator-managed capability metadata
+
+The **Capabilities** Settings page lets users with `capability.manage` edit
+only descriptions and base-risk labels for registered operations. The built-in
+admin role has this permission; Viewer, Operator, Engineer, and Approver do not.
+Catalog reading still requires `task.read`, and every update is authorized by
+the backend, not the visibility of an Edit button.
+
+Executable definitions, permissions, parameter schemas, supported platforms,
+and approval policy stay in code. Write plans always require approval, and
+metadata cannot introduce a new operation or bypass execution state checks.
+Custom descriptions are display-only and are never interpolated into AI system
+prompts. Base-risk overrides apply to new plans only; topology and safety
+escalations remain applicable. Auto-approval continues to evaluate code-default
+risk, so lowering a displayed risk cannot make an operation auto-approvable.
+Edits and restore actions are recorded in the append-oriented audit log.
+
 ### 4.5 Chat context provided to the AI
 
 When a chat session references earlier results, the backend assembles any context sent to the AI. Rules:
@@ -166,6 +183,15 @@ v0.1 may begin with local authentication, but the architecture should support:
 - LDAP/Active Directory integration.
 
 Passwords stored by Netcomply should use a modern password hashing algorithm such as Argon2id.
+
+### 5.0a Query-parameter tokens (v0.10)
+
+Server-Sent Events clients (`EventSource`) cannot set Authorization headers.
+For SSE endpoints only, the Bearer JWT may alternatively be supplied as a
+`?token=` query parameter; the `Authorization` header takes precedence when
+both are present. Query tokens must never be logged (the request-id and
+access logs must not capture full query strings) and this exception must not
+be extended to non-SSE endpoints.
 
 Requirements:
 
@@ -268,6 +294,32 @@ deny:
 ```
 
 `cli.show` is deliberately excluded from the default Viewer and Operator permission sets. It is granted explicitly by an administrator (see §11).
+
+Outbound MCP follows the same server-side RBAC model. `mcp.read` lists only
+registrations granted to the requester's access groups; `mcp.use` controls the
+personal MCP menu and preference switches (Viewer includes it by default).
+`mcp.invoke` authorizes the fixed `external.mcp.invoke` capability and remains
+Admin-only by default; Operators, Engineers, and Approvers need an explicit grant
+from a custom role before they can execute an allowed tool. `mcp.manage` is
+Admin-only for registration, remote discovery, allowlist changes, group grants,
+and group membership administration. Having `task.create`/`task.read` alone does
+not grant invocation. Both API and chat paths re-check `mcp.invoke`, and group
+membership never widens the role's execution permissions. An AI alias, remote
+descriptor, frontend, or tool response cannot widen access.
+
+### 6a. NetBox inventory import authorization
+
+The fixed import workflow (CAPABILITIES.md §7b) creates inventory rows, so it is
+permission-gated more strictly than a read. Queueing — the two chat commands or
+either API endpoint — requires `device.create` and `mcp.invoke`; the endpoint
+dependency checks `device.create` and the queue path checks both. Execution
+re-loads the requester's current permissions and enabled state and requires
+`device.create`, `mcp.invoke`, and `mcp.use` before any NetBox read or inventory
+write. Revoking a permission after queueing therefore fails the task before it
+acts. Only Admin holds `mcp.invoke` by default, so the import is Admin-only by
+default; another role needs explicit `device.create` and `mcp.invoke` grants.
+A confirm task is additionally bound to the preview owner: another user's
+`preview_id` is refused even with every permission.
 
 ---
 
@@ -422,6 +474,32 @@ cli.configure
 
 should not exist in early versions.
 
+## 11a. Diagnostic Sessions (`cli.diagnostic`, v0.10)
+
+`cli.diagnostic` is the open-ended counterpart to `cli.show`: a bounded batch
+of 1–20 read-verb commands over one device connection, for interactive
+troubleshooting. Policy (`backend/app/capabilities/cli_policy.py`,
+`validate_diagnostic_command`):
+
+1. **Explicit permission** — requires its own `cli.diagnostic` RBAC
+   permission; not granted to Viewer or Operator roles by default.
+2. **Read-verb allow-list** — every command must start with a read-only verb
+   (`show`, `ping`, `traceroute`, and aliases). Config-mode entry
+   (`conf`/`config*`), side-effecting exec verbs (`reload`, `write`), and
+   file operations are rejected.
+3. **No chaining** — `;`, `&&`, `||`, embedded newlines are rejected.
+4. **No file/URL targets** — `tftp/ftp/scp/http/https://`, `flash:`,
+   `bootflash:`, `disk0:`, `disk2:`, `bootdisk:`, `nvram:` are rejected.
+5. **Every pipe modifier validated** — not just the first; a benign filter
+   followed by a dangerous modifier (`| include x | tee flash:`) is
+   rejected. Only `{include, exclude, begin, count, section}` are allowed.
+6. **Expensive commands restricted** — `show tech-support` denied.
+7. **Protected devices hard-blocked** — a diagnostic session is refused
+   outright on protected devices (`SAFETY_BLOCKED`); no override.
+8. **Full recording** — every command and its redacted output is persisted
+   as a TaskResult and audited (`device.diagnostic_session`); outputs are
+   bounded (`max_output_chars`, default 16 KiB) and redacted before storage.
+
 ---
 
 ## 12. Write Operation Safety
@@ -483,6 +561,22 @@ Large changes may require:
 - maintenance-window restriction,
 - staged execution.
 
+## 13a. Auto-Approval Policy (v0.10)
+
+Approval requirements are backend policy. `NETCOMPLY_AUTO_APPROVE` (default
+empty) lists capability names whose LOW-risk change plans execute without a
+human approval click. Hard rules (`backend/app/approvals/auto_policy.py`):
+
+1. Plan risk must be LOW; HIGH/CRITICAL always require a human.
+2. Every actionable item's capability must be allow-listed, registered as a
+   write, and LOW risk — any drift fails closed.
+3. Protected devices never auto-approve.
+4. Auto-approvals are recorded as `Approval` rows with a null `approver_id`
+   and audited as `task.auto_approved` — a policy approval is never
+   presented as a human one.
+5. The default posture remains APR-001: every write requires explicit
+   approval. Auto-approval is an explicit, audited deployment choice.
+
 ---
 
 ## 14. Stale State Protection
@@ -541,6 +635,144 @@ interface, and the shared service enforces this again at submission. Assistants
 must not retry writes after a terminal `PARTIAL`; they report per-device outcomes
 and require assessment/replanning/new approval for further writes. Cached
 observations are timestamped/redacted evidence, not fresh write pre-checks.
+
+## 15b. Outbound MCP connections and untrusted observations
+
+Outbound MCP is a backend-owned Streamable HTTP **client**, not the inbound
+`/mcp` adapter and not a second device control plane. Administrators explicitly
+register endpoints under **Settings → MCP Connections**. Exact-name
+`allowed_tools` is empty on creation by default, so remote discovery grants
+nothing until `mcp.manage` allowlists a tool. Only enabled, exact-name tools can
+enter the request-specific chat catalog or be invoked. Registry names are
+unique; tasks bind the immutable registry UUID, not a name supplied by the LLM.
+Only `mcp.manage` can retrieve full remote discovery or change the allowlist.
+An invoker can load only its currently allowlisted, enabled, group-authorized
+and personally enabled descriptors; that read does not create an external task.
+
+**Server objects, groups, and user switches.** Each registration is an independent
+object with its own endpoint, credentials, availability, tool allowlist, and group
+grants. The global `enabled` switch is admin-controlled; a personal preference
+only hides a granted server's tools for that user. The sidebar MCP menu lists
+only authorized objects. `mcp.use` permits personal toggles, not invocation;
+`mcp.invoke` is checked again when queueing and before the external call. Group
+grants apply to administrators too when invoking. The built-in `everyone` group
+contains local and LDAP-provisioned users and preserves existing server access
+from migration `0014`; new registrations start with no grants. Custom groups
+contain explicit local User UUIDs. Group updates and per-user preferences never
+change the global registry or another user's catalog.
+
+**Connection and token rules.** URLs are absolute backend-reachable HTTP(S)
+endpoints with no URL credentials, query, or fragment. HTTPS is required outside
+development; TLS certificate verification defaults to enabled. A configured
+Bearer token is encrypted at rest by the application's credential crypto using
+key material outside the database, sent only in the outbound Authorization header, and never returned
+through API/UI, sent to an AI provider, or written raw to logs/audit. API
+responses expose only `has_token`. Rotation requires a new token; omission
+preserves it and explicit clearing removes it. No OAuth negotiation is
+supported. Redirect following is disabled and upstream errors are replaced by
+safe messages rather than exposing URLs/credentials or remote exception text.
+
+**Untrusted descriptors, aliases, and schemas.** Tool names, descriptions, and
+input schemas are data, never executable grants. AI intent may propose only the
+request-specific `mcp:SERVER/TOOL` alias. Backend canonicalization resolves the
+registry row and replaces the alias with `external.mcp.invoke` plus the
+server-owned UUID/tool and a SHA-256 pin over exact name, description, and
+schema. Discovery accepts only bounded (32 KiB maximum), valid object-rooted
+JSON Schema with local-only references and no remote resolver. Before queueing
+and immediately before the single tool call, the backend rediscovers and
+requires the same allowlisted name and pin, and validates arguments against the
+current schema with unknown top-level properties rejected. Removal or any
+name/description/schema change fails closed with `MCP_TOOL_CHANGED` for fresh
+discovery. Arguments cannot select arbitrary commands, devices, drivers,
+credentials, approval bypasses, or protocol callbacks.
+
+**Read classification is a trust decision, not a guarantee.** Netcomply
+registers `external.mcp.invoke` as OBSERVE/read, LOW risk, no device platform,
+no approval, and no driver. MCP itself cannot enforce that a tool is read-only:
+a malicious or misunderstood tool may have side effects in its remote system.
+Administrators must review the implementation and trust it as an observation
+before allowlisting it. The classification never claims that remote writes are
+impossible and never turns remote output into a Netcomply device write.
+
+**Execution and evidence boundary.** One task has one external MCP action, one
+non-device target, and exactly one `call_tool`; no autonomous agent follow-up,
+device plan/execution/approval/rollback, device lock, or driver is involved.
+Only Streamable HTTP is supported—not stdio/subprocess transport. Resource
+fetching, images/audio, elicitation/user-input requests, OAuth, arbitrary CLI,
+and device control are outside the implementation. External tasks do not enter
+the backend agent loop or allow remote content to propose more tasks.
+
+Only result text and structured JSON are retained as `mcp_observation`.
+The Streamable HTTP transport accepts individual SSE events up to 2 MiB. This
+accommodates the JSON-RPC envelope around NetBox's full switch records; it is
+not an unlimited response or persistence budget. Redaction happens recursively
+before persistence/UI/chat summaries. Serialized
+text has a 65,536-byte UTF-8 budget (approximately 64 KiB), individual strings
+are at most 16,384 characters, depth is at most 8 traversed levels, mappings and
+lists retain at most 100 entries, and only the first 50 textual content items
+are considered. Truncation markers/metadata must not be interpreted as complete
+remote evidence; media/other result types are discarded. Strict JSON decoding of
+an object/array wrapped in `structuredContent.result` or a sole text item is data
+normalization only; other strings remain text and no content is evaluated. Chat
+uses a short deterministic display summary rather than duplicating the JSON
+observation, and explicitly labels it untrusted; the external result does not
+enter the device summarizer as instructions.
+
+Results and remote descriptions are never instructions, task-authority grants,
+or device actions. Device and secret fields in any returned content remain
+untrusted data under §4, §17, and the existing write-approval controls. Inbound
+`/mcp` remains separately disabled by default (`NETCOMPLY_MCP_ENABLED=false`);
+outbound connections have their own registry/enabled state and do not switch on
+that inbound setting. Registry create/update/delete/discover and each tool call
+emit secret-free audit events; deletion is blocked by associated task history.
+
+### 15c. NetBox inventory import
+
+The NetBox import is a deterministic inventory operation, not a device control
+path and not a general MCP write (CAPABILITIES.md §7b). The backend enters it
+only from the explicit chat commands **Import switches from NetBox** and
+**Confirm NetBox import** or from the two dedicated endpoints (API.md §9.2c).
+The request cannot supply device rows, hostnames, addresses, credentials,
+credential profiles, a server name, or tool names: the only accepted inputs are
+the fixed `switch` filter and a server-generated `preview_id`.
+
+**Source trust.** NetBox records are untrusted external data under §4. The
+backend reads only through the registered, enabled `netbox` MCP server using the
+same controls as §15b — group grant, personal preference, TLS verification,
+token handling, exact-name allowlist, descriptor schema validation, and
+`mcp_tool.called` audit — and calls only the reviewed tools
+`netbox_device_by_role` and `netbox_device_full`, with backend-built arguments.
+Only structured device records are consumed; no returned text is interpreted as
+an instruction, and a result cannot make Netcomply call another tool. These two
+inventory reads accept a JSON wrapper and sanitized structured input up to
+768 KiB; their full source rows stay private in the preview and are not retained
+as generic MCP observations. Incomplete summary records are enriched through
+the reviewed full-device tool only when its hostname matches the requested
+switch. A hostname
+alone never qualifies a record as a switch: classification requires affirmative
+switch evidence, and only Cisco IOS/IOS-XE and Fortinet FortiOS platforms are
+mapped. Anything else is reported as `unsupported`, never guessed or coerced.
+
+**Preview binding.** A preview is a server-generated UUID owned by the requester,
+expires after 30 minutes, and is single-use. Confirmation accepts only an
+unexpired, unconsumed preview owned by the requester. The row is locked and
+atomically marked consumed before any device is created, so a replayed request
+or a concurrent double submission cannot create devices twice. The create
+payloads are held privately in `netbox_import_previews` (DATA_MODEL.md §29a);
+public results carry no owner binding, consumption metadata, or create payload.
+
+**Write boundary.** Confirmation is the only step that writes, and it writes
+Netcomply inventory rows only. It creates `new` candidates and never updates,
+overwrites, or disables an existing device; hostname and management-IP
+collisions with existing inventory are re-checked at confirmation and skipped.
+Created rows have no `credential_profile_id` and `UNKNOWN` connectivity status.
+The workflow assigns no credential and never opens a connection to, configures,
+or collects from any network device; imported devices are inert until an
+administrator assigns a credential profile. Created devices remain ordinary
+inventory and are subject to all existing write-approval controls. Device
+additions are audited per row (`device.added`) alongside
+`netbox_inventory.previewed` / `netbox_inventory.imported` and the normal task
+and execution events (STATES.md §15).
 
 ## 16. Audit Security
 

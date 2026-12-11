@@ -83,6 +83,7 @@ User
 
 Device
  │
+ ├──> Site (nullable FK; sites are first-class objects)
  ├──< DeviceTag >── Tag
  ├── CredentialProfile
  └──< Snapshot
@@ -204,8 +205,8 @@ model
 serial_number
 os_version
 device_type
-role
-site
+role            predefined vocabulary (see §9.2); NULL allowed
+site_id         nullable FK → sites.id (§9.2); NULL = unassigned
 location
 transport_type
 transport_port
@@ -227,7 +228,7 @@ hostname
 management_ip
 vendor
 platform
-site
+site_id
 role
 enabled
 ```
@@ -241,7 +242,74 @@ This is a deliberate v0.1 constraint (PRD §11.1): natural-language targets such
 
 `protected` marks a device whose interfaces must not be modified by v0.1 write capabilities; `protected_reason` records why (e.g. "uplink to core"). Protected devices cause affected change items to be `BLOCKED` (STATES.md §8).
 
-## 9.1 `device_host_keys`
+### Device deletion (v0.10, guarded hard delete — PRD DEV-003a)
+
+`DELETE /api/v1/devices/{id}` removes the row only when the device is
+**history-free** and **disabled**:
+
+| Referencing table | FK behavior | Effect of guarded delete |
+|---|---|---|
+| `task_targets` | **RESTRICT** | blocks deletion — any task that ever named the device pins it |
+| `change_items` | **RESTRICT** | blocks deletion — any plan item referencing the device pins it |
+| `device_host_keys`, `device_tags`, `device_locks`, `device_collection_states`, `snapshots`, `findings`, `interface_state_current`, `interface_state_history` | CASCADE | removed with the device (device-scoped evidence) |
+| `task_results`, `execution_steps` | SET NULL | historical rows survive with `device_id = NULL` |
+| `audit_events.device_id` | plain column | survives; deletion emits `device.deleted` with hostname/IP |
+
+The guard is application-enforced (`DeviceHasHistoryError`, 409
+`DEVICE_HAS_HISTORY`) before the DELETE reaches the FK layer, so the failure
+mode is a clear message rather than a database error. History is never erased
+to make deletion convenient; devices with history are disabled instead.
+
+## 9.1 `sites`
+
+Purpose:
+
+Sites are first-class objects (v0.10, migration `0012_sites_and_roles`), replacing the
+legacy free-text `devices.site` string. Each site can carry a description and is
+managed through `/api/v1/sites` (CRUD). Device creation/edition references a site by
+name (`{"name": "HQ", "create": false|true}`); the backend resolves it to a row.
+
+Fields:
+
+```text
+id
+name           unique
+description    nullable
+created_at
+updated_at
+```
+
+- `devices.site_id` is `nullable FK → sites.id ON DELETE SET NULL`: deleting a site
+  never deletes devices; it only unassigns them.
+- Legacy backfill: one site row per distinct legacy string; devices were repointed
+  by case-insensitive name match.
+- Audit events: `site.created`, `site.updated`, `site.deleted` (inline provisioning
+  during device create carries `provisioned_inline: true`).
+
+## 9.2 Device roles (predefined vocabulary)
+
+`devices.role` is constrained to a predefined enum (STATES.md §4a, migration
+`0012` CHECK constraint; NULL allowed — role is optional):
+
+```text
+core
+distribution
+access
+edge
+firewall
+wireless_controller
+load_balancer
+storage
+out_of_band
+```
+
+- The API validates and normalizes roles at the boundary (`DeviceCreate` /
+  `DeviceUpdate`); unknown roles are rejected with the allowed list in the message.
+- `core` (and `protected` devices) escalate risk classification in
+  `backend/app/safety/risk.py`.
+- Natural-language `device_filters.role` matches this vocabulary (case-insensitive).
+
+## 9.3 `device_host_keys`
 
 Purpose:
 
@@ -452,7 +520,7 @@ Fields:
 ```text
 id
 task_id
-device_id
+device_id nullable
 selector_metadata jsonb nullable
 resolved_at
 status
@@ -467,6 +535,85 @@ Because:
 ```
 
 may resolve differently tomorrow. Audit must preserve which devices were selected at execution time.
+
+Migration `0013_outbound_mcp` makes `device_id` nullable solely for an
+explicitly resolved outbound MCP target. Such a row still references a task,
+but never impersonates a `Device`. Its `selector_metadata` is:
+
+```json
+{
+  "target_type": "mcp_server",
+  "server_id": "registry-uuid",
+  "server_name": "netbox",
+  "tool": "get_device"
+}
+```
+
+The UUID comes from the `mcp_servers` registry row and is backend-resolved;
+`selector_metadata.server_id` stores identity rather than a registry foreign
+key. Disabling does not remove history, and matching history blocks deletion. External tasks have exactly one target and one read action.
+Device tasks remain bound to concrete device UUIDs.
+
+---
+
+# 16a. `mcp_servers` (migration 0013)
+
+Purpose:
+
+Administrator-governed outbound Streamable HTTP MCP registrations. This is
+independent of the optional inbound Netcomply `/mcp` adapter.
+
+Fields:
+
+```text
+id                  UUID PK
+name                String(64), unique, immutable via the update API
+url                 String(512), validated HTTPS outside development
+enabled             Boolean, default true
+verify_tls          Boolean, default true
+encrypted_token     Text nullable, application-encrypted optional Bearer token
+allowed_tools_json  JSONB, exact tool-name list; empty permits none
+created_at          timestamptz, server default now()
+updated_at          timestamptz, server default now()
+```
+
+The token is write-only; serialization exposes only `has_token`. Encryption key
+material remains outside this table/database, following the secret rules in
+SECURITY.md §15b. Cached descriptors are not persisted as authority or mutable
+registry records: discovery calculates a SHA-256 pin over the exact remote name,
+description, and input schema; each task stores the server UUID/hash and
+revalidates it against live discovery before invocation. The allowlist is not a
+protocol read-only assertion.
+
+A server with any `task_targets.selector_metadata` row containing
+`target_type="mcp_server"` and its UUID cannot be deleted
+(`MCP_SERVER_HAS_HISTORY`); disable it to preserve identity/audit history.
+Downgrading migration `0013` also refuses to proceed while any null-device
+external task target exists. These rows are not device locks, plans,
+executions, or approvals.
+
+# 16b. MCP access groups and preferences (migration 0014)
+
+`mcp_groups` contains locally administered MCP access groups, with a unique
+name and optional description. `mcp_group_members` associates group and User
+UUIDs; `mcp_server_group_grants` associates server and group UUIDs. These are
+access scopes only: the user's role must still contain `mcp.invoke` to execute a
+tool. The built-in `everyone` group is created by the migration, backfilled with
+every existing User, and granted every existing `mcp_servers` row to preserve
+prior access. New local and LDAP-provisioned users join it; new servers have no
+grants until an administrator assigns them. It cannot be renamed, have manual
+membership replacement, or be deleted.
+
+`mcp_user_preferences` is the `(user_id, server_id)` unique preference row.
+`enabled=false` omits that server's tools only for that user's Chat catalog and
+rejects that user's direct/queued invocations. It never disables the global
+server, changes a group grant, or affects another user. Group revocation is
+checked when resolving an alias, queueing a task, and immediately before its one
+external call. A transaction-scoped PostgreSQL advisory lock keyed by server UUID
+serializes external-target creation with registry deletion. The history check,
+re-read, and delete are enclosed by that lock; external discovery occurs before
+target creation acquires it. Deleting a group cascades its grants; deleting a
+server/user cascades memberships/preferences without deleting task/audit history.
 
 ---
 
@@ -523,6 +670,16 @@ created_at
 ```
 
 For large data, future storage may move raw payloads to object storage with references.
+
+For an outbound MCP task, `result_type` is `mcp_observation`, `device_id` and
+`action_id` are null, and exactly one row records `SUCCESS` or `FAILED` for the
+single target/call. `result_json` identifies the server/tool and contains only
+remote text and structured JSON after redaction, depth/collection/string limits,
+and an approximately 64 KiB UTF-8 text budget. It also carries truncation
+metadata; non-text media/resources are not persisted. Safe Netcomply error codes
+and messages are retained for failures rather than raw upstream exceptions.
+The observation is untrusted evidence, not task instructions or device output.
+See SECURITY.md §15b for its trust boundary.
 
 ---
 
@@ -837,24 +994,78 @@ This avoids overwriting all discovery history on `devices`.
 
 ---
 
-# 29. `capability_registry`
+# 29. Capability registry and `capability_metadata_overrides`
 
-Capabilities may live entirely in code, but a DB table can expose metadata.
+Executable capability definitions remain application code: name, version,
+operation type, access, permission, parameter schema, approval policy, and
+supported platforms are not database-controlled. Unknown operations cannot be
+introduced through an override.
 
-Possible fields:
+Migration `0015_capability_metadata` adds a sparse metadata override table:
 
 ```text
-name
-version
-access_type
-risk
-enabled
-metadata_json
+id                  UUID PK
+capability_name     unique, a name already present in the code registry
+description         text, 1–500 characters at the API boundary
+risk                LOW | MEDIUM | HIGH | CRITICAL
+updated_at          timestamp used for optimistic concurrency
+updated_by          nullable users FK, SET NULL
 ```
 
-Recommendation:
+Administrators with `capability.manage` can edit description and base-risk
+metadata for new plans. Effective risk still passes deterministic topology,
+protected-device, and capability-specific safety floors. Existing task actions,
+plan items, approvals, and execution history retain their persisted values.
+The code registry's descriptions continue to supply AI prompts; custom display
+text never becomes an AI instruction.
 
-Source of truth remains application code in v0.1. Database may store enable/disable policy later.
+Saving the exact code defaults deletes that capability's override. The global
+restore action deletes all override rows, leaving no stale customized markers.
+Edits serialize against global restore through a transaction-scoped PostgreSQL
+advisory lock and reject stale `updated_at` tokens. No device or execution lock
+is shared with this metadata-only policy.
+
+---
+
+# 29a. `netbox_import_previews` (migration 0016)
+
+Owner-bound, single-use previews for the deterministic NetBox inventory import
+(CAPABILITIES.md §7b). A preview is short-lived working state, not task evidence:
+the immutable record of what was previewed or imported stays in `task_results`.
+
+Migration `0016_netbox_inventory_import`:
+
+```text
+id                  UUID PK, server-generated
+owner_user_id       UUID FK → users.id, ON DELETE CASCADE, indexed
+source_server_id    UUID FK → mcp_servers.id, ON DELETE RESTRICT
+source_tool         String(128), the reviewed list tool that produced the rows
+candidates_json     JSONB, classified candidates
+expires_at           timestamptz, created_at + 30 minutes
+consumed_at         timestamptz, nullable; set exactly once on confirmation
+created_at           timestamptz
+```
+
+`candidates_json` holds every candidate (`source_id`, hostname, management IP,
+classification, reason). Only `new` candidates also carry the private device
+create payload used by confirmation; that payload is never returned through the
+API (API.md §9.2c). Public results also omit `owner_user_id` and `consumed_at`.
+
+Constraints and lifecycle:
+
+- A preview is usable only by `owner_user_id`, only while `consumed_at` is NULL
+  and `expires_at` is in the future. Confirmation locks the row (`FOR UPDATE`),
+  then claims it with a conditional `UPDATE … WHERE consumed_at IS NULL`; the
+  claim commits before any device row is created, so a replayed or concurrent
+  confirmation cannot create devices twice.
+- `ON DELETE CASCADE` from `users` removes a user's previews with the account.
+  `ON DELETE RESTRICT` from `mcp_servers` prevents a server that still has
+  preview rows from being deleted. The MCP deletion service checks both external
+  task targets and preview references and returns `MCP_SERVER_HAS_HISTORY` before
+  attempting the delete. Disable a server with import history instead.
+- Devices created by confirmation are ordinary `devices` rows tagged
+  `netbox-import`, with `credential_profile_id` NULL and `connectivity_status`
+  `UNKNOWN`. They are never updates of existing rows.
 
 ---
 

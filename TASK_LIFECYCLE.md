@@ -143,6 +143,35 @@ VERIFYING
 SUCCESS / PARTIAL / FAILED
 ```
 
+### 3a. Outbound MCP read path (implemented)
+
+An external MCP invocation is an ordinary OBSERVE task with exactly one
+`external.mcp.invoke` action and exactly one remote tool call. Explicit API
+invocation still creates the concrete versioned intent during `INTERPRETING`;
+it does not add a separate lifecycle. The normal progression is:
+
+```text
+CREATED
+→ INTERPRETING
+→ RESOLVING_TARGETS
+→ PLANNING
+→ READY
+→ EXECUTING
+→ SUCCESS / FAILED
+```
+
+`PLANNING` persists exactly one read `TaskAction` and one non-device
+`TaskTarget`, not a `ChangePlan`. `device_id` is NULL and selector metadata
+identifies the MCP registry server UUID/name, `target_type: "mcp_server"`, and
+tool name. The task creates no device plan/execution/approval/rollback, takes no
+device lock, opens no driver, and does not enter the agent follow-up loop.
+Before submission and again before the single call, the backend verifies the
+enabled server, exact allowlist membership, pinned descriptor hash, and tool
+arguments. It persists one `mcp_observation` result with null `device_id` and
+`SUCCESS` or `FAILED`; mixed `PARTIAL` is not applicable to one target/call.
+Remote text is untrusted evidence, never new task instructions. Full
+capability/runtime details are in CAPABILITIES.md §7a and SECURITY.md §15b.
+
 Optional terminal/side states (full definitions in STATES.md §3):
 
 ```text
@@ -154,6 +183,45 @@ UNSUPPORTED
 ROLLED_BACK
 ROLLBACK_FAILED
 ```
+
+### 3b. NetBox inventory import path (implemented)
+
+The deterministic NetBox import (`netbox.inventory_import` and
+`netbox.inventory_import_confirm`, CAPABILITIES.md §7b) is an OBSERVE task with
+exactly one action and one non-device target
+(`target_type: "netbox_inventory_import"`). It is queued directly by the
+backend from the explicit chat commands or the dedicated API endpoints, so it
+starts at `INTERPRETING` with its intent already fixed and never passes through
+the AI interpreter. It follows the read progression:
+
+```text
+INTERPRETING
+→ RESOLVING_TARGETS
+→ PLANNING
+→ READY
+→ EXECUTING
+→ SUCCESS / PARTIAL / FAILED
+```
+
+It creates no ChangePlan, change Execution, approval, pre-check, verification,
+device lock, or rollback, opens no driver, and does not enter the agent
+follow-up loop. Execution re-loads the requester and re-checks `device.create`,
+`mcp.invoke`, and `mcp.use` before any NetBox read or inventory write; a
+disabled or unauthorised account fails the task.
+
+The preview task persists one `netbox_import` result with null `device_id` and
+a server-generated `preview_id`. The confirm task references that preview and
+persists created and skipped rows separately. Outcome mapping:
+
+| Outcome | Task status |
+|---|---|
+| Preview produced, or every `new` candidate created with no skips | `SUCCESS` |
+| Rows both created and skipped because a collision appeared after the preview | `PARTIAL` |
+| Preview or confirm rejected (unreachable or failed NetBox read, missing tool, more than 100 candidates, unknown or expired or consumed preview, permission lost), or an individual create raised | `FAILED` |
+
+Each created device commits on its own. A `FAILED` confirm therefore does not
+undo rows already created before the failure; the created rows remain in
+inventory, the preview stays consumed, and a new preview is required to retry.
 
 ---
 

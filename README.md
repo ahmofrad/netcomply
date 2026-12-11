@@ -120,7 +120,8 @@ The first release intentionally supports a narrow platform set.
 | Audit history | Yes |
 | Policies | Yes (manual + scheduled evaluation, approval-gated remediation) |
 | Scheduler | Yes (policy evaluation; facts/interface observation collection) |
-| Internal MCP | Optional; authenticated, RBAC-enforced, nine typed tools |
+| Internal MCP | Optional inbound `/mcp`; disabled by default; authenticated, RBAC-enforced, nine typed tools |
+| Outbound MCP | Admin-registered Streamable HTTP observations; exact tool allowlist, Admin-only MCP permissions by default; no device driver/control |
 | AI workflow skills | Inspection, troubleshooting, planning, approved execution |
 | Automatic remediation | No (remediation tasks always require approval) |
 | FortiGate | Reads + interface/address-object writes (REST monitor API, v0.2) |
@@ -474,7 +475,30 @@ troubleshooting, change planning, and approved-change execution. Cached
 observations include timestamps and staleness; they never replace fresh write
 pre-checks. Scheduled collection persists independent facts/interface evidence
 under one database-backed sweep lease and existing device locks. See `API.md`
-§18a, `ARCHITECTURE.md` §6.2a–b, and `.env.example` for configuration.
+§18a, `ARCHITECTURE.md` §6.2a, §6.2c, and `.env.example` for configuration.
+
+### 9b. Outbound MCP observations
+
+Admins can register external Streamable HTTP MCP servers at **Settings → MCP
+Connections**. HTTPS is required outside development; an optional Bearer token
+is encrypted and write-only. The exact-name `allowed_tools` list is empty by
+default and an empty list allows none. `mcp.read`, `mcp.manage`, and
+`mcp.invoke` govern list/discovery, registration management, and invocation;
+only Admin has them by default.
+
+Discovery returns all tools with `allowlisted` and `discovered_total`. Only
+allowed tools enter chat or can invoke. The backend canonicalizes `mcp:SERVER/TOOL`
+aliases to fixed `external.mcp.invoke` values containing registry UUID and a
+pinned name/description/schema hash, revalidates everything before one call,
+and records a normal read task with a null-device MCP target. Bounded/redacted
+text and structured JSON remain untrusted `mcp_observation` evidence, never
+instructions or device actions. There is no device plan/driver/approval/
+rollback, arbitrary CLI, stdio/subprocess, OAuth, resources/media/elicitation,
+or agent follow-up. MCP cannot guarantee read-only behavior, so allowlist only
+tools trusted as observations. Outbound is independent of inbound `/mcp`, which
+stays disabled by default. Canonical details: `API.md` §18b,
+`ARCHITECTURE.md` §6.2b, `CAPABILITIES.md` §7a, `SECURITY.md` §15b,
+`TASK_LIFECYCLE.md` §3a, and `DATA_MODEL.md` §16a.
 
 ---
 
@@ -496,7 +520,7 @@ Unit only: .\.venv\Scripts\python -m pytest tests/unit
 Lint:      .\.venv\Scripts\ruff check app tests
 Migrate:   .\.venv\Scripts\alembic upgrade head
 Dev API:   .\.venv\Scripts\uvicorn app.main:app --reload
-MCP:       set NETCOMPLY_MCP_ENABLED=true; connect an authenticated client to /mcp
+Inbound MCP: set NETCOMPLY_MCP_ENABLED=true; connect an authenticated client to /mcp
 ```
 
 ### Full stack (Docker)

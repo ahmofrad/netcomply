@@ -68,6 +68,22 @@ An auditable network inventory
 
 It must not feel like an uncontrolled chatbot with shell access.
 
+## 2a. Administration navigation and capability metadata
+
+Settings provides separate, permission-aware tabs for Users, Credential
+Profiles, Capabilities, Identity, Sites & Roles, and MCP Connections. Its
+General page provides browser-local appearance preferences, including a
+persistent dark-mode switch synchronized with the application shell. It does
+not duplicate section navigation or account and collection status. Legacy
+Users and Credential Profiles links redirect to their Settings routes.
+
+Administrators may customize capability descriptions and base-risk labels and
+restore code defaults. They must not use this UI to create operations, alter
+permissions or parameter schemas, disable safety checks, or bypass mandatory
+write approval. Changes affect new plans, not existing history. The precise
+authorization and risk rules are defined in SECURITY.md §4.4a and
+CAPABILITIES.md §5.
+
 ---
 
 # 3. Product goals
@@ -646,6 +662,25 @@ When a chat session references earlier results (for example "only show HQ" or "s
 4. Context size is capped; older turns are truncated deterministically.
 5. For write operations, conversational references must still resolve to an explicit persisted target list and plan before execution.
 
+## AI-009 — Backend-owned agent loop (v0.10, delivered)
+
+After an OBSERVE task completes, the backend may run bounded follow-up read
+rounds when refinement would answer the operator's request better
+(`backend/app/ai/agent.py`). Rules:
+
+1. The loop is owned and driven by the backend. The LLM only proposes
+   follow-up intents; it never executes anything.
+2. Every follow-up round is a first-class OBSERVE task through the identical
+   pipeline: strict schema validation, capability allow-list, parameter
+   validation, target resolution, per-capability RBAC.3. Follow-up intents must be pure observe with read-only capabilities. Any
+   write, plan, or verify intent ends the loop.
+4. Follow-up targets must resolve within the original task's resolved device
+   set. Any attempt to name devices outside that scope ends the loop.
+5. Exactly one round per user-initiated task: follow-up tasks carry
+   `source="agent_loop"` and the runner hook refuses to chain off them —
+   recursion is structurally impossible.
+6. Loop failures are best-effort: they never fail the completed first task.
+
 ---
 
 # 14. Functional requirements — Capability catalog
@@ -694,6 +729,106 @@ The minimal first vertical slice may implement only a subset, but the catalog mo
 
 There must be no unrestricted `cli.configure` capability in v0.1.
 
+## EXT-MCP-001 — Governed outbound MCP observations (implemented)
+
+**MCP-001 — Registered connections.** Only a user with `mcp.manage` may
+register or change an outbound MCP connection. A connection has a unique server
+name, a backend-reachable Streamable HTTP URL, enabled/TLS-verification
+settings, and an explicit allowlist of exact remote tool names. An empty
+allowlist permits no tools. HTTPS is required outside development. `mcp.read`
+lists connections and discovers tools; `mcp.invoke` invokes an allowed tool. All
+three permissions belong only to the Admin role by default. Administration and
+manual invocation are available through **Settings → MCP Connections**; the API
+is specified in API.md §18b.
+
+**MCP-002 — Optional write-only authentication.** A connection may carry one
+Bearer token, encrypted at rest using key material outside the database. The
+API exposes only `has_token`; plaintext and ciphertext tokens are never returned.
+Updates rotate the token only when a non-empty value is supplied or explicitly
+clear it. No OAuth flow is supported.
+
+**MCP-003 — Backend-owned tool identity.** Natural-language aliases use
+`mcp:SERVER/TOOL`, but are not executable capabilities. The backend resolves the
+registry row to its server-owned UUID and pins the SHA-256 hash of the exact
+remote tool name, description, and input schema. Before a tool call it discovers
+the descriptor again, verifies that the server is enabled and exact name is
+allowlisted, compares the hash, and validates arguments against the current
+object-rooted schema with unknown top-level fields rejected. A missing or
+changed descriptor stops invocation for rediscovery. Each task contains exactly
+one tool action and performs exactly one call. The fixed internal capability
+contract is `external.mcp.invoke`: OBSERVE/read, LOW risk, `mcp.invoke`, no
+supported device platform, no approval, and no device driver (CAPABILITIES.md
+§7a).
+
+**MCP-004 — External target and normal read lifecycle.** An external task
+resolves to one non-device target: `task_targets.device_id` is NULL and its
+`selector_metadata` identifies `target_type: "mcp_server"`, the registry server
+UUID/name, and tool name. It follows the normal
+`CREATED → INTERPRETING → RESOLVING_TARGETS → PLANNING → READY → EXECUTING →
+SUCCESS / FAILED` read-task progression. It has no device ChangePlan, change
+Execution, approval, pre-check/verification, device lock, or rollback.
+Canonicalization and argument validation are repeated before execution. Results
+remain available through the ordinary task/result endpoints with
+`result_type="mcp_observation"` and a null `device_id`.
+
+**MCP-005 — Bounded, untrusted evidence.** Only remote text and structured
+JSON results are retained, with redaction and an approximately 64 KiB text
+budget plus nesting/collection limits (SECURITY.md §15b). Remote images/audio,
+resources, elicitation, and agent follow-up turns are not accepted. Results are
+untrusted observations, never instructions and never a source of device actions.
+`external.mcp.invoke` is classified OBSERVE/read by Netcomply; MCP provides no
+guarantee that a remote tool is side-effect-free. Administrators must review the
+implementation and allowlist only tools they trust as observations. Outbound
+MCP cannot invoke arbitrary CLI, control a device, use stdio/subprocess
+transport, or widen the AI/agent tool boundary.
+
+**MCP-006 — Independent inbound adapter.** This outbound client is separate
+from Netcomply's inbound `/mcp` adapter. No outbound server is preconfigured;
+the inbound adapter remains disabled by default (`NETCOMPLY_MCP_ENABLED=false`),
+and enabling it does not enable external connections. Neither path delegates
+Netcomply RBAC, approvals, or device control to a remote MCP server.
+
+## NBI-001 — Deterministic NetBox inventory import (implemented)
+
+**NBI-001a — Explicit commands only.** Switches can be imported into local
+inventory from a registered NetBox MCP server. The workflow is deterministic and
+is entered only by explicit operator commands: **Import switches from NetBox**
+(preview) and **Confirm NetBox import** (confirm), or the two dedicated API
+endpoints (API.md §9.2c). The AI cannot import inventory on the user's behalf,
+cannot select the source server or tools, and cannot supply or alter device
+rows. These two commands are recognised by the backend before AI interpretation.
+
+**NBI-001b — Preview before create.** A preview reads NetBox and classifies every
+switch candidate as `new`, `existing`, `conflict`, or `unsupported` without
+changing inventory. A preview is owned by the requester, expires after 30
+minutes, and can be confirmed once. Confirmation applies to the requester's most
+recent unexpired preview (chat) or an exact `preview_id` (API).
+
+**NBI-001c — Evidence over guessing.** A record is a candidate only on
+affirmative switch evidence — a hostname is never used to infer a switch. Only
+supported Cisco IOS/IOS-XE and Fortinet FortiOS switches are imported; other
+vendors and platforms are listed as `unsupported`, never guessed. A primary
+management IP is required and its CIDR prefix is removed. More than 100 switch
+candidates produces an actionable error rather than a partial import.
+
+**NBI-001d — Never overwrite.** Only `new` candidates are created. Existing
+devices are never updated, overwritten, or disabled by an import; a hostname or
+management-IP collision with a different device — including a repeated record
+within the same NetBox result — is reported as a conflict and left untouched.
+Collisions that appear between preview and confirmation are skipped and
+reported.
+
+**NBI-001e — Inventory only.** The import creates inventory records only. It
+assigns no credential profile and never connects to, configures, or collects from
+a device. Imported devices therefore have no credentials until an administrator
+assigns a profile; scheduled collection skips devices without one.
+
+**NBI-001f — Honest outcomes.** Preview and confirm results state what was and
+was not done: counts per classification, created devices, and skipped records.
+A confirmation that both creates devices and skips collisions is reported as
+partial. If creating a row fails, the task fails and devices created before the
+failure remain in inventory; the report never claims they were undone.
+
 ---
 
 # 15. Functional requirements — Device inventory
@@ -710,9 +845,32 @@ Users with permission can update metadata and connection settings.
 
 A device can be disabled from Netcomply automation without deleting it.
 
+## DEV-003a — Device deletion (v0.10)
+
+Devices without task or change-plan history may be hard-deleted (`DELETE
+/api/v1/devices/{id}`, `device.delete` permission). The device must be
+disabled first. Deletion of a device that any task target or change item
+references is rejected with `409 DEVICE_HAS_HISTORY` — history (task targets,
+snapshots, results) is the audit spine and is never erased to make deletion
+convenient; disable such devices instead. Deletion is audited
+(`device.deleted`, hostname + IP preserved in event metadata).
+
 ## DEV-004 — Test connectivity
 
-The UI can trigger an SSH connectivity test.
+The UI can trigger an SSH connectivity test. The Devices page also provides
+**Test all connectivity** for the entire inventory, independently of the current
+search results. A confirmation dialog identifies eligible devices, skips disabled
+or credential-less devices, and explains that tests are read-only and use each
+device's existing credential profile. The browser queues the existing per-device
+connectivity tasks gradually to respect the endpoint's 30-requests-per-minute
+limit. A task returned in a terminal state updates its device result immediately,
+without waiting for the rest of the queue; unfinished tasks are polled while
+subsequent tests continue. The live view shows the current device, elapsed time,
+separate tested/checked progress bars, queue countdowns, readable states, and
+per-device task links. Inventory connectivity status updates in place. Minimizing
+the wizard keeps the run active and allows it to be reopened. Stopping
+new requests does not claim to cancel tasks already queued. The backend remains
+authoritative for permission, credential, driver, and host-key enforcement.
 
 ## DEV-005 — Device facts
 
@@ -724,7 +882,13 @@ Devices support tags.
 
 ## DEV-007 — Site and role
 
-Devices support site and logical role fields.
+Devices support a site (a first-class object managed under Settings → Sites &
+Roles, referenced by `site_id`; created inline at device-entry when allowed)
+and a logical role drawn from a predefined vocabulary (core, distribution,
+access, edge, firewall, wireless_controller, load_balancer, storage,
+out_of_band — STATES.md §4a). Unknown roles are rejected; `core` escalates
+write-task risk. Sites support CRUD and appear as filter/grouping dimensions
+(inventory, topology).
 
 ## DEV-008 — Search/filter
 
@@ -733,6 +897,13 @@ Device inventory supports search and filtering.
 ## DEV-009 — Status
 
 The UI can represent last-known connection/test state without implying continuous monitoring when no recent test has occurred.
+
+## DEV-010 — Devices without credentials
+
+A device may exist in inventory without a credential profile (for example when
+imported, see NBI-001e). Such a device is listed but is inert: it cannot run a
+connectivity test or any task that opens a device connection until an
+administrator assigns a credential profile, and scheduled collection skips it.
 
 ---
 
@@ -815,6 +986,26 @@ Approver identity and time are recorded.
 The data model should allow a future setting where users cannot approve their own changes.
 
 This does not need to be enforced in the first milestone unless explicitly enabled.
+
+## APR-006 — Auto-approval tiers (v0.10, delivered)
+
+Approval is backend policy, not an architectural constant. A deployment may
+configure `NETCOMPLY_AUTO_APPROVE` as a comma-separated list of capability
+names whose LOW-risk plans execute without a human approval click.
+
+Rules (enforced in `backend/app/approvals/auto_policy.py`):
+
+1. The plan's overall risk must be LOW. HIGH/CRITICAL plans always require a human.
+2. Every actionable (non-NO_CHANGE, non-BLOCKED) item's capability must be on
+   the configured allow-list, must still exist in the registry, must still be
+   a write, and must still be LOW risk. Any drift fails closed.
+3. No targeted device may be protected.
+4. The plan is still generated, persisted, and inspectable exactly like a
+   human-approved one; the only difference is recorded in the audit trail as
+   `task.auto_approved` with the policy basis. `approver_id` is null — a
+   policy approval is never presented as a human one.
+5. Default is empty: every write requires explicit approval (APR-001 remains
+   the default posture; this requirement is an explicit, audited relaxation).
 
 ---
 

@@ -45,6 +45,18 @@ The design must permit these later without requiring a rewrite.
 
 ---
 
+## 3a. Capability metadata administration
+
+The code-owned capability registry is executable policy. A sparse database
+override layer contributes only descriptions and base-risk labels to the
+Settings catalog and new planning decisions. It is resolved by the planning
+service within the new plan's transaction; it does not mutate the registry,
+modify persisted task/plan/approval/execution history, or supply AI instruction
+text. Execution and approval gates continue to use deterministic code-defined
+policy. See DATA_MODEL.md §29 and SECURITY.md §4.4a.
+
+---
+
 ## 4. System Context
 
 ```text
@@ -235,7 +247,54 @@ an already-approved task. Their Python contracts are deterministic test
 harnesses, not task executors. Read polling is bounded, execution submission is
 not repeated, and terminal `PARTIAL` outcomes remain per-device evidence.
 
-### 6.2b Observation collection
+### 6.2b Outbound MCP observations
+
+Outbound MCP is a governed client boundary, distinct from the inbound `/mcp`
+adapter above. `mcp.manage` registers named Streamable HTTP endpoints and an
+empty-by-default, exact-name allowlist; `mcp.read` lists/discovers and
+`mcp.invoke` submits calls. HTTPS is mandatory outside development and TLS
+certificate verification is independently configurable; an optional token is
+write-only and encrypted at rest.
+
+For chat, the backend supplies only enabled, allowlisted tool descriptors. An
+AI-proposed `mcp:SERVER/TOOL` alias is untrusted data. Backend canonicalization
+replaces it with `external.mcp.invoke` parameters containing the registry UUID,
+server/tool identity, and a SHA-256 hash over name, description, and input
+schema. The fixed capability is OBSERVE/read, LOW risk, `mcp.invoke`, no device
+platform, and no approval or device driver. The alias is never stored as an
+executable capability.
+
+An external task uses the ordinary OBSERVE state path and one explicitly
+resolved non-device `TaskTarget` (`device_id=NULL`, `target_type="mcp_server"`
+selector metadata). It creates one persisted `TaskAction`, no ChangePlan or
+device Execution, and the dedicated external runner branch calls one tool once
+without entering the device-driver or agent-follow-up paths. Resolution and
+execution re-read the remote descriptor, enforce enabled/allowlist/hash, and
+validate arguments against its revalidated schema before the call. Registry
+deletion is refused after associated task target history exists.
+
+Only text and structured JSON become bounded, redacted `mcp_observation`
+results. Descriptions, schemas, arguments/results, and errors are untrusted data,
+not instructions or device actions. Outbound transport is Streamable HTTP only;
+resource fetching, media, elicitation, OAuth, stdio/subprocess, arbitrary CLI,
+and autonomous follow-up are outside the boundary. OBSERVE/read classification
+is an administrative trust decision: MCP does not prove a tool is read-only.
+See CAPABILITIES.md §7a, TASK_LIFECYCLE.md §3a, SECURITY.md §15b.
+
+The deterministic NetBox inventory import (CAPABILITIES.md §7b) reuses this
+client as its source but is a separate backend-owned workflow, not an
+`external.mcp.invoke` task. The backend enters it only from explicit chat
+commands or its two dedicated endpoints, builds the tool arguments itself, and
+reads only the two reviewed NetBox tools. It runs as an OBSERVE task through the
+runner's import branch, which stores an owner-bound preview and later creates
+inventory rows from it; it involves no device driver, plan, approval, or device
+lock and is excluded from the agent follow-up loop. The MCP client bounds each
+SSE event to 2 MiB. The two inventory reads accept structured input up to
+768 KiB because NetBox returns full device records; generic MCP evidence keeps
+its 64 KiB persistence bound. Detail enrichment matches the returned hostname
+to the requested switch before using it.
+
+### 6.2c Observation collection
 
 `StateCollector` owns facts/interface persistence for scheduled sweeps and
 normalized scoped `OBSERVE` results. Facts and interfaces have independent
@@ -603,6 +662,7 @@ user_roles
 devices
 device_tags
 credential_profiles
+mcp_servers
 tasks
 task_targets
 task_actions

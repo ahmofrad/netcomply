@@ -330,7 +330,7 @@ Request:
   "platform": "iosxe",
   "device_type": "switch",
   "role": "access",
-  "site": "hq",
+  "site": {"name": "HQ", "create": false},
   "tags": ["production", "building-a"],
   "transport": {
     "type": "ssh",
@@ -342,6 +342,16 @@ Request:
   "protected_reason": null
 }
 ```
+
+- `role` must come from the predefined vocabulary (STATES.md §4a): `core`,
+  `distribution`, `access`, `edge`, `firewall`, `wireless_controller`,
+  `load_balancer`, `storage`, `out_of_band` (case/space-insensitive, e.g.
+  `"Wireless Controller"` normalizes). Unknown roles are rejected with `422
+  VALIDATION_FAILED` and the allowed list in the message. `null` = no role.
+- `site` is an object reference, not a string. `create: true` provisions the
+  site inline if it does not exist; `create: false` (default) requires an
+  existing site and rejects unknown names with `422 VALIDATION_FAILED`.
+  `site: null` leaves the device unassigned.
 
 Response:
 
@@ -368,6 +378,141 @@ Uniqueness violations (`hostname` case-insensitive or `management_ip`) return:
 ```text
 409 DEVICE_ALREADY_EXISTS
 ```
+
+## 9.2b Sites API (v0.10)
+
+Sites are first-class objects.
+
+```http
+GET    /api/v1/sites            → list (with device_count)   [device.read]
+POST   /api/v1/sites            → create                     [device.create]
+PATCH  /api/v1/sites/{id}       → rename/edit                [device.update]
+DELETE /api/v1/sites/{id}       → delete (devices keep, unassigned) [device.update]
+```
+
+List response:
+
+```json
+[
+  {"id": "site_01H...", "name": "HQ", "description": null, "device_count": 12}
+]
+```
+
+Deleting a site never deletes devices — `devices.site_id` is `ON DELETE SET
+NULL`. All site mutations are audited (`site.created` / `site.updated` /
+`site.deleted`).
+
+---
+
+## 9.2c NetBox inventory import (v0.10)
+
+Deterministic inventory import from the registered outbound MCP server named
+`netbox`. Both endpoints queue an audited `OBSERVE` task and return `202` with the
+accepted task — `id`, `task_type`, `status`, `error_code`, `error_message`,
+`created_at`, and `completed_at`; the task is normally already `READY`. The
+result is read from `GET /api/v1/tasks/{task_id}/results`. Neither endpoint
+accepts device fields, credentials, server names, or tool names.
+
+```http
+POST /api/v1/devices/netbox-import/preview     → 202; queue a preview task
+POST /api/v1/devices/netbox-import/confirm     → 202; queue a confirm task
+```
+
+Confirm request body — `preview_id` only; unknown fields are rejected:
+
+```json
+{"preview_id": "019b0000-0000-7000-8000-000000000020"}
+```
+
+Authorization: `device.create` at the endpoint; queueing also requires
+`mcp.invoke`, and execution re-loads the requester and requires `device.create`,
+`mcp.invoke`, and `mcp.use`. Both endpoints share the `mcp.invoke` rate limit
+(20 requests/minute). Results are available with `task.read`.
+
+The preview task result (`result_type: "netbox_import"`, null `device_id`):
+
+```json
+{
+  "preview_id": "019b0000-0000-7000-8000-000000000020",
+  "source": {"server_id": "…", "server_name": "netbox", "tool": "netbox_device_by_role"},
+  "total_remote_devices": 12,
+  "total_switches": 4,
+  "new_count": 2,
+  "existing_count": 1,
+  "conflict_count": 0,
+  "unsupported_count": 1,
+  "credential_profile_assigned": false,
+  "device_connections_attempted": false,
+  "expires_at": "2026-12-09T12:28:00+00:00",
+  "candidates": [
+    {
+      "source_id": "42",
+      "hostname": "SW-LAB-01",
+      "management_ip": "10.20.30.40",
+      "vendor": "cisco",
+      "platform": "iosxe",
+      "device_type": "switch",
+      "role": "access",
+      "site": "Lab",
+      "status": "new",
+      "reason": "Ready to import without a credential profile."
+    }
+  ]
+}
+```
+
+Candidate `status` is one of `new`, `existing`, `conflict`, `unsupported`
+(definitions in CAPABILITIES.md §7b). `preview_id` is a server-generated UUID;
+the preview expires 30 minutes after creation and is owned by the requester.
+The public result never carries the owner binding, consumption metadata, or the
+internal create payload — only the fields shown above are returned per candidate.
+
+The confirm task result:
+
+```json
+{
+  "preview_id": "019b0000-0000-7000-8000-000000000020",
+  "status": "completed",
+  "created_count": 1,
+  "created": [{"device_id": "…", "hostname": "SW-LAB-01", "management_ip": "10.20.30.40"}],
+  "skipped": [],
+  "skipped_count": 0,
+  "failed": [],
+  "failed_count": 0,
+  "credential_profile_assigned": false,
+  "device_connections_attempted": false,
+  "new_count": 0,
+  "existing_count": 0,
+  "conflict_count": 0,
+  "unsupported_count": 0,
+  "candidates": []
+}
+```
+
+Only `new` candidates are created. A `new` candidate whose hostname or
+management IP appeared in inventory after the preview is returned in `skipped`
+with its reason and is not created. Per-row create errors are returned in `failed`
+with `failed_count`; successful earlier rows remain in inventory because creation
+commits per row. Task status is `SUCCESS`, or `PARTIAL` when any row failed or
+rows were both created and skipped. The result's `status` is `partial` when any
+row failed. The UI lists created, skipped, and failed rows separately.
+
+Failures are terminal task states, not synchronous responses — the `202`
+only reports queueing, and the reason appears in the task's `error_code` and
+`error_message`:
+
+```text
+NOT_FOUND             preview does not exist
+PERMISSION_DENIED    requester is not the preview owner, or lost a required permission
+TASK_STATE_CONFLICT   preview already consumed, or expired
+```
+
+A failed NetBox call, an unrecognized result shape, a missing required tool, or
+more than 100 switch candidates fails the preview with `VALIDATION_FAILED`; an
+unreachable MCP server fails it with `MCP_SERVER_UNAVAILABLE` and a globally or
+personally disabled one with `MCP_SERVER_DISABLED`. No device is added in any of
+these cases. A replayed confirm against a consumed preview fails with
+`TASK_STATE_CONFLICT`.
 
 ---
 
@@ -431,6 +576,33 @@ Response:
 
 Disabled devices should not be targetable for ordinary tasks.
 
+## 9.5a Delete Device (v0.10, guarded)
+
+```http
+DELETE /api/v1/devices/{device_id}
+```
+
+Authorization:
+
+```text
+device.delete   (admin role by default)
+```
+
+Deletes the device row. Guarded hard delete:
+
+```text
+409 DEVICE_HAS_HISTORY  — any task target or change item references the device
+422 VALIDATION_FAILED   — device is still enabled (disable first)
+404 NOT_FOUND
+```
+
+History-free devices (never targeted, never planned) are removed along with
+their CASCADE-owned evidence rows (host keys, tags, locks, snapshots, current
+interface state). `task_targets`/`change_items` are RESTRICT — devices named
+by any task or plan cannot be deleted; disable them instead. Deletion emits an
+audited `device.deleted` event carrying hostname/management_ip so the removal
+itself remains reconstructable from `audit_events`.
+
 ---
 
 ## 9.6 Test Connectivity
@@ -451,6 +623,17 @@ Response:
 ```
 
 The frontend should poll or subscribe to task updates rather than hold the HTTP request open.
+
+The Devices page's **Test all connectivity** action uses this existing endpoint
+once per eligible device; it does not introduce a device-control or batch-write
+API. Inventory is loaded independently of the current search. Disabled devices
+and devices without credential profiles are skipped. A confirmed browser run
+paces requests to respect the endpoint's 30-per-minute limit. A returned terminal
+task state is displayed immediately; polling is needed only for a returned
+unfinished task and continues concurrently with later tests. Task details remain
+linked, and individual queue/poll errors are shown
+without hiding other devices' outcomes. Stopping new requests cannot cancel
+already queued work.
 
 ## 9.7 Host Key Management
 
@@ -1056,32 +1239,53 @@ Response:
 
 # 17. Supported Capability API
 
-Useful for UI and future integrations:
+The catalog is available to users with `task.read` at **Settings → Capabilities**
+(`/settings/capabilities`). It contains registered operations only; clients cannot
+create capabilities, change permissions, or supply driver behavior through it.
 
 ```http
 GET /api/v1/capabilities
+PATCH /api/v1/capabilities/{name}
+POST /api/v1/capabilities/restore-defaults
 ```
 
-Response:
+The two mutations require `capability.manage` (built-in admin only by default).
+Only `description` (1–500 characters) and `risk` (`LOW`, `MEDIUM`, `HIGH`, or
+`CRITICAL`) may be changed. `access`, `permission`, `supported_platforms`,
+`operation_type`, `parameters`, `version`, and `approval_required` are fixed by
+code and safety policy. Write plans always require approval.
+
+PATCH accepts a partial object containing `description` and/or `risk`, plus the
+current `updated_at` token (or explicitly `null` for an uncustomized row).
+Editing an existing customization without that token is also rejected. A conflicting
+token returns `409 TASK_STATE_CONFLICT`; unknown names return
+`422 UNKNOWN_CAPABILITY`; an empty update returns `422 VALIDATION_FAILED`.
+Sending the exact code-default description and risk removes that row's override.
+
+Response (GET items and PATCH):
 
 ```json
 {
-  "items": [
-    {
-      "name": "interface.list",
-      "version": "1.0",
-      "access": "read",
-      "risk": "low"
-    },
-    {
-      "name": "interface.shutdown",
-      "version": "1.0",
-      "access": "write",
-      "risk": "medium"
-    }
-  ]
+  "name": "interface.list",
+  "version": "1.0",
+  "description": "List interfaces.",
+  "operation_type": "observe",
+  "access": "read",
+  "risk": "LOW",
+  "permission": "interface.list",
+  "approval_required": false,
+  "supported_platforms": ["fake", "ios", "iosxe"],
+  "customized": false,
+  "default": {"description": "List interfaces.", "risk": "LOW", "approval_required": false},
+  "updated_at": null
 }
 ```
+
+`POST /restore-defaults` deletes all metadata overrides and returns `{ "items": [...] }`.
+Changes affect new plans and catalog display, never existing tasks, plans,
+approvals, or execution history. Administrator descriptions are not inserted
+into AI instruction prompts. Successful changes emit `capability.updated`;
+non-empty global restores emit `capability.defaults_restored`.
 
 ---
 
@@ -1118,6 +1322,26 @@ data: {"stage":"VERIFYING","device":"SW-HQ-01"}
 
 The task database remains authoritative; streams are convenience delivery mechanisms.
 
+## 18.1 Chat session task stream (v0.10, delivered)
+
+```http
+GET /api/v1/chat/sessions/{session_id}/stream
+```
+
+Server-Sent Events stream for the session's most recent task. Requires
+`task.read` and session ownership (or `user.manage`).
+
+- `event: task` — emitted whenever the latest task's status changes:
+  `{"task_id": "...", "status": "EXECUTING", "task_type": "OBSERVE"}`.
+- `event: done` — terminal state, carries the task's persisted results:
+  `{...task payload, "results": [TaskResult, ...]}`. The stream closes.
+- `event: timeout` — emitted at the hard 10-minute cap; the stream closes.
+
+EventSource cannot set Authorization headers, so the JWT may alternatively be
+supplied as `?token=` (header takes precedence when both are present). The
+database remains authoritative; the 1-second polling endpoints stay available
+as a fallback and the chat UI falls back to them on stream failure.
+
 ---
 
 # 18a. Collection and internal MCP
@@ -1133,7 +1357,8 @@ including active and last-completed sweep coverage separately; scoped
 With `NETCOMPLY_MCP_ENABLED=true`, Streamable HTTP MCP is mounted at `/mcp`.
 It requires the same `Authorization: Bearer <JWT>` identity as HTTP and applies
 RBAC on each invocation. It is not an unauthenticated or shared-admin endpoint.
-The exact tool surface is:
+(EventSource-style clients may pass the JWT as `?token=` when no header is
+present; the header takes precedence.) The exact tool surface is:
 
 | Tool | Required authority / purpose |
 |---|---|
@@ -1155,6 +1380,180 @@ execution steps, task targets/actions, and capability-catalog entries are
 capped at 100 entries with explicit truncation counts; device metadata, nested
 text, and collections are bounded. Device-originated text is sanitized
 data, not instructions.
+
+---
+
+# 18b. Outbound MCP servers (implemented)
+
+These endpoints govern Netcomply's outbound **Streamable HTTP** MCP client. They
+do not enable or expose the separate inbound `/mcp` adapter in §18a. `mcp.use`
+and its implied `mcp.read` permission are available to Viewers by default;
+`mcp.manage` and `mcp.invoke` remain Admin-only by default. Unknown fields in
+request bodies are rejected. The sidebar's **MCP connections** button opens a
+hover, focus, or click-accessible list of granted objects with personal switches.
+The frontend exposes administration at **Settings → MCP Connections**.
+
+A server URL is absolute HTTP(S), at most 512 characters, without URL
+credentials, a query, or a fragment; HTTPS is required outside development.
+`verify_tls` defaults true. The optional Bearer token (maximum 4096 characters)
+is encrypted at rest and write-only. Tool allowlists contain at most 100 exact
+remote names; `[]` permits none. Discovery uses `mcp.manage` and is rate-limited
+to 20 requests/minute; invocation uses `mcp.invoke` and the same limit.
+
+| Method and path | Permission | Success response |
+|---|---|---|
+| `GET /api/v1/mcp-servers` | `mcp.read` | `200`; `{ "items": [McpServer, ...] }`, sorted by name. |
+| `POST /api/v1/mcp-servers` | `mcp.manage` | `201`; created `McpServer`. |
+| `PATCH /api/v1/mcp-servers/{server_id}` | `mcp.manage` | `200`; updated `McpServer`. |
+| `DELETE /api/v1/mcp-servers/{server_id}` | `mcp.manage` | `204`; no response body. |
+| `POST /api/v1/mcp-servers/{server_id}/discover` | `mcp.manage` | `200`; all discovered tools with per-tool allowlist state and `discovered_total`. |
+| `POST /api/v1/mcp-servers/{server_id}/tools` | `mcp.use` + `mcp.invoke` + enabled group/personal scope | `200`; only saved-allowlisted current descriptors, each with `allowlisted: true`. |
+| `POST /api/v1/mcp-servers/{server_id}/invoke` | `mcp.invoke` + group grant + personal enablement | `202`; created task ID and current status. |
+| `PATCH /api/v1/mcp-servers/{server_id}/preference` | `mcp.use` + group grant | `200`; only the requester's `user_enabled` changes. |
+| `GET /api/v1/mcp-groups` | `mcp.manage` | `200`; local access groups with member UUIDs. |
+| `POST /api/v1/mcp-groups` | `mcp.manage` | `201`; `{name, description, user_ids}`. |
+| `PUT /api/v1/mcp-groups/{group_id}/members` | `mcp.manage` | `200`; complete replacement `{user_ids}`. |
+
+
+`McpServer` responses never contain a token or its ciphertext:
+
+```json
+{
+  "id": "019b0000-0000-7000-8000-000000000001",
+  "name": "netbox",
+  "url": "https://mcp-netbox.example/mcp",
+  "enabled": true,
+  "verify_tls": true,
+  "has_token": true,
+  "allowed_tools": ["get_device", "list_sites"],
+  "group_ids": ["019b0000-0000-7000-8000-000000000010"],
+  "user_enabled": true,
+  "accessible": true
+}
+```
+
+Create request (`name` is a unique, lowercase `^[a-z][a-z0-9_-]{0,63}$` name;
+`enabled`/`verify_tls` default true, `bearer_token` defaults null, and
+`allowed_tools` defaults to `[]`). The example explicitly supplies all fields:
+
+```json
+{
+  "name": "netbox",
+  "url": "https://mcp-netbox.example/mcp",
+  "enabled": true,
+  "verify_tls": true,
+  "bearer_token": "write-only-secret",
+  "allowed_tools": ["get_device"]
+}
+```
+
+Create accepts `group_ids`; defaults to no access grants. PATCH accepts any of
+`url`, `enabled`, `verify_tls`, `bearer_token`, `clear_token` (default false),
+`allowed_tools`, and `group_ids`; `name` is immutable. Group IDs are complete
+replacement grant membership. Only the relevant group's members see the object;
+admins see all objects for management but invocation still requires a grant. A
+non-empty `bearer_token` rotates the stored token; otherwise `clear_token: true`
+removes it. Omitted/empty token input preserves the existing token unless
+`clear_token` is set. The response again includes only `has_token`. `user_enabled`
+is the caller's personal preference; `accessible` indicates the view's group-scope
+status (administrators receive all objects for management, not an execution bypass).
+
+New groups initially have `user_ids: []`; `PUT .../members` replaces custom-group
+membership and emits `mcp_access_group.members_updated`. Group creation emits
+`mcp_access_group.created`. The built-in Everyone group receives local and
+LDAP-provisioned users automatically; its membership cannot be replaced manually.
+Personal/global/group status is independent: `mcp.use` is only the personal menu
+permission, never invocation authority. Group scope and preference are checked
+for Chat, queueing, and execution. A non-manager's server list contains only
+granted objects, including personally disabled ones so they can be re-enabled.
+A disabled global server cannot be globally enabled through its personal switch.
+
+Deletion is blocked with `409 MCP_SERVER_HAS_HISTORY` when any task target
+references the registry UUID. External-target creation and deletion share a
+transaction-scoped PostgreSQL advisory lock over this registry lifecycle, so a
+concurrent invocation cannot orphan a newly created task-history reference.
+Disable an in-use server instead of deleting its identity or audit history.
+
+The authorized `/tools` route gives an invoker the current descriptors needed to
+build a schema-pinned request, without returning unallowlisted descriptors or
+allowing administrative changes. Loading these descriptors is not an invocation;
+only `/invoke` or a canonicalized Chat request creates an external task.
+
+Discovery returns **every** discovered tool—not just allowed tools—so an
+administrator can review and change the saved allowlist. `allowlisted` controls
+whether that exact name may enter chat/invoke; it does not make remote
+descriptions or schemas executable instructions:
+
+```json
+{
+  "items": [
+    {
+      "name": "get_device",
+      "description": "Read one device from NetBox",
+      "input_schema": {
+        "type": "object",
+        "properties": {"name": {"type": "string"}},
+        "required": ["name"]
+      },
+      "schema_hash": "<64 lowercase hex SHA-256 characters>",
+      "allowlisted": true
+    },
+    {
+      "name": "unreviewed_tool",
+      "description": "Untrusted remote description",
+      "input_schema": {"type": "object"},
+      "schema_hash": "<64 lowercase hex SHA-256 characters>",
+      "allowlisted": false
+    }
+  ],
+  "discovered_total": 2
+}
+```
+
+The schema hash is calculated over the canonical name, description, and
+input-schema descriptor. Invocation supplies the exact tool name, argument JSON
+object, and optional hash from discovery:
+
+```json
+{
+  "tool": "get_device",
+  "arguments": {"name": "SW-LAB-01"},
+  "schema_hash": "<64 lowercase hex SHA-256 characters>"
+}
+```
+
+If `schema_hash` is omitted, the backend discovers and pins the current
+descriptor for this submission. In both cases it revalidates enabled state,
+registry UUID/server identity, exact allowlist membership, descriptor hash,
+schema, and arguments before queuing and again before the single call. Changed
+or removed tools stop for rediscovery. The response reports the persisted task
+status, not a synchronous tool result:
+
+```json
+{
+  "task_id": "019b0000-0000-7000-8000-000000000002",
+  "status": "READY"
+}
+```
+
+Use `GET /api/v1/tasks/{task_id}` and `/results` with `task.read`. The target has
+`device_id: null` plus `target_type: "mcp_server"`, `server_id`, `server_name`,
+and `tool`; the result has `result_type: "mcp_observation"`, null `device_id`,
+and bounded/redacted `data` with remote `structured` JSON and `content` text.
+A server that wraps a JSON object/array in `structuredContent.result` or its sole
+text item is normalized into `structured` as data; the `summary` field is a short
+deterministic display summary. Known NetBox rack inventory is rendered as a table
+in the UI. No remote string is evaluated or treated as instructions. Only one
+tool action/call exists, so terminal task state is `SUCCESS` or
+`FAILED`. Detailed lifecycle and exclusions are in TASK_LIFECYCLE.md §3a and
+SECURITY.md §15b.
+
+Failures use the common envelope and, as applicable, `MCP_SERVER_UNAVAILABLE`
+(`502`), `MCP_TOOL_NOT_ALLOWED` (`403`), `MCP_TOOL_CHANGED` (`409`),
+`MCP_SERVER_DISABLED` (`409`), or `MCP_SERVER_HAS_HISTORY` (`409`). Discovery
+failure is still audited. No request accepts arbitrary CLI, device
+credentials/control, OAuth, resource fetching, media/elicitation handling, or
+agent follow-up.
 
 ---
 
@@ -1270,6 +1669,12 @@ requires task.create + interface.shutdown
 POST /tasks/{id}/approve
 requires task.approve
 and permission for the plan's risk/scope
+```
+
+```text
+POST /devices/netbox-import/preview and /confirm
+requires device.create + mcp.invoke at queue time;
+execution additionally requires mcp.use
 ```
 
 Backend authorization must inspect the task, not just endpoint name.

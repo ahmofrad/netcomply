@@ -183,6 +183,18 @@ No behavior change.
 
 # 7. Capability Tests
 
+Administrator metadata tests additionally cover permission denial, unknown
+operations, fixed executable/approval fields, stale-write conflicts, per-item
+and global restore, audit records, effective risk on new plans, and preservation
+of historical plan risk. Planning tests use the fake driver and never approve
+or execute the generated write plans.
+
+For environments where Python cannot access the host Docker socket, the
+integration fixture accepts an explicit `NETCOMPLY_TEST_POSTGRES_URL`. It must
+name a disposable database called exactly `netcomply_test`; otherwise it fails
+closed. Normal testcontainers discovery remains the default. This override is
+test-only and must never identify the persistent application database.
+
 Each capability must have a shared test checklist.
 
 For a read capability:
@@ -646,6 +658,15 @@ Minimum suite:
 [ ] cli.show denied without explicit cli.show permission
 [ ] cli.show rejects output modifiers (| redirect / | tee / | append / URL targets)
 [ ] cli.show rejects command chaining and show tech-support by default
+[ ] cli.show validates EVERY pipe modifier (second-modifier exfiltration rejected)
+[ ] cli.diagnostic denied without explicit permission; read-verb allow-list enforced;
+    config-mode/chaining/file-targets rejected; protected devices hard-blocked;
+    transcript persisted and audited
+[ ] auto-approval refuses HIGH-risk plans, non-allow-listed capabilities, HIGH-risk
+    allow-list entries, unknown capabilities, and protected devices; approval rows
+    carry null approver_id and audit as task.auto_approved
+[ ] agent-loop follow-ups refuse write intents and out-of-scope targets
+[ ] chat session endpoints enforce ownership (404 for foreign sessions)
 [ ] chat context containing hostile device text cannot create new capabilities or widen scope
 [ ] intent payload carrying requires_approval is rejected/ignored (approval is backend policy)
 ```
@@ -810,6 +831,104 @@ approval, bounded polling, one submission, and terminal `PARTIAL`. The
 fake-driver acceptance flow covers cached inspection, scoped fresh reads,
 troubleshooting, planning, separate human approval, execution, verification
 evidence, and audit provenance. These tests never use production devices.
+
+### 30b. Outbound MCP integration contracts
+
+Outbound tests use only an official-SDK fake/test MCP server or isolated mocks,
+never a production remote system. They must prove:
+
+- `mcp.read` list/discover, `mcp.manage` registration/update/delete, and
+  `mcp.invoke` submission authorization; default non-admin roles receive none.
+- HTTPS enforcement outside development, absolute URL restrictions, TLS
+  verification, optional write-only encrypted tokens, rotation/clear semantics,
+  and no plaintext/ciphertext secret in API/audit/log/error payloads.
+- Exact-name allowlisting, including `[]` meaning no tools; discovery returns
+  all discovered descriptors with `allowlisted` plus `discovered_total`, while
+  only allowlisted enabled tools enter chat or invoke. Discovery/invoke rate
+  limits and discovery-on-failure audit remain covered.
+- `mcp:SERVER/TOOL` alias rejection/canonicalization by the backend, registry
+  UUID and backend-owned server/tool parameters, descriptor pinning over exact
+  name/description/schema, and `MCP_TOOL_CHANGED` on removal or mutation of any
+  pinned field at task resolution or immediately before call.
+- Valid bounded object-rooted schemas, rejection of malformed/oversized schemas
+  and remote `$ref`, missing/wrong/extra argument rejection, and repeat schema/
+  argument validation before one—and only one—remote `call_tool`.
+- The task's one `external.mcp.invoke` OBSERVE/read action, one null-device MCP
+  target carrying registry UUID/server name/tool, no ChangePlan/device
+  Execution/approval/lock/rollback/driver, no agent follow-up, normal
+  CREATED→INTERPRETING→RESOLVING_TARGETS→PLANNING→READY→EXECUTING transitions,
+  and SUCCESS/FAILED (not PARTIAL) from one target.
+- One persisted `mcp_observation` with null `device_id`, bounded structured JSON
+  and textual content only, recursive redaction, depth/collection/string/64 KiB
+  text limits, truncation metadata, and omission of media/resources.
+  Prompt-injection-shaped remote descriptions/results remain untrusted evidence
+  and cannot cause more tool calls, arbitrary CLI, or device actions.
+- Unavailable/malformed upstream and tool-reported errors become safe bounded
+  errors/results with MCP audit; schema hash mismatch, disabled servers,
+  non-allowlisted names, and history-protected deletion fail closed. Migration
+  0013 is tested for nullable external targets and downgrade refusal while such
+  history remains.
+
+### 30b. Bulk connectivity test UI contracts
+
+`frontend/components/bulk-connectivity.test.tsx` is hermetic: it mocks the API
+boundary and never contacts a network device. It verifies inventory-wide target
+selection, disabled/credential-less skips, paced queueing and countdowns,
+stop-new-request behavior, immediate display of returned terminal tasks before
+the next queue wait, concurrent polling of unfinished tasks, independent
+queue/poll failures, success/failure summaries, and Devices-page rendering. The backend's existing
+connectivity-task integration tests remain the authority for actual connection
+and host-key behavior. UI deployment verification may open the confirmation
+review but must not start real bulk device tests without an operator request.
+
+### 30b-1. MAC lookup validation and normalization
+
+`backend/tests/unit/test_mac_lookup.py` verifies the exact `mac_address`
+parameter in the real-provider prompt and deterministic intent interpreter,
+strict malformed-MAC rejection, equivalent colon/dash/dotted/unseparated MAC
+formats, and Cisco dotted-table matching. The parser test supplies
+fixture-shaped rows through a fake parser and never opens a device connection.
+
+### 30c. NetBox inventory import contracts
+
+Import tests mock the MCP boundary only (`discover_tools` and `invoke_tool`).
+They never reach a live NetBox server or a network device, and they must not
+assert that real NetBox data was retrieved; the registered endpoint is not
+treated as reachable in automated tests. Device inventory is verified from the
+isolated PostgreSQL database. They must prove:
+
+- Both chat commands and both API endpoints queue one OBSERVE task; the preview
+  task adds no devices and the confirm task adds only `new` candidates.
+- Hermetic serialization tests cover NetBox JSON wrappers larger than 64 KiB,
+  the bounded 2 MiB SSE event ceiling, and a string `identifier` detail schema
+  using the switch hostname. Generic MCP evidence remains bounded to 64 KiB.
+  Full-detail responses must match the requested hostname before enrichment.
+- Switch classification requires affirmative role/kind evidence, never a
+  hostname; a CIDR prefix is stripped from the management IP; unsupported
+  platforms are reported as `unsupported` and never guessed.
+- `new`, `existing`, `conflict`, and `unsupported` classifications, and that
+  confirmation never updates an existing device, including when its management
+  IP differs from the NetBox record.
+- Confirmation sets no `credential_profile_id`, leaves connectivity status
+  `UNKNOWN`, attempts no device connection, and emits the import audit events.
+- Public results contain no owner binding, consumption metadata, or create
+  payload.
+- An expired or already consumed preview fails with `TASK_STATE_CONFLICT`, so a
+  replayed confirm creates nothing; a different user's preview and a permission
+  revoked between queueing and execution each fail the confirm task with
+  `PERMISSION_DENIED`; a requester lacking `device.create` receives `403` at both
+  the API and chat boundaries.
+- Two NetBox records repeating a hostname or management IP yield one `new`
+  candidate; the later record is `conflict` and no second device is created.
+- Scheduled collection skips devices without a credential profile.
+- Hostname/IP collisions appearing after preview are skipped without overwriting
+  inventory. A per-row create failure preserves successful rows, reports
+  `created`/`skipped`/`failed` separately, and produces `PARTIAL`.
+- An MCP server referenced by import preview history cannot be deleted; the API
+  returns `MCP_SERVER_HAS_HISTORY` and directs the administrator to disable it.
+- Component tests cover typed review rows, preview-ID-only confirmation,
+  disabled/in-flight states, errors, completion links, and no-credential/no-device
+  connection messages. Migration 0016 is tested for upgrade/downgrade/re-upgrade.
 
 ---
 

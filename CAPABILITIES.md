@@ -123,6 +123,23 @@ Capability(
 
 Unknown capabilities must never execute.
 
+### Administrator metadata overrides
+
+**Settings → Capabilities** exposes the registered catalog and permits admins
+with `capability.manage` to customize only a capability's description and base
+risk. Access, permission, supported platforms, parameter schema, version,
+operation type, approval requirements, and executable behavior remain defined
+in code. This page is not an arbitrary operation editor and cannot enable or
+disable execution.
+
+Overrides are stored sparsely in `capability_metadata_overrides` and apply to
+catalog display and new plans only. Per-item planning risk combines effective
+base risk with deterministic interface/topology/protected-resource escalation.
+Persisted task, plan, approval, execution, and audit records are not rewritten.
+Custom descriptions remain presentation data and are not added to AI prompts;
+auto-approval policy continues to use code-defined risk. Per-row and global
+restore actions remove the overrides. See DATA_MODEL.md §29 and SECURITY.md §4.4a.
+
 ---
 
 ## 6. Initial v0.1 Capability Set
@@ -602,6 +619,12 @@ verify).
 `routing.get_neighbors`, `dhcp.get_bindings`, `redundancy.list`, `config.diff`
 — all read / LOW / no approval.
 
+`mac.list` accepts optional `mac_address`, `vlan`, and `interface` filters.
+A full MAC address is normalized to twelve case-insensitive hexadecimal digits;
+colon-separated, dash-separated, dotted Cisco, and unseparated 12-digit forms
+are equivalent. Cisco table comparisons ignore separator style. Other malformed
+or partial values remain invalid rather than becoming an unfiltered lookup.
+
 **Wave 2 writes (v0.5):** `interface.set_vlan` (MEDIUM), `vlan.create`
 (MEDIUM), `vlan.delete` (HIGH — blocked while member ports exist),
 `config.save` (MEDIUM), `device.reload` (CRITICAL — scheduled-only,
@@ -649,11 +672,128 @@ writes `ntp.set_servers`, `dns.set_servers`, `syslog.set_servers` (MEDIUM),
 | `cdp.set` | write | LOW | Per-interface CDP enable/disable. |
 | `lldp.set` | write | LOW | Per-interface LLDP transmit+receive enable/disable. |
 
+**Wave 7 (v0.10):**
+
+| Capability | Access | Risk | Notes |
+|---|---|---|---|
+| `cli.diagnostic` | read | LOW | Recorded diagnostic session: 1–20 read-verb commands over one device connection. Read verbs only (show/ping/traceroute); config-mode entry, chaining, file/URL targets, and ALL pipe modifiers outside `{include, exclude, begin, count, section}` are rejected (§6.9 policy, applied per command). Hard-blocked on protected devices — no override. Every command + redacted output is persisted as a TaskResult and audited (`device.diagnostic_session`). Requires the explicit `cli.diagnostic` RBAC permission; not granted to Viewer/Operator by default. |
+| `interface.summary` | read | LOW | One-shot interface health view: status + errors + description merged, sorted worst-first. `errors_only=true` filters to ports with errors. Answers "which ports look sick" / "any CRC errors" without a raw cli.show. |
+| `system.get_clock` | read | LOW | Device clock, timezone, NTP sync status from `show clock detail` (hand parser — no ntc template). |
+
 Config-line-backed writes (voice VLAN, portfast, storm control) verify via
 `show running-config interface` readback because the normalized interface
 model does not carry those fields. Port-security writes verify via the verbose
 `show port-security interface <name>` read — the summary table omits quiet
 ports and cannot confirm their state.
+
+## 7a. External MCP invocation (implemented)
+
+`external.mcp.invoke` is the fixed internal capability for one governed
+external observation, not a general MCP or device-control capability.
+
+| Field | Contract |
+|---|---|
+| Version / class / access / risk | `1.0`; `observe`; `read`; `LOW`. |
+| Permission / approval | `mcp.invoke`; no approval; Admin is the only default role holding this permission. |
+| Platforms / driver | Empty supported-platform set; no device target and no device driver. |
+| Input | Registry `server_id`, backend-owned server/tool identity, 64-character lowercase descriptor hash, and arguments validated by the discovered tool schema. |
+| Lifecycle | One action per task, one non-device target, one remote `call_tool`, one persisted observation; no plan, device execution, verification, lock, rollback, or agent follow-up. |
+| Result | `mcp_observation` containing bounded/redacted remote text and structured JSON; failures use safe error codes and no raw upstream payloads. |
+
+**Registry and alias boundary.** `mcp.manage` registers Streamable HTTP
+servers; `mcp.read` lists/discovers. Only exact names in `allowed_tools` are
+usable, and an empty list means none. Chat exposes those tools as
+`mcp:SERVER/TOOL` proposal aliases. The backend—not the AI or remote—resolves
+the registry row to its UUID and constructs `external.mcp.invoke` parameters.
+The alias is not retained as the executable capability and cannot select a
+different server or a non-exact tool.
+
+**Descriptor binding and revalidation.** Discovery hashes the canonical JSON
+representation of the remote tool's exact `name`, `description`, and
+`input_schema` with SHA-256. Schemas must be valid, bounded object-rooted JSON
+Schema; no remote schema resolver is consulted. Arguments are checked against
+the discovered schema with unknown top-level properties rejected. Task creation
+re-resolves the enabled server, exact allowlisted name, and pin; immediately
+before invocation the client discovers the current descriptor, repeats the
+hash/schema/argument validation, then makes exactly one call. A missing tool or
+name/description/schema change fails with `MCP_TOOL_CHANGED` and requires fresh
+discovery. Authorization does not infer read-only semantics from the remote
+name, description, or schema.
+
+**Remote side effects and exclusions.** The registry classification is
+OBSERVE/read, but MCP gives no read-only guarantee. Administrators must inspect
+and trust each tool's implementation as an observation before allowlisting it.
+The integration is never an arbitrary CLI/device control path. It supports no
+stdio/subprocess, OAuth, resource fetching, images/audio, elicitation, or
+autonomous agent follow-up. Returned content is untrusted data, not instructions
+or device actions. Security and result bounds are canonical in SECURITY.md §15b;
+the external task path is in TASK_LIFECYCLE.md §3a.
+
+## 7b. NetBox inventory import (implemented)
+
+`netbox.inventory_import` and `netbox.inventory_import_confirm` are two fixed
+workflow capabilities for a deterministic inventory import. They are not
+generic MCP write capabilities and are not generally executable by the AI: the
+AI cannot select them as actions, supply rows, choose a server, or pick tools.
+The backend enters this workflow only from the explicit chat commands
+**Import switches from NetBox** and **Confirm NetBox import**, or from the two
+dedicated API endpoints (API.md §9.2c). Both are OBSERVE/read, LOW risk, no
+approval, no device driver, and an empty supported-platform set.
+
+| Field | `netbox.inventory_import` | `netbox.inventory_import_confirm` |
+|---|---|---|
+| Version | `1.0` | `1.0` |
+| Permission | `device.create` (plus `mcp.invoke` to queue; execution also requires `mcp.use`) | Same |
+| Input | `device_kind` — the only accepted value is `switch`; unknown fields are rejected | `preview_id` (UUID) only; unknown fields rejected |
+| Effect | Reads NetBox and creates an owner-bound preview; changes no inventory | Creates only the preview's `new` rows; never updates existing rows |
+| Target | One non-device target, `target_type: "netbox_inventory_import"` | Same, carrying `preview_id` |
+
+**Source boundary.** The preview uses only the registered, enabled MCP server
+named `netbox`, through the normal outbound MCP group grant, personal
+preference, TLS verification, exact-name allowlist, schema validation, and
+`mcp_tool.called` audit (SECURITY.md §15b). Only the two reviewed tools
+`netbox_device_by_role` (switch list) and `netbox_device_full` (completion of
+an incomplete record) are called; the arguments are backend-built from the
+tool's own schema. A missing required tool, unsupported argument schema, failed
+call, or unrecognized result shape fails the preview without adding devices.
+
+**Candidate rules.** A record is a candidate only on affirmative switch evidence
+(`device_kind`/`kind` is `switch`, or the role slug/name contains `switch` or is
+`access`, `distribution`, or `core`); a hostname is never used to infer a switch.
+The primary management IP is required and any CIDR prefix is stripped.
+Vendor/platform mapping is an allow-list: Cisco IOS/IOS-XE and Fortinet FortiOS
+only; anything else is `unsupported`, never guessed. Within one NetBox result
+only the first record for a hostname or management IP can be `new`; a later
+record repeating either is classified `conflict`, so a duplicated NetBox entry
+never yields two devices. Each candidate is classified as exactly one of:
+
+| Status | Meaning | On confirm |
+|---|---|---|
+| `new` | Supported, has hostname and IP, and neither collides with inventory | Created without a credential profile |
+| `existing` | Same hostname and same management IP already in Netcomply | Never modified |
+| `conflict` | Hostname or management IP belongs to a different existing device, or duplicates an earlier candidate in the same NetBox result | Never modified or overwritten |
+| `unsupported` | Not a supported platform, incomplete, or detail lookup failed | Not created; reason given |
+
+A preview with more than 100 switch candidates fails with an actionable error
+asking the operator to narrow the NetBox inventory first.
+
+**Preview and confirmation.** A preview is a server-generated UUID owned by the
+requester, valid for 30 minutes and single-use. Confirmation binds to the latest
+unexpired, unconsumed preview owned by the requester (chat) or an explicit
+`preview_id` (API). The preview row is locked and atomically marked consumed
+before any row is created, so a replayed confirmation fails with
+`TASK_STATE_CONFLICT` instead of duplicating devices. Confirmation re-checks
+hostname and IP collisions against current inventory, creates `new` rows only,
+with no `credential_profile_id`, and `UNKNOWN` connectivity status. Each row is
+created through the ordinary `InventoryService.create_device` path and its own
+commit; created rows stay created even if a later row fails.
+
+**Result honesty.** Created and skipped rows are reported separately. The task
+is `PARTIAL` only when rows were both created and skipped for collisions; an
+exception from an individual create fails the task while earlier-created rows
+remain in inventory. The workflow assigns no credentials and attempts no device
+connection, configuration, or collection. The task path is described in
+TASK_LIFECYCLE.md §3b; the data model in DATA_MODEL.md §29a.
 
 ## 8. Future Capabilities
 
