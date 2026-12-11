@@ -2,6 +2,10 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import ConfirmDialog from "@/components/ConfirmDialog";
+import PromptDialog from "@/components/PromptDialog";
+import StatusBadge from "@/components/StatusBadge";
+import { useToast } from "@/components/Toast";
 import TaskResultView from "@/components/TaskResultView";
 import {
   api,
@@ -12,31 +16,7 @@ import {
   type TaskResultsResponse,
 } from "@/lib/api";
 
-function statusBadge(status: string): string {
-  const map: Record<string, string> = {
-    SUCCESS: "status green",
-    VERIFIED: "status green",
-    NO_CHANGE: "status grey",
-    PARTIAL: "status amber",
-    AWAITING_APPROVAL: "status amber",
-    STALE: "status amber",
-    FAILED: "status red",
-    BLOCKED: "status red",
-    EXECUTING: "status blue",
-    PRECHECK: "status blue",
-    VERIFYING: "status blue",
-    READY: "status blue",
-    APPROVED: "status blue",
-    PLANNED: "status blue",
-    UNSUPPORTED: "status red",
-    CANCELLED: "status grey",
-    SKIPPED: "status grey",
-    REJECTED: "status red",
-    EXPIRED: "status grey",
-  };
-  return map[status] ?? "status grey";
-}
-
+import { statusBadge, statusLabel } from "@/lib/status";
 const STAGE_LABELS = ["CONNECT", "PRECHECK", "EXECUTION", "VERIFY", "DISCONNECT"];
 
 export default function TaskDetailPage({
@@ -57,6 +37,9 @@ export default function TaskDetailPage({
   const [retrying, setRetrying] = useState(false);
   const [savingRunbook, setSavingRunbook] = useState(false);
   const [rollingBack, setRollingBack] = useState(false);
+  const [confirmRollbackOpen, setConfirmRollbackOpen] = useState(false);
+  const [runbookPromptOpen, setRunbookPromptOpen] = useState(false);
+  const { push } = useToast();
 
   useEffect(() => {
     params.then((p) => setId(p.id));
@@ -122,6 +105,36 @@ export default function TaskDetailPage({
   const failedItems = changeItems.filter((i) => i.status === "FAILED").length;
   const rollbackable = changeItems.filter((i) => i.status === "VERIFIED" && i.rollback).length;
 
+  async function doRollback() {
+    if (!id || rollingBack) return;
+    setRollingBack(true);
+    setError(null);
+    try {
+      const rb = await api.rollbackTask(id);
+      push("Rollback task created. Review and approve it before execution.");
+      window.location.href = `/tasks/${rb.id}`;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Rollback failed");
+      setRollingBack(false);
+      setConfirmRollbackOpen(false);
+    }
+  }
+
+  async function doSaveRunbook(name: string) {
+    if (!id) return;
+    setSavingRunbook(true);
+    setError(null);
+    try {
+      await api.saveTaskAsRunbook(id, name, "");
+      push(`Saved runbook “${name}”.`);
+      window.location.href = `/runbooks`;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Save failed");
+      setSavingRunbook(false);
+      setRunbookPromptOpen(false);
+    }
+  }
+
   return (
     <>
       <Link href="/tasks" className="small muted">
@@ -131,7 +144,7 @@ export default function TaskDetailPage({
         <div className="title">
           <h1>
             Task {id?.slice(0, 8)}{" "}
-            {task && <span className={statusBadge(task.status)}>{task.status}</span>}
+            {task && <StatusBadge status={task.status} />}
           </h1>
           <p>{task?.original_prompt}</p>
         </div>
@@ -144,20 +157,7 @@ export default function TaskDetailPage({
           <button
             className="btn btn-secondary"
             disabled={savingRunbook}
-            onClick={async () => {
-              if (!id) return;
-              const name = window.prompt("Runbook name:");
-              if (!name) return;
-              setSavingRunbook(true);
-              setError(null);
-              try {
-                await api.saveTaskAsRunbook(id, name, "");
-                window.location.href = `/runbooks`;
-              } catch (e) {
-                setError(e instanceof Error ? e.message : "Save failed");
-                setSavingRunbook(false);
-              }
-            }}
+            onClick={() => setRunbookPromptOpen(true)}
           >
             Save as runbook
           </button>
@@ -190,25 +190,7 @@ export default function TaskDetailPage({
             className="btn btn-secondary"
             disabled={rollingBack}
             title={`Create an inverse task for the ${rollbackable} verified change(s) with rollback support`}
-            onClick={async () => {
-              if (!id) return;
-              if (
-                !window.confirm(
-                  `Roll back ${rollbackable} verified change(s)? A new task with the inverse actions is created — it still needs plan approval before execution.`
-                )
-              ) {
-                return;
-              }
-              setRollingBack(true);
-              setError(null);
-              try {
-                const rb = await api.rollbackTask(id);
-                window.location.href = `/tasks/${rb.id}`;
-              } catch (e) {
-                setError(e instanceof Error ? e.message : "Rollback failed");
-                setRollingBack(false);
-              }
-            }}
+            onClick={() => setConfirmRollbackOpen(true)}
           >
             {rollingBack ? "Rolling back…" : `Roll back (${rollbackable})`}
           </button>
@@ -230,7 +212,7 @@ export default function TaskDetailPage({
         <section className="card panel mb-6">
           <div className="section-title mt-0">
             <h2>Execution #{execution.attempt_number}</h2>
-            <span className={statusBadge(execution.status)}>{execution.status}</span>
+            <span className={statusBadge(execution.status)}>{statusLabel(execution.status)}</span>
           </div>
           <div className="timeline">
             {STAGE_LABELS.map((stage) => {
@@ -286,7 +268,7 @@ export default function TaskDetailPage({
                       {item.before ? `admin ${item.before.admin_status}` : "—"}
                     </td>
                     <td>
-                      <span className={statusBadge(item.status)}>{item.status}</span>
+                      <span className={statusBadge(item.status)}>{statusLabel(item.status)}</span>
                     </td>
                     <td className="small">{item.reason}</td>
                   </tr>
@@ -309,13 +291,33 @@ export default function TaskDetailPage({
             <div key={item.id} className="mb-3">
               <p className="small muted mb-05">
                 {item.result_type} &middot;{" "}
-                <span className={statusBadge(item.status)}>{item.status}</span>
+                <span className={statusBadge(item.status)}>{statusLabel(item.status)}</span>
               </p>
               <TaskResultView item={item} />
             </div>
           ))}
         </section>
       )}
+      <PromptDialog
+        open={runbookPromptOpen}
+        title="Save as runbook"
+        label="Runbook name"
+        placeholder="e.g. Weekly interface check"
+        confirmLabel="Save runbook"
+        busy={savingRunbook}
+        onSubmit={(name) => void doSaveRunbook(name)}
+        onCancel={() => setRunbookPromptOpen(false)}
+      />
+      <ConfirmDialog
+        open={confirmRollbackOpen}
+        title={`Roll back ${rollbackable} verified change(s)?`}
+        effect="A new task with the inverse actions is created. It still needs plan approval before execution."
+        confirmLabel="Create rollback task"
+        danger
+        busy={rollingBack}
+        onConfirm={() => void doRollback()}
+        onCancel={() => setConfirmRollbackOpen(false)}
+      />
     </>
   );
 }

@@ -46,7 +46,7 @@ export default function HistoryPage() {
           </select>
         </div>
 
-        {error && <ErrorAlert message={error} />}
+        {error && <ErrorAlert message={error} onRetry={() => { setEvents(null); }} />}
         {events === null && !error && <LoadingSkeleton />}
         {events !== null && events.length === 0 && (
           <EmptyState title="No events yet" hint="Actions across Netcomply will appear here." />

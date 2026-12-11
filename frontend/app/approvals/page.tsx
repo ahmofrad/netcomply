@@ -1,12 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import EmptyState from "@/components/EmptyState";
 import ErrorAlert from "@/components/ErrorAlert";
 import LoadingSkeleton from "@/components/LoadingSkeleton";
 import PageHeader from "@/components/PageHeader";
+import StatusBadge from "@/components/StatusBadge";
+import { usePolling } from "@/hooks/usePolling";
 import { api, type ApprovalRecord, type Task } from "@/lib/api";
+import { statusBadge, statusLabel } from "@/lib/status";
 
 export default function ApprovalsPage() {
   const [pending, setPending] = useState<Task[] | null>(null);
@@ -14,14 +17,23 @@ export default function ApprovalsPage() {
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<"pending" | "history">("pending");
 
-  useEffect(() => {
-    Promise.all([api.listTasks({ status: "AWAITING_APPROVAL" }), api.listApprovals()])
-      .then(([t, a]) => {
-        setPending(t.items);
-        setHistory(a.items);
-      })
-      .catch((e) => setError(e instanceof Error ? e.message : "Failed to load approvals"));
+  const load = useCallback(async (): Promise<boolean> => {
+    try {
+      const [t, a] = await Promise.all([
+        api.listTasks({ status: "AWAITING_APPROVAL", limit: "200" }),
+        api.listApprovals(),
+      ]);
+      setPending(t.items);
+      setHistory(a.items);
+      setError(null);
+      return t.items.length === 0;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to load approvals");
+      return false;
+    }
   }, []);
+
+  usePolling("approvals", load, 15000);
 
   return (
     <>
@@ -30,29 +42,31 @@ export default function ApprovalsPage() {
         subtitle="Write changes require explicit approval bound to an exact plan version."
       />
 
-      {error && <ErrorAlert message={error} />}
+      {error && <ErrorAlert message={error} onRetry={() => void load()} />}
 
-      <div className="tabs mb-6">
-        <span
+      <div className="tabs mb-6" role="tablist" aria-label="Approval views">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "pending"}
           className={`tab ${tab === "pending" ? "active" : ""}`}
           onClick={() => setTab("pending")}
-          role="button"
-          tabIndex={0}
         >
           Pending ({pending?.length ?? "…"})
-        </span>
-        <span
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "history"}
           className={`tab ${tab === "history" ? "active" : ""}`}
           onClick={() => setTab("history")}
-          role="button"
-          tabIndex={0}
         >
           History ({history?.length ?? "…"})
-        </span>
+        </button>
       </div>
 
       {tab === "pending" && (
-        <section className="card panel">
+        <section className="card panel" role="tabpanel">
           {pending === null && <LoadingSkeleton variant="form" />}
           {pending !== null && pending.length === 0 && (
             <EmptyState
@@ -67,6 +81,7 @@ export default function ApprovalsPage() {
                   <tr>
                     <th>Task</th>
                     <th>Type</th>
+                    <th>Status</th>
                     <th>Created</th>
                     <th></th>
                   </tr>
@@ -76,6 +91,9 @@ export default function ApprovalsPage() {
                     <tr key={t.id}>
                       <td className="mono">{t.id.slice(0, 8)}</td>
                       <td>{t.task_type}</td>
+                      <td>
+                        <StatusBadge status={t.status} />
+                      </td>
                       <td className="small muted">{t.created_at?.slice(0, 19).replace("T", " ")}</td>
                       <td>
                         <Link className="btn btn-primary" href={`/approvals/${t.id}`}>
@@ -92,7 +110,7 @@ export default function ApprovalsPage() {
       )}
 
       {tab === "history" && (
-        <section className="card panel">
+        <section className="card panel" role="tabpanel">
           {history === null && <LoadingSkeleton variant="form" />}
           {history !== null && history.length === 0 && (
             <EmptyState title="No decisions yet" hint="Approval and rejection records will appear here." />
@@ -120,8 +138,11 @@ export default function ApprovalsPage() {
                         <div className="small muted">plan v{a.plan_version}</div>
                       </td>
                       <td>
-                        <span className={a.decision === "APPROVED" ? "status green" : "status red"}>
-                          {a.decision}
+                        <span
+                          className={statusBadge(a.decision)}
+                          title={a.decision === "APPROVED" ? "Approved" : "Rejected"}
+                        >
+                          {a.decision === "APPROVED" ? "Approved" : statusLabel(a.decision)}
                         </span>
                       </td>
                       <td>{a.approver ?? "—"}</td>

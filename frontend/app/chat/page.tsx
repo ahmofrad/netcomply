@@ -1,18 +1,24 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import ConfirmDialog from "@/components/ConfirmDialog";
+import ErrorAlert from "@/components/ErrorAlert";
 import Markdown from "@/components/Markdown";
 import TaskResultView from "@/components/TaskResultView";
+import { useToast } from "@/components/Toast";
 import {
   api,
   type ChatMessage,
   type ChatSession,
+  type Device,
   type TaskResultsResponse,
   type Task,
 } from "@/lib/api";
+import { downloadText, resultsToCsv, resultsToText } from "@/lib/exportResults";
 import { relativeTime } from "@/lib/format";
-import { statusBadge } from "@/lib/status";
+import { statusBadge, statusLabel } from "@/lib/status";
 
 interface DisplayMessage extends ChatMessage {
   taskStatus?: string;
@@ -30,10 +36,18 @@ const STAGE_TEXT: Record<string, string> = {
   READY: "Ready…",
   EXECUTING: "Working on devices…",
   VERIFYING: "Verifying results…",
-  AWAITING_APPROVAL: "Waiting for approval — see Approvals",
+  AWAITING_APPROVAL: "Waiting for approval",
 };
 
-export default function ChatPage() {
+function ChatPageInner() {
+  const { push } = useToast();
+  const searchParams = useSearchParams();
+  const [userInitials, setUserInitials] = useState("U");
+  const [sessionQuery, setSessionQuery] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<ChatSession | null>(null);
+  const [deletingSession, setDeletingSession] = useState(false);
+  const [quickDevices, setQuickDevices] = useState<Device[]>([]);
+  const [stoppingTaskId, setStoppingTaskId] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [sessionsTotal, setSessionsTotal] = useState(0);
@@ -48,6 +62,8 @@ export default function ChatPage() {
   const bottomRef = useRef<HTMLDivElement>(null);
   const sidebarRef = useRef<HTMLDivElement>(null);
   const sessionIdRef = useRef<string | null>(null);
+  const handledParamRef = useRef(false);
+  const handledNewRef = useRef(false);
 
   useEffect(() => {
     sessionIdRef.current = sessionId;
@@ -77,6 +93,32 @@ export default function ChatPage() {
     // send the first message. This prevents phantom empty chats on refresh.
     loadSessions(0, false);
   }, [loadSessions]);
+
+  useEffect(() => {
+    api
+      .me()
+      .then((u) => {
+        const name = u.display_name?.trim() ? u.display_name : u.username;
+        const initials = name
+          .split(/\s+/)
+          .filter(Boolean)
+          .slice(0, 2)
+          .map((part) => part.charAt(0).toUpperCase())
+          .join("");
+        if (initials) setUserInitials(initials);
+      })
+      .catch(() => {});
+    api
+      .listDevices({ limit: "3" })
+      .then((res) => setQuickDevices(res.items))
+      .catch(() => setQuickDevices([]));
+    try {
+      const draft = localStorage.getItem("nc-chat-draft");
+      if (draft) setInput(draft);
+    } catch {
+      /* draft restore is best-effort */
+    }
+  }, []);
 
   async function newSession() {
     setSessionId(null);
@@ -113,15 +155,50 @@ export default function ChatPage() {
     }
   }
 
-  async function removeSession(id: string, e: React.MouseEvent) {
-    e.stopPropagation();
-    if (!window.confirm("Remove this chat? The audit trail is preserved.")) return;
+  useEffect(() => {
+    if (handledParamRef.current) return;
+    const target = searchParams.get("session");
+    if (!target) return;
+    handledParamRef.current = true;
+    void openSession(target);
+    // openSession identity changes between renders; run once for the param.
+  }, [searchParams]);
+
+  useEffect(() => {
+    if (handledNewRef.current) return;
+    if (searchParams.get("new") !== "1") return;
+    handledNewRef.current = true;
+    void newSession();
+  }, [searchParams]);
+
+  async function removeSessionConfirmed() {
+    if (!deleteTarget || deletingSession) return;
+    setDeletingSession(true);
+    const target = deleteTarget;
     try {
-      await api.deleteChatSession(id);
-      if (id === sessionId) await newSession();
+      await api.deleteChatSession(target.id);
+      if (target.id === sessionId) await newSession();
       await loadSessions(0, false);
+      push("Chat removed.", {
+        label: "Undo",
+        run: () => {
+          void (async () => {
+            try {
+              await api.restoreChatSession(target.id);
+              await loadSessions(0, false);
+              await openSession(target.id);
+              push("Chat restored.");
+            } catch (err) {
+              setError(err instanceof Error ? err.message : "Failed to restore chat");
+            }
+          })();
+        },
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to remove chat");
+    } finally {
+      setDeletingSession(false);
+      setDeleteTarget(null);
     }
   }
 
@@ -333,6 +410,11 @@ export default function ChatPage() {
       setMessages((prev) => [...prev, ...next]);
       setLastSent(content.trim());
       setInput("");
+      try {
+        localStorage.removeItem("nc-chat-draft");
+      } catch {
+        /* draft clear is best-effort */
+      }
       // Only a fresh send scrolls to the bottom — loading history doesn't.
       bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
       loadSessions(0, false);
@@ -356,6 +438,54 @@ export default function ChatPage() {
     }
   }
 
+  async function stopTask(taskId: string) {
+    if (stoppingTaskId) return;
+    setStoppingTaskId(taskId);
+    setError(null);
+    try {
+      await api.cancelTask(taskId);
+      push("Stop requested. The task will end soon.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not stop the task");
+    } finally {
+      setStoppingTaskId(null);
+    }
+  }
+
+  async function copyResults(items: TaskResultsResponse["items"]) {
+    try {
+      await navigator.clipboard.writeText(resultsToText(items));
+      push("Results copied.");
+    } catch {
+      setError("Copy failed. Your browser blocked clipboard access.");
+    }
+  }
+
+  const filteredSessions = sessionQuery.trim()
+    ? sessions.filter((s) => (s.title ?? "").toLowerCase().includes(sessionQuery.trim().toLowerCase()))
+    : sessions;
+  const sessionGroups: { label: string; items: ChatSession[] }[] = [];
+  {
+    const now = Date.now();
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const buckets: { label: string; items: ChatSession[] }[] = [
+      { label: "Today", items: [] },
+      { label: "Yesterday", items: [] },
+      { label: "Earlier this week", items: [] },
+      { label: "Older", items: [] },
+    ];
+    for (const s of filteredSessions) {
+      const t = s.created_at ? new Date(s.created_at).getTime() : 0;
+      if (t >= startOfToday.getTime()) buckets[0].items.push(s);
+      else if (t >= startOfToday.getTime() - 86400000) buckets[1].items.push(s);
+      else if (now - t < 7 * 86400000) buckets[2].items.push(s);
+      else buckets[3].items.push(s);
+    }
+    sessionGroups.push(...buckets.filter((b) => b.items.length > 0));
+  }
+  const firstQuickDevice = quickDevices[0]?.hostname;
+
   return (
     <div className="chat-layout">
       <aside>
@@ -366,17 +496,28 @@ export default function ChatPage() {
         >
           + New chat
         </button>
+        <input
+          className="input"
+          placeholder="Search chats…"
+          aria-label="Search chats"
+          value={sessionQuery}
+          onChange={(e) => setSessionQuery(e.target.value)}
+          style={{ marginBottom: 10 }}
+        />
         <div
           ref={sidebarRef}
           className="card sessions-card"
         >
-          {sessions.map((s) => (
+          {sessionGroups.map((group) => (
+            <div key={group.label}>
+              <div className="session-group-heading">{group.label}</div>
+              {group.items.map((s) => (
             <div
               key={s.id}
               onClick={() => openSession(s.id)}
               role="button"
               tabIndex={0}
-              onKeyDown={(e) => e.key === "Enter" && openSession(s.id)}
+              onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && openSession(s.id)}
               className={`session-row${s.id === sessionId ? " active" : ""}`}
             >
               {renaming === s.id ? (
@@ -416,7 +557,7 @@ export default function ChatPage() {
                     </button>
                     <button
                       aria-label={`Remove chat ${s.title ?? s.id.slice(0, 8)}`}
-                      onClick={(e) => removeSession(s.id, e)}
+                      onClick={(e) => { e.stopPropagation(); setDeleteTarget(s); }}
                       className="icon-btn"
                     >
                       &#10005;
@@ -424,6 +565,8 @@ export default function ChatPage() {
                   </span>
                 </>
               )}
+            </div>
+              ))}
             </div>
           ))}
           {sessions.length < sessionsTotal && (
@@ -451,12 +594,12 @@ export default function ChatPage() {
                 <h3>Find unused ports</h3>
                 <p>Check for access ports that are down.</p>
               </div>
-              <div className="card quick" onClick={() => setInput("Show device facts for SW-HQ-01")}>
+              <div className="card quick" onClick={() => setInput(`Show device facts for ${firstQuickDevice ?? "a device"}`)}>
                 <div aria-hidden="true">&#128187;</div>
                 <h3>Show device info</h3>
-                <p>Get facts, version, and details.</p>
+                <p>{firstQuickDevice ? `Facts for ${firstQuickDevice}.` : "Facts, version, and details."}</p>
               </div>
-              <div className="card quick" onClick={() => setInput("Run show interfaces status on SW-HQ-01")}>
+              <div className="card quick" onClick={() => setInput(`Run show interfaces status on ${firstQuickDevice ?? "a device"}`)}>
                 <div aria-hidden="true">&#128736;</div>
                 <h3>Run a custom command</h3>
                 <p>Approved show commands only.</p>
@@ -466,28 +609,36 @@ export default function ChatPage() {
         )}
 
         {error && (
-          <div className="errorbox" role="alert">
-            {error}
-          </div>
+          <ErrorAlert message={error} onRetry={() => { setError(null); void loadSessions(0, false); }} />
         )}
 
         <div aria-live="polite">
           {messages.map((m) => (
             <div key={m.id} className={`msg ${m.role === "user" ? "user" : ""}`}>
               <div className={m.role === "user" ? "avatar" : "logo"} aria-hidden="true">
-                {m.role === "user" ? "JD" : "N"}
+                {m.role === "user" ? userInitials : "N"}
               </div>
               <div className="bubble">
                 {m.role === "assistant" ? <Markdown text={m.content} /> : m.content}
                 {m.task_id && (
                   <p className="small muted mt-15 mb-0">
                     {m.taskStatus && !TERMINAL.includes(m.taskStatus) ? (
-                      <span className="status blue">
-                        <span className="pulse" aria-hidden="true" /> {STAGE_TEXT[m.taskStatus] ?? m.taskStatus}
-                      </span>
+                      <>
+                        <span className="status blue">
+                          <span className="pulse" aria-hidden="true" /> {STAGE_TEXT[m.taskStatus] ?? statusLabel(m.taskStatus)}
+                        </span>{" "}
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-compact chat-stop-btn"
+                          disabled={stoppingTaskId === m.task_id}
+                          onClick={() => void stopTask(m.task_id as string)}
+                        >
+                          {stoppingTaskId === m.task_id ? "Stopping…" : "Stop"}
+                        </button>
+                      </>
                     ) : m.taskStatus ? (
                       <>
-                        <span className={statusBadge(m.taskStatus)}>{m.taskStatus}</span>{" "}
+                        <span className={statusBadge(m.taskStatus)}>{statusLabel(m.taskStatus)}</span>{" "}
                         <Link className="link" href={`/tasks/${m.task_id}`}>
                           details &rarr;
                         </Link>
@@ -509,6 +660,20 @@ export default function ChatPage() {
                       }
                     >
                       {(m.expanded ?? false) ? "Hide results ▾" : `${m.taskResults.items.length} result(s) ▸`}
+                    </button>{" "}
+                    <button
+                      type="button"
+                      className="small link link-btn"
+                      onClick={() => void copyResults(m.taskResults?.items ?? [])}
+                    >
+                      Copy results
+                    </button>{" "}
+                    <button
+                      type="button"
+                      className="small link link-btn"
+                      onClick={() => downloadText("chat-results.csv", resultsToCsv(m.taskResults?.items ?? []))}
+                    >
+                      Download CSV
                     </button>
                     {(m.expanded ?? false) &&
                       m.taskResults.items.map((item) => <TaskResultView key={item.id} item={item} />)}
@@ -527,7 +692,14 @@ export default function ChatPage() {
             placeholder="Ask Netcomply… (Enter to send, Shift+Enter for a new line, ↑ to edit last)"
             value={input}
             rows={Math.min(6, Math.max(2, input.split("\n").length))}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => {
+              setInput(e.target.value);
+              try {
+                localStorage.setItem("nc-chat-draft", e.target.value);
+              } catch {
+                /* draft save is best-effort */
+              }
+            }}
             onKeyDown={onInputKeyDown}
             disabled={sending}
           />
@@ -545,6 +717,24 @@ export default function ChatPage() {
           completes.
         </div>
       </div>
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title="Remove this chat?"
+        effect="The conversation is removed from your list. The audit trail is preserved."
+        confirmLabel="Remove chat"
+        danger
+        busy={deletingSession}
+        onConfirm={() => void removeSessionConfirmed()}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
+  );
+}
+
+export default function ChatPage() {
+  return (
+    <Suspense fallback={null}>
+      <ChatPageInner />
+    </Suspense>
   );
 }

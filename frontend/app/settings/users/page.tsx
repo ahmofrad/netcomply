@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import ErrorAlert from "@/components/ErrorAlert";
+import { useToast } from "@/components/Toast";
 import LoadingSkeleton from "@/components/LoadingSkeleton";
 import { useSettingsIdentity } from "@/components/SettingsAccess";
 import { api, type UserRecord } from "@/lib/api";
@@ -9,11 +11,14 @@ import { api, type UserRecord } from "@/lib/api";
 const ROLES = ["viewer", "operator", "engineer", "approver", "admin"];
 
 export default function UsersSettingsPage() {
+  const { push } = useToast();
   const identity = useSettingsIdentity();
   const canManage = identity?.permissions.includes("user.manage") ?? false;
   const [users, setUsers] = useState<UserRecord[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+  const [disableTarget, setDisableTarget] = useState<UserRecord | null>(null);
+  const [disabling, setDisabling] = useState(false);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({
     username: "",
@@ -53,13 +58,36 @@ export default function UsersSettingsPage() {
     }
   }
 
+  async function enable(user: UserRecord, announce: boolean) {
+    setError(null);
+    try {
+      await api.enableUser(user.id);
+      await refresh();
+      if (announce) push(`Enabled user “${user.username}”. They can sign in again.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Enable failed");
+    }
+  }
+
   async function disable(user: UserRecord) {
-    if (!window.confirm(`Disable ${user.username}? Their tokens stop working immediately.`)) return;
+    setDisabling(true);
+    setError(null);
     try {
       await api.disableUser(user.id);
       await refresh();
+      push(`Disabled user “${user.username}”. The account stays in the list.`, {
+        label: "Undo",
+        run: () => {
+          void enable(user, false).then(() =>
+            push(`Enabled user “${user.username}” again.`)
+          );
+        },
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Disable failed");
+    } finally {
+      setDisabling(false);
+      setDisableTarget(null);
     }
   }
 
@@ -183,9 +211,13 @@ export default function UsersSettingsPage() {
                       </span>
                     </td>
                     <td>
-                      {u.enabled && (
-                        <button className="btn btn-danger" onClick={() => disable(u)}>
+                      {u.enabled ? (
+                        <button className="btn btn-danger" onClick={() => setDisableTarget(u)}>
                           Disable
+                        </button>
+                      ) : (
+                        <button className="btn btn-secondary" onClick={() => void enable(u, true)}>
+                          Enable
                         </button>
                       )}
                     </td>
@@ -196,6 +228,16 @@ export default function UsersSettingsPage() {
           </div>
         )}
       </section>
+      <ConfirmDialog
+        open={disableTarget !== null}
+        title={disableTarget ? `Disable ${disableTarget.username}?` : "Disable user"}
+        effect="The user cannot sign in and existing tokens stop working at once. The account and its audit records stay."
+        confirmLabel="Disable user"
+        danger
+        busy={disabling}
+        onConfirm={() => { if (disableTarget) void disable(disableTarget); }}
+        onCancel={() => setDisableTarget(null)}
+      />
     </>
   );
 }

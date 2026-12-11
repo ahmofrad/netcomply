@@ -2,21 +2,14 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import ErrorAlert from "@/components/ErrorAlert";
+import StatusBadge from "@/components/StatusBadge";
+import { useToast } from "@/components/Toast";
 import { api, type Plan, type TaskDetail } from "@/lib/api";
-
-function itemStatusBadge(status: string): string {
-  const map: Record<string, string> = {
-    PLANNED: "status blue",
-    NO_CHANGE: "status grey",
-    BLOCKED: "status red",
-    VERIFIED: "status green",
-    FAILED: "status red",
-    SKIPPED: "status grey",
-  };
-  return map[status] ?? "status grey";
-}
+import { statusBadge, statusLabel } from "@/lib/status";
 
 export default function ApprovalDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const { push } = useToast();
   const [taskId, setTaskId] = useState<string | null>(null);
   const [task, setTask] = useState<TaskDetail | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -29,14 +22,23 @@ export default function ApprovalDetailPage({ params }: { params: Promise<{ id: s
     params.then((p) => setTaskId(p.id));
   }, [params]);
 
+  async function reload() {
+    if (!taskId) return;
+    setError(null);
+    try {
+      const [t, p] = await Promise.all([api.getTask(taskId), api.getTaskPlan(taskId)]);
+      setTask(t);
+      setPlan(p);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to load plan");
+    }
+  }
+
   useEffect(() => {
     if (!taskId) return;
-    Promise.all([api.getTask(taskId), api.getTaskPlan(taskId)])
-      .then(([t, p]) => {
-        setTask(t);
-        setPlan(p);
-      })
-      .catch((e) => setError(e instanceof Error ? e.message : "Failed to load plan"));
+    void reload();
+    // reload reads taskId from state; effect runs when it is set.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [taskId]);
 
   async function decide(action: "approve" | "reject") {
@@ -49,6 +51,11 @@ export default function ApprovalDetailPage({ params }: { params: Promise<{ id: s
       setDecision(action);
       const t = await api.getTask(taskId);
       setTask(t);
+      push(
+        action === "approve"
+          ? "Plan approved. Execute it when ready."
+          : "Plan rejected. No change was made."
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Action failed");
     } finally {
@@ -69,20 +76,12 @@ export default function ApprovalDetailPage({ params }: { params: Promise<{ id: s
         <div className="title">
           <h1>
             Task {taskId?.slice(0, 8)}{" "}
-            {task && (
-              <span className={`status ${task.status === "AWAITING_APPROVAL" ? "amber" : "grey"}`}>
-                {task.status}
-              </span>
-            )}
+            {task && <StatusBadge status={task.status} />}
           </h1>
         </div>
       </div>
 
-      {error && (
-        <div className="errorbox" role="alert">
-          {error}
-        </div>
-      )}
+      {error && <ErrorAlert message={error} onRetry={() => void reload()} />}
 
       {task && plan && (
         <div className="card panel">
@@ -197,7 +196,7 @@ export default function ApprovalDetailPage({ params }: { params: Promise<{ id: s
                       <b>admin {String(item.proposed.admin_status)}</b>
                     </td>
                     <td>
-                      <span className={itemStatusBadge(item.status)}>{item.status}</span>
+                      <span className={statusBadge(item.status)}>{statusLabel(item.status)}</span>
                     </td>
                     <td className="small">{item.reason}</td>
                   </tr>
@@ -216,6 +215,7 @@ export default function ApprovalDetailPage({ params }: { params: Promise<{ id: s
             />
           </label>
 
+          <div className="approval-sticky">
           <div className="approval-actions">
             <button
               className="btn btn-danger"
@@ -232,6 +232,7 @@ export default function ApprovalDetailPage({ params }: { params: Promise<{ id: s
               Approve plan v{plan.version} ({actionable.length} change
               {actionable.length === 1 ? "" : "s"})
             </button>
+          </div>
           </div>
         </div>
       )}

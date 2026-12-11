@@ -260,6 +260,12 @@ describe("bulk connectivity test orchestration", () => {
   });
 });
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: () => {}, push: () => {}, refresh: () => {} }),
+  usePathname: () => "/devices",
+  useSearchParams: () => new URLSearchParams(),
+}));
+
 describe("bulk connectivity test integration", () => {
   it("renders the button and confirmation controls on the Devices page", async () => {
     vi.spyOn(api, "me").mockResolvedValue({ id: "admin", username: "admin", permissions: ["device.test"] });

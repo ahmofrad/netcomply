@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import ErrorAlert from "@/components/ErrorAlert";
 import LoadingSkeleton from "@/components/LoadingSkeleton";
 import { useSettingsIdentity } from "@/components/SettingsAccess";
@@ -47,6 +48,7 @@ export default function CapabilitiesSettingsPage() {
   const [editingName, setEditingName] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   /** Name of the capability with an in-flight request, or "*" for a page-level request. */
+  const [confirmRestoreAll, setConfirmRestoreAll] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -135,12 +137,6 @@ export default function CapabilitiesSettingsPage() {
 
   async function restoreAll() {
     if (!canManage || busy) return;
-    if (
-      !window.confirm(
-        "Restore every capability to its code default? Customized descriptions and base-risk labels will be reset. Approval rules will not change."
-      )
-    )
-      return;
     setBusy("*");
     setError(null);
     setNotice(null);
@@ -172,7 +168,7 @@ export default function CapabilitiesSettingsPage() {
             type="button"
             className="btn btn-secondary"
             disabled={busy !== null || customizedCount === 0}
-            onClick={() => void restoreAll()}
+            onClick={() => setConfirmRestoreAll(true)}
           >
             {busy === "*" ? "Restoring…" : "Restore all defaults"}
           </button>
@@ -378,6 +374,15 @@ export default function CapabilitiesSettingsPage() {
         )}
       </section>
 
+      <ConfirmDialog
+        open={confirmRestoreAll}
+        title="Restore every capability to its code default?"
+        effect="Customized descriptions and base-risk labels will be reset. Approval rules will not change, and historical plans keep their values."
+        confirmLabel="Restore all defaults"
+        busy={busy === "*"}
+        onConfirm={() => void restoreAll().then(() => setConfirmRestoreAll(false))}
+        onCancel={() => setConfirmRestoreAll(false)}
+      />
       <p className="small muted mt-4">
         Administrators can edit descriptions and base-risk labels for new plans. Names, access, permissions,
         supported platforms, parameter schemas, and approval requirements stay code-defined. Restoring defaults

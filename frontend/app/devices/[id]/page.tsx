@@ -2,21 +2,13 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import ConfirmDialog from "@/components/ConfirmDialog";
+import StatusBadge from "@/components/StatusBadge";
+import { useToast } from "@/components/Toast";
 import { api, type Device, type HostKey, type Task } from "@/lib/api";
 
-function statusClass(status: Device["connectivity_status"]): string {
-  switch (status) {
-    case "REACHABLE":
-      return "status green";
-    case "UNREACHABLE":
-    case "AUTH_FAILED":
-      return "status red";
-    default:
-      return "status grey";
-  }
-}
-
 export default function DeviceDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const { push } = useToast();
   const [id, setId] = useState<string | null>(null);
   const [device, setDevice] = useState<Device | null>(null);
   const [hostKeys, setHostKeys] = useState<HostKey[]>([]);
@@ -25,6 +17,8 @@ export default function DeviceDetailPage({ params }: { params: Promise<{ id: str
   const [testing, setTesting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [confirmingReset, setConfirmingReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
 
   useEffect(() => {
     params.then((p) => setId(p.id));
@@ -73,6 +67,22 @@ export default function DeviceDetailPage({ params }: { params: Promise<{ id: str
     }
   }
 
+  async function resetKeys() {
+    if (!id || resetting) return;
+    setResetting(true);
+    setError(null);
+    try {
+      await api.resetHostKeys(id);
+      setHostKeys(await api.listHostKeys(id));
+      push("Host key reset. The next connection will re-enroll a new key.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Host key reset failed");
+    } finally {
+      setResetting(false);
+      setConfirmingReset(false);
+    }
+  }
+
   return (
     <>
       <Link href="/devices" className="small muted">
@@ -89,9 +99,7 @@ export default function DeviceDetailPage({ params }: { params: Promise<{ id: str
             <div className="title">
               <h1>
                 {device.hostname}{" "}
-                <span className={statusClass(device.connectivity_status)}>
-                  {device.connectivity_status}
-                </span>
+                <StatusBadge status={device.connectivity_status} />
                 {device.protected && <span className="status violet">Protected</span>}
               </h1>
               <p>
@@ -180,24 +188,7 @@ export default function DeviceDetailPage({ params }: { params: Promise<{ id: str
               {hostKeys.length > 0 && (
                 <button
                   className="btn btn-danger mt-3"
-                  
-                  onClick={async () => {
-                    if (!id) return;
-                    if (
-                      !window.confirm(
-                        "Reset the enrolled host key? The next connection re-enrolls whatever key the device presents (TOFU)."
-                      )
-                    ) {
-                      return;
-                    }
-                    setError(null);
-                    try {
-                      await api.resetHostKeys(id);
-                      setHostKeys(await api.listHostKeys(id));
-                    } catch (e) {
-                      setError(e instanceof Error ? e.message : "Host key reset failed");
-                    }
-                  }}
+                  onClick={() => setConfirmingReset(true)}
                 >
                   Reset host key (re-enroll)
                 </button>
@@ -277,7 +268,7 @@ export default function DeviceDetailPage({ params }: { params: Promise<{ id: str
                           </Link>
                         </td>
                         <td>{t.task_type}</td>
-                        <td>{t.status}</td>
+                        <td><StatusBadge status={t.status} /></td>
                         <td className="small muted">
                           {t.created_at?.slice(0, 19).replace("T", " ")}
                         </td>
@@ -290,6 +281,26 @@ export default function DeviceDetailPage({ params }: { params: Promise<{ id: str
           </section>
         </>
       )}
+      <ConfirmDialog
+        open={confirmingReset}
+        title="Reset the enrolled host key?"
+        effect="The next connection re-enrolls whatever key the device presents. Only do this if you trust the new key."
+        confirmLabel="Reset host key"
+        danger
+        busy={resetting}
+        onConfirm={() => void resetKeys()}
+        onCancel={() => setConfirmingReset(false)}
+      />
+      <ConfirmDialog
+        open={confirmingDelete}
+        title={device ? `Delete ${device.hostname}?` : "Delete device"}
+        effect="This works only for a disabled device with no task or plan history. History is never erased."
+        confirmLabel="Delete device"
+        danger
+        busy={deleting}
+        onConfirm={() => void remove()}
+        onCancel={() => setConfirmingDelete(false)}
+      />
     </>
   );
 }

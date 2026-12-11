@@ -92,3 +92,14 @@ async def test_delete_session_archives_it(client):
     # Messages remain retrievable (audit preserved).
     msgs = (await client.get(f"/api/v1/chat/sessions/{session['id']}/messages")).json()
     assert msgs == []
+
+
+async def test_restore_session_undoes_delete(client):
+    session = (await client.post("/api/v1/chat/sessions")).json()
+    await client.delete(f"/api/v1/chat/sessions/{session['id']}")
+    resp = await client.post(f"/api/v1/chat/sessions/{session['id']}/restore")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["id"] == session["id"]
+    sessions = (await client.get("/api/v1/chat/sessions")).json()
+    assert any(s["id"] == session["id"] for s in sessions["items"])
+

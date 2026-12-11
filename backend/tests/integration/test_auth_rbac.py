@@ -165,6 +165,20 @@ async def test_disabled_user_token_rejected(client):
         await _restore_admin(client)
 
 
+async def test_enable_restores_sign_in(client):
+    username = f"reenable-{uuid.uuid4().hex[:6]}"
+    await _create_user(client, username, ["engineer"])
+    list_resp = await client.get("/api/v1/users")
+    user_id = next(u["id"] for u in list_resp.json() if u["username"] == username)
+    assert (await client.post(f"/api/v1/users/{user_id}/disable")).status_code == 200
+    resp = await client.post(f"/api/v1/users/{user_id}/enable")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["enabled"] is True
+    # Old tokens stay dead, but the account can sign in again.
+    await _login(client, username, "passw0rd!23")
+    await _restore_admin(client)
+
+
 async def test_admin_cannot_disable_self(client):
     me = (await client.get("/api/v1/auth/me")).json()
     resp = await client.post(f"/api/v1/users/{me['id']}/disable")

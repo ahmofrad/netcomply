@@ -138,6 +138,28 @@ async def delete_session(
     return None
 
 
+@router.post("/sessions/{session_id}/restore", response_model=SessionOut)
+async def restore_session(
+    session_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("task.create")),
+):
+    """Undo an archive (the reverse of DELETE).
+
+    Deletion is a soft delete, so a restore is a plain flag change and the
+    messages and task links are still there. Ownership follows the same rule
+    as every other session endpoint.
+    """
+    chat = await _owned_session(session_id, session, current, for_write=True)
+    chat.archived_at = None
+    await session.commit()
+    return SessionOut(
+        id=str(chat.id),
+        title=chat.title,
+        created_at=chat.created_at.isoformat() if chat.created_at else None,
+    )
+
+
 @router.patch("/sessions/{session_id}", response_model=SessionOut)
 async def rename_session(
     session_id: uuid.UUID,

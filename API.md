@@ -249,6 +249,23 @@ Response:
 
 ---
 
+## 8.3 User Administration
+
+Admin only (`user.manage`). Accounts are disabled, never deleted, so audit
+records and task ownership stay intact.
+
+```http
+POST /api/v1/users/{user_id}/disable
+POST /api/v1/users/{user_id}/enable
+```
+
+Disable stops sign-in at once, and existing tokens stop working. Enable
+restores the account with the same password and roles; the user signs in again
+because old tokens are not revived. Both return the user object. Disabling your
+own account returns `422 VALIDATION_FAILED`.
+
+---
+
 # 9. Device Inventory API
 
 ## 9.1 List Devices
@@ -774,6 +791,38 @@ GET /api/v1/chat/sessions/{session_id}/messages
 ```
 
 The API may include task references for assistant messages.
+
+---
+
+## 11.5 Delete (Archive) Chat Session
+
+```http
+DELETE /api/v1/chat/sessions/{session_id}
+```
+
+Deletion is a soft delete: the session is archived and disappears from the
+list, but its messages and task links stay in the database for the audit
+trail. Requires `task.create` on your own session.
+
+---
+
+## 11.6 Restore Chat Session
+
+```http
+POST /api/v1/chat/sessions/{session_id}/restore
+```
+
+Reverses 11.5. The session is unarchived and returns to the list. Ownership
+rules are the same as every other session endpoint. Response is the session
+object:
+
+```json
+{
+  "id": "chat_01H...",
+  "title": "Check uplinks",
+  "created_at": "2026-09-23T12:00:00Z"
+}
+```
 
 ---
 

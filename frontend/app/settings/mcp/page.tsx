@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import ErrorAlert from "@/components/ErrorAlert";
 import LoadingSkeleton from "@/components/LoadingSkeleton";
 import { mcpEndpointHost } from "@/components/McpNavMenu";
@@ -300,8 +301,10 @@ function McpConnection({
     setMessage("Allowlist changed locally. Save access to apply it; no tool permission has changed yet.");
   }
 
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
   async function remove() {
-    if (!canManage || !window.confirm(`Delete MCP connection “${server.name}”? This is blocked if task history exists.`)) return;
+    if (!canManage) return;
     setBusy("delete");
     clearFeedback();
     try {
@@ -407,7 +410,7 @@ function McpConnection({
               </fieldset>
               <div className="flex wrap items-center">
                 <button className="btn btn-primary" type="submit" disabled={busy !== null || !url.trim()}>{busy === "save" ? "Saving…" : "Save connection"}</button>
-                <button className="btn btn-danger" type="button" disabled={busy !== null} onClick={() => void remove()}>{busy === "delete" ? "Deleting…" : "Delete connection"}</button>
+                <button className="btn btn-danger" type="button" disabled={busy !== null} onClick={() => setConfirmDelete(true)}>{busy === "delete" ? "Deleting…" : "Delete connection"}</button>
                 {(connectionDirty || allowlistDirty) && <span className="small mcp-unsaved-label">Unsaved local changes</span>}
               </div>
             </form>
@@ -487,6 +490,16 @@ function McpConnection({
       {message && <div className="infobox" role="status">{message}</div>}
       {actionError && <ErrorAlert message={actionError} />}
       {canInvoke && <McpInvocationTest server={server} tools={tools} canInvoke={canInvoke} busy={busy !== null} onInvoke={invoke} taskId={taskId} />}
+      <ConfirmDialog
+        open={confirmDelete}
+        title={`Delete MCP connection “${server.name}”?`}
+        effect="The registration is removed. This step is blocked if task history exists for this connection."
+        confirmLabel="Delete connection"
+        danger
+        busy={busy === "delete"}
+        onConfirm={() => void remove().then(() => setConfirmDelete(false))}
+        onCancel={() => setConfirmDelete(false)}
+      />
     </section>
   );
 }

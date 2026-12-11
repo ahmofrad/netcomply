@@ -222,6 +222,29 @@ async def create_user(
     return _serialize(user)
 
 
+@router.post("/{user_id}/enable", response_model=UserOut)
+async def enable_user(
+    user_id: uuid.UUID,
+    current: CurrentUser = Depends(require("user.manage")),
+    session: AsyncSession = Depends(get_db),
+):
+    """Re-enable a disabled account (the reverse of disable).
+
+    The password hash and roles are unchanged by disable, so enabling restores
+    the account exactly as it was. Tokens are not revived; the user signs in
+    again.
+    """
+    result = await session.execute(
+        select(User).where(User.id == user_id).options(selectinload(User.roles))
+    )
+    user = result.scalar_one_or_none()
+    if user is None:
+        raise NotFoundError("User not found.")
+    user.enabled = True
+    await session.commit()
+    return _serialize(user)
+
+
 @router.post("/{user_id}/disable", response_model=UserOut)
 async def disable_user(
     user_id: uuid.UUID,

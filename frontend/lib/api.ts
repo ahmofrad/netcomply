@@ -13,6 +13,26 @@ export interface Page {
   total: number;
 }
 
+export interface UserMe {
+  id: string | null;
+  username: string;
+  display_name?: string | null;
+  permissions: string[];
+}
+
+export interface ChatSearchHit {
+  kind: "session";
+  id: string;
+  title: string;
+  href: string;
+}
+
+export interface GlobalSearchResults {
+  devices: { id: string; name: string; detail: string; href: string }[];
+  tasks: { id: string; name: string; detail: string; href: string }[];
+  chats: ChatSearchHit[];
+}
+
 export interface Device {
   id: string;
   hostname: string;
@@ -518,8 +538,7 @@ export const api = {
       "/api/v1/auth/login",
       { method: "POST", body: JSON.stringify({ username, password }) }
     ),
-  me: () =>
-    request<{ id: string | null; username: string; permissions: string[] }>("/api/v1/auth/me"),
+  me: () => request<UserMe>("/api/v1/auth/me"),
   listMcpServers: () => request<{ items: McpServer[] }>("/api/v1/mcp-servers"),
   createMcpServer: (payload: McpServerInput) =>
     request<McpServer>("/api/v1/mcp-servers", { method: "POST", body: JSON.stringify(payload) }),
@@ -644,6 +663,8 @@ export const api = {
     ),
   deleteChatSession: (id: string) =>
     request<void>(`/api/v1/chat/sessions/${id}`, { method: "DELETE" }),
+  restoreChatSession: (id: string) =>
+    request<ChatSession>(`/api/v1/chat/sessions/${id}/restore`, { method: "POST" }),
   renameChatSession: (id: string, title: string) =>
     request<ChatSession>(`/api/v1/chat/sessions/${id}`, {
       method: "PATCH",
@@ -658,6 +679,66 @@ export const api = {
     request<ChatMessage[]>(`/api/v1/chat/sessions/${sessionId}/messages`),
   streamChatSession,
   getTaskPlan: (id: string) => request<Plan>(`/api/v1/tasks/${id}/plan`),
+  cancelTask: (id: string) =>
+    request<{ id: string; status: string; cancel_requested: boolean }>(`/api/v1/tasks/${id}/cancel`, {
+      method: "POST",
+    }),
+  globalSearch: async (query: string): Promise<GlobalSearchResults> => {
+    const q = query.trim();
+    if (!q) return { devices: [], tasks: [], chats: [] };
+    const [devicesRes, tasksRes, chatsRes] = await Promise.allSettled([
+      api.listDevices({ search: q, limit: "8" }),
+      api.listTasks({ limit: "50" }),
+      api.listChatSessions({ limit: "50", offset: "0" }),
+    ]);
+    let deviceItems: Awaited<ReturnType<typeof api.listDevices>>["items"] = [];
+    if (devicesRes.status === "fulfilled") deviceItems = devicesRes.value.items;
+    if (deviceItems.length === 0) {
+      // Server search matches hostnames only; widen to IP/site/vendor/role here.
+      try {
+        const all = await api.listDevices({ limit: "200" });
+        const needle = q.toLowerCase();
+        deviceItems = all.items.filter((d) =>
+          [d.hostname, d.management_ip, d.vendor, d.platform, d.role ?? "", d.site?.name ?? ""]
+            .join(" ")
+            .toLowerCase()
+            .includes(needle)
+        );
+      } catch {
+        /* keep empty */
+      }
+    }
+    const devices = deviceItems.slice(0, 8).map((d) => ({
+      id: d.id,
+      name: d.hostname,
+      detail: `${d.management_ip} · ${d.vendor} · ${d.site?.name ?? "No site"}`,
+      href: `/devices/${d.id}`,
+    }));
+    const tasks =
+      tasksRes.status === "fulfilled"
+        ? tasksRes.value.items
+            .filter((t) => t.id.toLowerCase().includes(q.toLowerCase()))
+            .map((t) => ({
+              id: t.id,
+              name: `Task ${t.id.slice(0, 8)}`,
+              detail: `${t.task_type} · ${t.status}`,
+              href: `/tasks/${t.id}`,
+            }))
+        : [];
+    const chats =
+      chatsRes.status === "fulfilled"
+        ? chatsRes.value.items
+            .filter((s) => (s.title ?? "").toLowerCase().includes(q.toLowerCase()))
+            .slice(0, 8)
+            .map((s) => ({
+              kind: "session" as const,
+              id: s.id,
+              title: s.title ?? "Untitled chat",
+              href: `/chat?session=${s.id}`,
+            }))
+        : [];
+    return { devices, tasks, chats };
+  },
   approveTask: (id: string, planVersion: number, comment?: string) =>
     request(`/api/v1/tasks/${id}/approve`, {
       method: "POST",
@@ -731,6 +812,8 @@ export const api = {
   }) => request<UserRecord>(`/api/v1/users`, { method: "POST", body: JSON.stringify(payload) }),
   disableUser: (id: string) =>
     request<UserRecord>(`/api/v1/users/${id}/disable`, { method: "POST" }),
+  enableUser: (id: string) =>
+    request<UserRecord>(`/api/v1/users/${id}/enable`, { method: "POST" }),
   listApprovals: () => request<{ items: ApprovalRecord[] }>(`/api/v1/approvals`),
   collectionStatus: () => request<CollectionStatus>(`/api/v1/collection/status`),
   listCapabilities: () => request<{ items: CapabilityRecord[] }>(`/api/v1/capabilities`),

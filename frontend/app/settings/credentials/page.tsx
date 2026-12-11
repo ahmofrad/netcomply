@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import EmptyState from "@/components/EmptyState";
+import { useToast } from "@/components/Toast";
 import ErrorAlert from "@/components/ErrorAlert";
 import LoadingSkeleton from "@/components/LoadingSkeleton";
 import { useSettingsIdentity } from "@/components/SettingsAccess";
@@ -17,6 +19,7 @@ interface FormState {
 const EMPTY_FORM: FormState = { name: "", username: "", password: "", enable_secret: "" };
 
 export default function CredentialsSettingsPage() {
+  const { push } = useToast();
   const identity = useSettingsIdentity();
   const permissions = identity?.permissions ?? [];
   const canRead = identity?.permissions.includes("credential.read") ?? false;
@@ -28,6 +31,8 @@ export default function CredentialsSettingsPage() {
   const [editing, setEditing] = useState<CredentialProfile | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [showForm, setShowForm] = useState(false);
+  const [disableTarget, setDisableTarget] = useState<CredentialProfile | null>(null);
+  const [disabling, setDisabling] = useState(false);
 
   async function refresh() {
     try {
@@ -100,19 +105,18 @@ export default function CredentialsSettingsPage() {
 
   async function disable(profile: CredentialProfile) {
     if (!canCreate) return;
-    if (
-      !window.confirm(
-        `Disable "${profile.name}"? Devices using it will fail to connect until re-enabled.`
-      )
-    )
-      return;
+    setDisabling(true);
     setError(null);
     try {
       await api.disableCredentialProfile(profile.id);
       setNotice(`Disabled "${profile.name}".`);
       await refresh();
+      push(`Disabled credential profile “${profile.name}”. Devices that use it will fail to connect.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Disable failed");
+    } finally {
+      setDisabling(false);
+      setDisableTarget(null);
     }
   }
 
@@ -241,7 +245,7 @@ export default function CredentialsSettingsPage() {
                           Edit
                         </button>{" "}
                         {p.enabled && (
-                          <button className="btn btn-danger" onClick={() => disable(p)}>
+                          <button className="btn btn-danger" onClick={() => setDisableTarget(p)}>
                             Disable
                           </button>
                         )}
@@ -254,6 +258,16 @@ export default function CredentialsSettingsPage() {
           </div>
         )}
       </section>
+      <ConfirmDialog
+        open={disableTarget !== null}
+        title={disableTarget ? `Disable "${disableTarget.name}"?` : "Disable credential profile"}
+        effect="Devices that use this profile will fail to connect until it is re-enabled."
+        confirmLabel="Disable profile"
+        danger
+        busy={disabling}
+        onConfirm={() => { if (disableTarget) void disable(disableTarget); }}
+        onCancel={() => setDisableTarget(null)}
+      />
     </>
   );
 }
