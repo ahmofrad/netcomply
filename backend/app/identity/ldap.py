@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.logging import get_logger
 from app.credentials.crypto import decrypt, encrypt
 from app.models.ldap import LdapConfig, LdapGroupMapping
+from app.models.mcp import McpGroup, McpGroupMember
 from app.models.rbac import Role, User, UserRole
 
 log = get_logger(__name__)
@@ -219,6 +220,7 @@ class LdapService:
         self.session.add(user)
         await self.session.flush()
         self.session.add(UserRole(user_id=user.id, role_id=role.id))
+        await self._join_everyone(user)
         await self._touch_login(user)
         log.info("ldap_user_provisioned", username=entry.username, role=role.name)
         return user
@@ -250,6 +252,13 @@ class LdapService:
             if mapping.dn.lower() in lowered:
                 return mapping
         return None
+
+    async def _join_everyone(self, user: User) -> None:
+        group = (
+            await self.session.execute(select(McpGroup).where(McpGroup.name == "everyone"))
+        ).scalar_one_or_none()
+        if group is not None:
+            self.session.add(McpGroupMember(group_id=group.id, user_id=user.id))
 
     async def _touch_login(self, user: User) -> None:
         user.last_login_at = datetime.now(UTC)
@@ -295,6 +304,7 @@ class LdapService:
         self.session.add(user)
         await self.session.flush()
         self.session.add(UserRole(user_id=user.id, role_id=role.id))
+        await self._join_everyone(user)
         await self.session.commit()
         return user
 
@@ -330,6 +340,7 @@ class LdapService:
 
         await self.session.execute(delete(UserRole).where(UserRole.user_id == user.id))
         self.session.add(UserRole(user_id=user.id, role_id=role.id))
+        await self._join_everyone(user)
         await self.session.commit()
 
 

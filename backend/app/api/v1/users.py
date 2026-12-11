@@ -6,15 +6,21 @@ import uuid
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.audit.service import AuditService
 from app.core.auth import CurrentUser, hash_password, require
 from app.core.enums import AuditEventType
-from app.core.errors import ErrorCode, NetcomplyError, NotFoundError
+from app.core.errors import (
+    ErrorCode,
+    NetcomplyError,
+    NotFoundError,
+    ValidationFailedError,
+)
 from app.database.session import get_db
+from app.models.mcp import McpGroup, McpGroupMember
 from app.models.rbac import Role, User
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -28,6 +34,18 @@ class UserCreate(BaseModel):
     display_name: str = Field(default="", max_length=256)
     email: str | None = None
     roles: list[str] = Field(default_factory=lambda: ["viewer"])
+
+
+class McpGroupCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(pattern=r"^[a-z][a-z0-9_\-]{0,63}$")
+    description: str | None = Field(default=None, max_length=512)
+    user_ids: list[uuid.UUID] = Field(default_factory=list, max_length=1000)
+
+
+class McpGroupMembers(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    user_ids: list[uuid.UUID] = Field(max_length=1000)
 
 
 class UserOut(BaseModel):
@@ -52,6 +70,95 @@ def _serialize(user: User) -> UserOut:
     )
 
 
+mcp_groups_router = APIRouter(prefix="/mcp-groups", tags=["mcp-access-groups"])
+
+
+async def serialize_group(session: AsyncSession, group: McpGroup) -> dict:
+    user_ids = (
+        (
+            await session.execute(
+                select(McpGroupMember.user_id).where(McpGroupMember.group_id == group.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {
+        "id": str(group.id),
+        "name": group.name,
+        "description": group.description,
+        "user_ids": [str(user_id) for user_id in user_ids],
+        "built_in": group.name == "everyone",
+    }
+
+
+@mcp_groups_router.get("")
+async def list_mcp_groups(
+    session: AsyncSession = Depends(get_db), _: CurrentUser = Depends(require("mcp.manage"))
+):
+    groups = (await session.execute(select(McpGroup).order_by(McpGroup.name))).scalars()
+    return {"items": [await serialize_group(session, group) for group in groups]}
+
+
+@mcp_groups_router.post("", status_code=201)
+async def create_mcp_group(
+    payload: McpGroupCreate,
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("mcp.manage")),
+):
+    existing = (
+        await session.execute(select(McpGroup).where(McpGroup.name == payload.name))
+    ).scalar_one_or_none()
+    if existing is not None:
+        raise ValidationFailedError("An MCP access group with this name already exists.")
+    group = McpGroup(name=payload.name, description=payload.description)
+    session.add(group)
+    await session.flush()
+    await replace_members(session, group, payload.user_ids)
+    await AuditService(session).record(
+        AuditEventType.MCP_ACCESS_GROUP_CREATED,
+        actor_user_id=current.id,
+        metadata={"access_group": group.name},
+    )
+    result = await serialize_group(session, group)
+    await session.commit()
+    return result
+
+
+async def replace_members(
+    session: AsyncSession, group: McpGroup, user_ids: list[uuid.UUID]
+) -> None:
+    if group.name == "everyone":
+        raise ValidationFailedError("The Everyone group is managed automatically.")
+    unique_ids = list(dict.fromkeys(user_ids))
+    users = (await session.execute(select(User).where(User.id.in_(unique_ids)))).scalars().all()
+    if len(users) != len(unique_ids):
+        raise ValidationFailedError("One or more users do not exist.")
+    await session.execute(delete(McpGroupMember).where(McpGroupMember.group_id == group.id))
+    session.add_all([McpGroupMember(group_id=group.id, user_id=user_id) for user_id in unique_ids])
+
+
+@mcp_groups_router.put("/{group_id}/members")
+async def update_mcp_group_members(
+    group_id: uuid.UUID,
+    payload: McpGroupMembers,
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("mcp.manage")),
+):
+    group = await session.get(McpGroup, group_id)
+    if group is None:
+        raise NotFoundError("MCP access group not found.")
+    await replace_members(session, group, payload.user_ids)
+    await AuditService(session).record(
+        AuditEventType.MCP_ACCESS_GROUP_MEMBERS_UPDATED,
+        actor_user_id=current.id,
+        metadata={"access_group": group.name, "user_count": len(set(payload.user_ids))},
+    )
+    result = await serialize_group(session, group)
+    await session.commit()
+    return result
+
+
 @router.get("", response_model=list[UserOut])
 async def list_users(
     current: CurrentUser = Depends(require("user.manage")),
@@ -71,6 +178,9 @@ async def create_user(
 ):
     existing = (
         await session.execute(select(User).where(User.username == payload.username))
+    ).scalar_one_or_none()
+    everyone = (
+        await session.execute(select(McpGroup).where(McpGroup.name == "everyone"))
     ).scalar_one_or_none()
     if existing is not None:
         raise NetcomplyError(
@@ -99,6 +209,9 @@ async def create_user(
     )
     user.roles = roles  # assign before flush: no lazy collection load
     session.add(user)
+    await session.flush()
+    if everyone is not None:
+        session.add(McpGroupMember(group_id=everyone.id, user_id=user.id))
     await AuditService(session).record(
         AuditEventType.USER_CREATED,
         actor_user_id=current.id,

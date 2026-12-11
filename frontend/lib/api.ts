@@ -493,6 +493,44 @@ export const api = {
     ),
   me: () =>
     request<{ id: string | null; username: string; permissions: string[] }>("/api/v1/auth/me"),
+  listMcpServers: () => request<{ items: McpServer[] }>("/api/v1/mcp-servers"),
+  createMcpServer: (payload: McpServerInput) =>
+    request<McpServer>("/api/v1/mcp-servers", { method: "POST", body: JSON.stringify(payload) }),
+  updateMcpServer: (id: string, payload: McpServerInput) =>
+    request<McpServer>(`/api/v1/mcp-servers/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  deleteMcpServer: (id: string) =>
+    request<void>(`/api/v1/mcp-servers/${id}`, { method: "DELETE" }),
+  discoverMcpTools: (id: string) =>
+    request<{ items: McpTool[]; discovered_total: number }>(`/api/v1/mcp-servers/${id}/discover`, { method: "POST" }),
+  authorizedMcpTools: (id: string) =>
+    request<{ items: McpTool[]; discovered_total: number }>(`/api/v1/mcp-servers/${id}/tools`, { method: "POST" }),
+  invokeMcpTool: (id: string, payload: { tool: string; arguments: Record<string, unknown>; schema_hash?: string }) =>
+    request<{ task_id: string; status: string }>(`/api/v1/mcp-servers/${id}/invoke`, {
+      method: "POST", body: JSON.stringify(payload),
+    }),
+  setMcpPreference: (id: string, enabled: boolean) =>
+    request<McpServer>(`/api/v1/mcp-servers/${id}/preference`, {
+      method: "PATCH", body: JSON.stringify({ enabled }),
+    }),
+  listMcpGroups: () => request<{ items: McpAccessGroup[] }>("/api/v1/mcp-groups"),
+  createMcpGroup: (payload: { name: string; description: string | null; user_ids: string[] }) =>
+    request<McpAccessGroup>("/api/v1/mcp-groups", { method: "POST", body: JSON.stringify(payload) }),
+  updateMcpGroupMembers: (id: string, userIds: string[]) =>
+    request<McpAccessGroup>(`/api/v1/mcp-groups/${id}/members`, {
+      method: "PUT", body: JSON.stringify({ user_ids: userIds }),
+    }),
+  listSites: () => request<Site[]>(`/api/v1/sites`),
+  createSite: (name: string, description?: string) =>
+    request<Site>(`/api/v1/sites`, {
+      method: "POST",
+      body: JSON.stringify({ name, description: description ?? null }),
+    }),
+  updateSite: (id: string, name: string, description?: string) =>
+    request<Site>(`/api/v1/sites/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name, description: description ?? null }),
+    }),
+  deleteSite: (id: string) => request<void>(`/api/v1/sites/${id}`, { method: "DELETE" }),
   listDevices: (params?: Record<string, string>) => {
     const qs = params ? "?" + new URLSearchParams(params).toString() : "";
     return request<DeviceListResponse>(`/api/v1/devices${qs}`);
@@ -666,42 +704,4 @@ export const api = {
     const qs = params ? "?" + new URLSearchParams(params).toString() : "";
     return request<{ items: AuditEvent[]; page: Page }>(`/api/v1/audit-events${qs}`);
   },
-  listMcpServers: () => request<{ items: McpServer[] }>("/api/v1/mcp-servers"),
-  createMcpServer: (payload: McpServerInput) =>
-    request<McpServer>("/api/v1/mcp-servers", { method: "POST", body: JSON.stringify(payload) }),
-  updateMcpServer: (id: string, payload: McpServerInput) =>
-    request<McpServer>(`/api/v1/mcp-servers/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
-  deleteMcpServer: (id: string) =>
-    request<void>(`/api/v1/mcp-servers/${id}`, { method: "DELETE" }),
-  discoverMcpTools: (id: string) =>
-    request<{ items: McpTool[]; discovered_total: number }>(`/api/v1/mcp-servers/${id}/discover`, { method: "POST" }),
-  authorizedMcpTools: (id: string) =>
-    request<{ items: McpTool[]; discovered_total: number }>(`/api/v1/mcp-servers/${id}/tools`, { method: "POST" }),
-  invokeMcpTool: (id: string, payload: { tool: string; arguments: Record<string, unknown>; schema_hash?: string }) =>
-    request<{ task_id: string; status: string }>(`/api/v1/mcp-servers/${id}/invoke`, {
-      method: "POST", body: JSON.stringify(payload),
-    }),
-  setMcpPreference: (id: string, enabled: boolean) =>
-    request<McpServer>(`/api/v1/mcp-servers/${id}/preference`, {
-      method: "PATCH", body: JSON.stringify({ enabled }),
-    }),
-  listMcpGroups: () => request<{ items: McpAccessGroup[] }>("/api/v1/mcp-groups"),
-  createMcpGroup: (payload: { name: string; description: string | null; user_ids: string[] }) =>
-    request<McpAccessGroup>("/api/v1/mcp-groups", { method: "POST", body: JSON.stringify(payload) }),
-  updateMcpGroupMembers: (id: string, userIds: string[]) =>
-    request<McpAccessGroup>(`/api/v1/mcp-groups/${id}/members`, {
-      method: "PUT", body: JSON.stringify({ user_ids: userIds }),
-    }),
-  listSites: () => request<Site[]>(`/api/v1/sites`),
-  createSite: (name: string, description?: string) =>
-    request<Site>(`/api/v1/sites`, {
-      method: "POST",
-      body: JSON.stringify({ name, description: description ?? null }),
-    }),
-  updateSite: (id: string, name: string, description?: string) =>
-    request<Site>(`/api/v1/sites/${id}`, {
-      method: "PATCH",
-      body: JSON.stringify({ name, description: description ?? null }),
-    }),
-  deleteSite: (id: string) => request<void>(`/api/v1/sites/${id}`, { method: "DELETE" }),
 };
