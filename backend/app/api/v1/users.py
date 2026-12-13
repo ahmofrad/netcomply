@@ -257,9 +257,7 @@ async def update_user(
     if payload.roles is not None:
         unique_roles = list(dict.fromkeys(payload.roles))
         role_rows = (
-            (await session.execute(select(Role).where(Role.name.in_(unique_roles))))
-            .scalars()
-            .all()
+            (await session.execute(select(Role).where(Role.name.in_(unique_roles)))).scalars().all()
         )
         if len(role_rows) != len(unique_roles):
             raise NetcomplyError(

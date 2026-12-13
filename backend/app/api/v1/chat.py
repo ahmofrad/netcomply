@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.service import AuditService
 from app.core.auth import CurrentUser, require
 from app.core.enums import AuditEventType, TaskStatus
 from app.core.errors import NetcomplyError, NotFoundError
+from app.core.idempotency import idempotency_lookup, idempotency_store
 from app.core.ratelimit import rate_limit
 from app.database.session import get_db
 from app.execution.runner import get_runner
@@ -115,9 +117,7 @@ async def list_sessions(
     if current.id is not None and "user.manage" not in current.permissions:
         scope.append(ChatSession.owner_user_id == current.id)
     base = select(ChatSession).where(*scope)
-    total = (
-        await session.execute(select(func.count(ChatSession.id)).where(*scope))
-    ).scalar_one()
+    total = (await session.execute(select(func.count(ChatSession.id)).where(*scope))).scalar_one()
     result = await session.execute(
         base.order_by(ChatSession.updated_at.desc()).limit(limit).offset(offset)
     )
@@ -209,6 +209,101 @@ async def create_session(
     return SessionOut(id=str(chat.id), created_at=chat.created_at.isoformat())
 
 
+@router.get("/search")
+async def search_messages(
+    q: str = Query(default="", min_length=1, max_length=200),
+    limit: int = Query(default=8, ge=1, le=50),
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("task.read")),
+):
+    """Full-text search inside chat message bodies (Item 11).
+
+    Scoped by ownership: non-admins only see messages from their own
+    sessions; admins (user.manage) see all, matching list_sessions.
+    Uses the generated tsvector column when present; falls back to a
+    case-insensitive substring match so search works before migration 0018
+    has run (for example in fresh unit-test databases).
+    """
+    from sqlalchemy import select
+
+    scope = []
+    if current.id is not None and "user.manage" not in current.permissions:
+        scope.append(ChatSession.owner_user_id == current.id)
+    base = (
+        select(ChatMessage, ChatSession.title)
+        .join(ChatSession, ChatSession.id == ChatMessage.session_id)
+        .where(ChatSession.archived_at.is_(None))
+    )
+    if scope:
+        base = base.where(*scope)
+    # Prefer FTS when the generated column exists.
+    try:
+        probe = await session.execute(
+            text("SELECT 1 FROM chat_messages WHERE search_tsv IS NULL LIMIT 1")
+        )
+        probe.fetchone()
+        has_fts = True
+    except Exception:
+        has_fts = False
+        await session.rollback()
+    if has_fts:
+        rows = (
+            await session.execute(
+                text(
+                    "SELECT m.id, m.session_id, m.role, m.content, m.created_at, s.title "
+                    "FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id "
+                    "WHERE m.search_tsv @@ plainto_tsquery('simple', :q) "
+                    + (
+                        "AND s.owner_user_id = :uid "
+                        if current.id is not None and "user.manage" not in current.permissions
+                        else ""
+                    )
+                    + "ORDER BY m.created_at DESC LIMIT :lim"
+                ),
+                {
+                    "q": q,
+                    "lim": limit,
+                    **(
+                        {"uid": current.id}
+                        if current.id is not None and "user.manage" not in current.permissions
+                        else {}
+                    ),
+                },
+            )
+        ).fetchall()
+        items = [
+            {
+                "id": str(r[0]),
+                "session_id": str(r[1]),
+                "role": r[2],
+                "content": r[3],
+                "created_at": r[4].isoformat() if r[4] else None,
+                "session_title": r[5],
+            }
+            for r in rows
+        ]
+        return {"items": items}
+    stmt = (
+        base.where(ChatMessage.content.ilike(f"%{q}%"))
+        .order_by(ChatMessage.created_at.desc())
+        .limit(limit)
+    )
+    rows = (await session.execute(stmt)).all()
+    return {
+        "items": [
+            {
+                "id": str(m.id),
+                "session_id": str(m.session_id),
+                "role": m.role,
+                "content": m.content,
+                "created_at": m.created_at.isoformat() if m.created_at else None,
+                "session_title": title,
+            }
+            for m, title in rows
+        ]
+    }
+
+
 @router.get("/sessions/{session_id}/messages", response_model=list[MessageOut])
 async def list_messages(
     session_id: uuid.UUID,
@@ -233,8 +328,14 @@ async def send_message(
     session: AsyncSession = Depends(get_db),
     current: CurrentUser = Depends(require("task.create")),
     _limit: None = Depends(rate_limit("chat.message", per_minute=30)),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
     chat = await _owned_session(session_id, session, current, for_write=True)
+
+    body = {"session_id": str(session_id), "content": payload.content}
+    replay = await idempotency_lookup(session, current, "chat.send_message", idempotency_key, body)
+    if replay is not None:
+        return replay
 
     user_msg = ChatMessage(session_id=session_id, role="user", content=payload.content)
     session.add(user_msg)
@@ -263,13 +364,17 @@ async def send_message(
         metadata_json={"task_status": task.status},
     )
     session.add(assistant_msg)
-    await session.commit()
-
-    return MessageWithTaskOut(
+    out = MessageWithTaskOut(
         message=_serialize_message(user_msg),
         assistant_message=_serialize_message(assistant_msg),
         task={"id": str(task.id), "status": task.status},
     )
+    await idempotency_store(
+        session, current, "chat.send_message", idempotency_key, body, out.model_dump(mode="json")
+    )
+    await session.commit()
+
+    return out
 
 
 def _assistant_text(task: Task) -> str:

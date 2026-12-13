@@ -106,9 +106,7 @@ class StateCollector:
                 device_id = device.id
                 stage = state.stage
                 await self.session.rollback()
-                fresh_state = await self.session.get(
-                    DeviceCollectionState, (device_id, stage)
-                )
+                fresh_state = await self.session.get(DeviceCollectionState, (device_id, stage))
                 if fresh_state is None:
                     fresh_state = DeviceCollectionState(device_id=device_id, stage=stage)
                     self.session.add(fresh_state)

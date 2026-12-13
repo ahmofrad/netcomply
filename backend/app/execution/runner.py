@@ -207,6 +207,7 @@ class TaskRunner:
         self._policy_scheduler: PolicyScheduler | None = None
         self._collection_queue: asyncio.Queue[uuid.UUID] | None = None
         self._collection_worker: asyncio.Task | None = None
+        self._sweep_task: asyncio.Task | None = None
 
     async def start(self) -> None:
         self._sessionmaker = get_sessionmaker()
@@ -230,6 +231,7 @@ class TaskRunner:
         self._collection_worker = asyncio.create_task(
             self._run_collection_queue(), name="collection-runner"
         )
+        self._sweep_task = asyncio.create_task(self._stuck_sweep_loop(), name="stuck-task-sweep")
         log.info("task_runner_started", workers=worker_count)
 
     async def stop(self) -> None:
@@ -247,6 +249,10 @@ class TaskRunner:
             self._collection_worker.cancel()
             await asyncio.gather(self._collection_worker, return_exceptions=True)
             self._collection_worker = None
+        if self._sweep_task is not None:
+            self._sweep_task.cancel()
+            await asyncio.gather(self._sweep_task, return_exceptions=True)
+            self._sweep_task = None
         self._collection_queue = None
         self._queue = None
         self._device_semaphore = None
@@ -346,6 +352,68 @@ class TaskRunner:
             task.error_message = f"Unhandled execution error: {redact_text(error)[:300]}"
             task.completed_at = datetime.now(UTC)
             await session.commit()
+
+    async def fail_stuck_tasks(self) -> int:
+        """Fail non-terminal tasks older than the configured timeout.
+
+        AWAITING_APPROVAL tasks are excluded: they wait for a human on
+        purpose and expire through the plan TTL instead. Returns count.
+        """
+        from datetime import timedelta
+
+        assert self._sessionmaker is not None
+        settings = get_settings()
+        cutoff = datetime.now(UTC) - timedelta(minutes=settings.stuck_task_timeout_minutes)
+        async with self._sessionmaker() as session:
+            rows = (
+                (
+                    await session.execute(
+                        select(Task).where(
+                            Task.created_at < cutoff,
+                            Task.status.notin_(
+                                [s.value for s in TERMINAL_TASK_STATES]
+                                + [TaskStatus.AWAITING_APPROVAL.value, TaskStatus.APPROVED.value]
+                            ),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for task in rows:
+                task.status = TaskStatus.FAILED.value
+                task.error_code = "TASK_STUCK_TIMEOUT"
+                task.error_message = (
+                    f"Task did not finish within {settings.stuck_task_timeout_minutes} minutes "
+                    "and was failed by the stuck-task sweep."
+                )
+                task.completed_at = datetime.now(UTC)
+                await AuditService(session).record(
+                    AuditEventType.EXECUTION_COMPLETED,
+                    task_id=task.id,
+                    metadata={"error_code": "TASK_STUCK_TIMEOUT"},
+                )
+            # Item 5: warn approvers about plans expiring within 5 minutes.
+            try:
+                from app.notifications.service import notify_expiring_soon
+
+                await notify_expiring_soon(session)
+            except Exception:
+                log.warning("expiry_notification_sweep_failed", exc_info=True)
+            await session.commit()
+            if rows:
+                log.warning("stuck_tasks_failed", count=len(rows))
+            return len(rows)
+
+    async def _stuck_sweep_loop(self) -> None:
+        while True:
+            try:
+                await asyncio.sleep(get_settings().stuck_sweep_interval_seconds)
+                await self.fail_stuck_tasks()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.warning("stuck_sweep_error", exc_info=True)
 
     async def _run_task(self, task_id: uuid.UUID, execution_id: uuid.UUID | None) -> None:
         assert self._sessionmaker is not None
@@ -885,6 +953,19 @@ class TaskRunner:
             auto = AutoApprovalPolicy(session, get_settings().auto_approve_capabilities)
             if await auto.apply(task, plan):
                 await self._submit_approved(session, task, plan)
+            else:
+                try:
+                    from app.notifications.service import notify_approval_waiting
+
+                    await notify_approval_waiting(
+                        session,
+                        task_id=task.id,
+                        prompt=task.original_prompt,
+                        expires_at=plan.expires_at,
+                    )
+                    await self._notify_webhook(task, plan)
+                except Exception:
+                    log.warning("approval_notification_failed", exc_info=True)
         await session.commit()
         log.info(
             "plan_created",
@@ -893,6 +974,28 @@ class TaskRunner:
             version=plan.version,
             risk=plan.risk,
         )
+
+    async def _notify_webhook(self, task, plan) -> None:
+        """Optional outbound webhook for approval waits (fire-and-forget)."""
+        url = get_settings().approval_webhook_url
+        if not url:
+            return
+        try:
+            import httpx
+
+            async with httpx.AsyncClient(timeout=5) as client:
+                await client.post(
+                    url,
+                    json={
+                        "kind": "approval_waiting",
+                        "task_id": str(task.id),
+                        "plan_version": plan.version,
+                        "expires_at": plan.expires_at.isoformat(),
+                        "prompt": task.original_prompt,
+                    },
+                )
+        except Exception:
+            log.warning("approval_webhook_failed", exc_info=True)
 
     async def _submit_approved(self, session: AsyncSession, task: Task, plan) -> None:
         """Queue execution of a freshly auto-approved plan (ADR-0008).

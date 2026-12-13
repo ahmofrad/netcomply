@@ -17,6 +17,7 @@ export default function ApprovalDetailPage({ params }: { params: Promise<{ id: s
   const [busy, setBusy] = useState(false);
   const [decision, setDecision] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [replanning, setReplanning] = useState(false);
 
   useEffect(() => {
     params.then((p) => setTaskId(p.id));
@@ -140,9 +141,35 @@ export default function ApprovalDetailPage({ params }: { params: Promise<{ id: s
           )}
           {expired && (
             <div className="errorbox">
-              <b>Plan expired.</b> This plan can no longer be approved; request a replan.
+              <b>Plan expired.</b> This plan can no longer be approved.{" "}
+              <button
+                className="btn btn-primary"
+                disabled={replanning || busy}
+                onClick={async () => {
+                  if (!taskId) return;
+                  setReplanning(true);
+                  setError(null);
+                  try {
+                    const created = await api.replanTask(taskId);
+                    const newId = (created as { id: string }).id;
+                    push("New plan requested. Review the fresh plan when it is ready.");
+                    window.location.href = `/approvals/${newId}`;
+                  } catch (e) {
+                    setError(e instanceof Error ? e.message : "Replan failed");
+                    setReplanning(false);
+                  }
+                }}
+              >
+                {replanning ? "Requesting new plan..." : "Request a replan"}
+              </button>
             </div>
           )}
+          {!expired && plan && (() => {
+            const msLeft = new Date(plan.expires_at).getTime() - Date.now();
+            return msLeft > 0 && msLeft <= 5 * 60 * 1000 ? (
+              <div className="warnbox"><b>Expiring soon:</b> this plan expires in under 5 minutes.</div>
+            ) : null;
+          })()}
           {decision === "approve" && (
             <div className="infobox">
               Plan v{plan.version} approved.{" "}

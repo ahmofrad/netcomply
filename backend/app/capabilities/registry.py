@@ -118,7 +118,7 @@ class MacListParams(BaseModel):
             character not in "0123456789abcdef" for character in hexadecimal
         ):
             raise ValueError("Use a 48-bit MAC address such as 30:F6:EF:6C:A2:87.")
-        return ".".join(hexadecimal[index:index + 4] for index in range(0, 12, 4))
+        return ".".join(hexadecimal[index : index + 4] for index in range(0, 12, 4))
 
 
 class ArpListParams(BaseModel):

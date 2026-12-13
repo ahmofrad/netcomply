@@ -110,6 +110,23 @@ async def approve_task(
     )
 
 
+@router.post("/{task_id}/replan", status_code=201)
+async def replan_task(
+    task_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("task.create")),
+):
+    service = ApprovalService(session)
+    new_task = await service.replan(task_id, requester_id=current.id)
+    return {
+        "id": str(new_task.id),
+        "task_type": new_task.task_type,
+        "status": new_task.status,
+        "original_prompt": new_task.original_prompt,
+        "created_at": new_task.created_at.isoformat() if new_task.created_at else None,
+    }
+
+
 @router.post("/{task_id}/reject", response_model=ApprovalOut)
 async def reject_task(
     task_id: uuid.UUID,

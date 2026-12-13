@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import AppShell from "@/components/AppShell";
 import "./globals.css";
 
@@ -16,12 +17,15 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     <html lang="en" suppressHydrationWarning>
       <body>
-        {/* Apply the persisted theme before paint (no flash). */}
+        {/* Apply the persisted theme before paint (no flash). Nonce allows
+            this one inline script under the strict CSP (Item 10). */}
         <script
+          nonce={nonce}
           dangerouslySetInnerHTML={{
             __html:
               "try{var t=localStorage.getItem('nc-theme');" +

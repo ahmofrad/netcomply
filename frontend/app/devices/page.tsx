@@ -19,6 +19,29 @@ const DEVICE_PAGE_SIZE = 100;
 
 const STATUS_OPTIONS = ["REACHABLE", "UNREACHABLE", "AUTH_FAILED", "UNKNOWN"];
 
+function lastSeenLabel(d: Device): { text: string; stale: boolean; warning: string | null } {
+  const bad = d.connectivity_status === "UNREACHABLE" || d.connectivity_status === "AUTH_FAILED";
+  if (!d.last_seen_at) {
+    return { text: "Never seen", stale: true, warning: bad ? "Not reachable" : "No successful contact yet" };
+  }
+  const ms = Date.now() - new Date(d.last_seen_at).getTime();
+  const minutes = Math.round(ms / 60000);
+  const text =
+    minutes < 1
+      ? "Just now"
+      : minutes < 60
+        ? `${minutes} min ago`
+        : minutes < 1440
+          ? `${Math.round(minutes / 60)} h ago`
+          : `${Math.round(minutes / 1440)} d ago`;
+  const stale = ms > 2 * 60 * 60 * 1000; // matches collection_stale_after_seconds=7200
+  return {
+    text,
+    stale,
+    warning: bad ? "Unreachable or auth failed" : stale ? "Stale — no recent contact" : null,
+  };
+}
+
 function DevicesPageInner() {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -190,6 +213,15 @@ function DevicesPageInner() {
         <td>{d.role ?? "—"}</td>
         <td>
           <StatusBadge status={d.connectivity_status} />
+          {(() => {
+            const seen = lastSeenLabel(d);
+            return (
+              <div className="small muted" title={d.last_seen_at ? new Date(d.last_seen_at).toLocaleString() : "Never contacted successfully"}>
+                Last seen: {seen.text}
+                {seen.warning && <span className="warn-text"> — {seen.warning}</span>}
+              </div>
+            );
+          })()}
         </td>
         <td>
           <button

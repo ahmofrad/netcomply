@@ -178,6 +178,7 @@ class OpenAIProvider:
         *,
         context: list[dict[str, Any]],
         inventory_digest: list[dict[str, Any]],
+        repair_hint: str | None = None,
     ) -> dict[str, Any]:
         settings = get_settings()
         if not settings.ai_api_key:
@@ -187,16 +188,19 @@ class OpenAIProvider:
                 http_status=503,
             )
 
+        user_content = build_user_message(
+            message, context=context, inventory_digest=inventory_digest
+        )
+        if repair_hint:
+            user_content += (
+                f"\n\n[REPAIR] Your previous reply was unusable: {repair_hint}. "
+                "Reply with ONE valid JSON object only, matching the intent schema exactly."
+            )
         payload = {
             "model": settings.ai_model,
             "messages": [
                 {"role": "system", "content": system_prompt()},
-                {
-                    "role": "user",
-                    "content": build_user_message(
-                        message, context=context, inventory_digest=inventory_digest
-                    ),
-                },
+                {"role": "user", "content": user_content},
             ],
             "response_format": {"type": "json_object"},
             "temperature": 0,

@@ -40,6 +40,12 @@ export default function TaskDetailPage({
   const [confirmRollbackOpen, setConfirmRollbackOpen] = useState(false);
   const [runbookPromptOpen, setRunbookPromptOpen] = useState(false);
   const { push } = useToast();
+  const [nowTick, setNowTick] = useState(Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     params.then((p) => setId(p.id));
@@ -100,8 +106,7 @@ export default function TaskDetailPage({
     };
   }, [id, executionId]);
 
-  const changeItems = plan?.items ?? [];
-  const verified = changeItems.filter((i) => i.status === "VERIFIED").length;
+  const changeItems = plan?.items ?? [];  const verified = changeItems.filter((i) => i.status === "VERIFIED").length;
   const failedItems = changeItems.filter((i) => i.status === "FAILED").length;
   const rollbackable = changeItems.filter((i) => i.status === "VERIFIED" && i.rollback).length;
 
@@ -206,6 +211,12 @@ export default function TaskDetailPage({
         <div className="errorbox" role="alert">
           <b>{task.error_code}:</b> {task.error_message}
         </div>
+      )}
+      {task && (task.status === "INTERPRETING" || task.status === "PLANNING" || task.status === "CREATED" || task.status === "RESOLVING_TARGETS") && (
+        <div className="infobox" role="status">Still planning... The AI and checks are finding the devices. This page updates on its own.</div>
+      )}
+      {task?.created_at && (
+        <p className="small muted">Elapsed: {(() => { const end = task.completed_at ? new Date(task.completed_at).getTime() : nowTick; const secs = Math.max(0, Math.floor((end - new Date(task.created_at).getTime()) / 1000)); return secs < 60 ? `${secs}s` : `${Math.floor(secs/60)}m ${secs%60}s`; })()}</p>
       )}
 
       {execution && (

@@ -6,26 +6,13 @@ const nextConfig: NextConfig = {
   // Pin the workspace root so a stray lockfile in a parent directory
   // (e.g. %USERPROFILE%\pnpm-lock.yaml) can't confuse output tracing.
   outputFileTracingRoot: path.join(__dirname),
+  // CSP is set per-request in middleware.ts (nonce). Static headers here would
+  // fight the nonce policy, so only the non-CSP hardening headers remain.
   async headers() {
-    // Locked-down browser policy: no third-party scripts, no framing, no
-    // object embeds. Next.js needs inline styles and its bootstrap script.
-    const csp = [
-      "default-src 'self'",
-      "script-src 'self' 'unsafe-inline'",
-      "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data:",
-      "font-src 'self' data:",
-      "connect-src 'self' ws: wss:",
-      "frame-ancestors 'none'",
-      "base-uri 'self'",
-      "form-action 'self'",
-      "object-src 'none'",
-    ].join("; ");
     return [
       {
         source: "/:path*",
         headers: [
-          { key: "Content-Security-Policy", value: csp },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "X-Frame-Options", value: "DENY" },
           { key: "Referrer-Policy", value: "same-origin" },

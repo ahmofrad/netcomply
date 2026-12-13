@@ -238,8 +238,7 @@ async def test_user_disable_and_enable_are_audited(client):
             await client.get("/api/v1/audit-events", params={"event_type": event_type})
         ).json()
         assert any(
-            (event.get("metadata") or {}).get("username") == username
-            for event in events["items"]
+            (event.get("metadata") or {}).get("username") == username for event in events["items"]
         ), f"missing {event_type} audit event"
 
 

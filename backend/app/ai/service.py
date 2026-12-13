@@ -62,9 +62,55 @@ class AIService:
         context: list[dict[str, Any]],
         inventory_digest: list[dict[str, Any]],
     ) -> Intent:
-        raw = await self.provider.interpret(
-            message, context=context, inventory_digest=inventory_digest
-        )
+        """Interpret with one automatic schema-repair retry (Item 7).
+
+        If the first provider reply is malformed JSON or fails strict intent
+        validation, retry once with a repair instruction appended. A second
+        failure surfaces the original error unchanged.
+        """
+        from app.core.errors import NetcomplyError
+
+        repair_hint: str | None = None
+        for attempt in (1, 2):
+            try:
+                if repair_hint:
+                    raw = await self._interpret_with_repair(
+                        message,
+                        context=context,
+                        inventory_digest=inventory_digest,
+                        repair_hint=repair_hint,
+                    )
+                else:
+                    raw = await self.provider.interpret(
+                        message, context=context, inventory_digest=inventory_digest
+                    )
+            except NetcomplyError as exc:
+                if attempt == 1 and not repair_hint:
+                    repair_hint = f"{exc.code.value}: {exc.message}"
+                    continue
+                raise
+            try:
+                return await self._finish_interpret(
+                    raw, message=message, inventory_digest=inventory_digest
+                )
+            except NetcomplyError as exc:
+                if attempt == 1:
+                    repair_hint = f"{exc.code.value}: {exc.message}"
+                    continue
+                raise
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    async def _interpret_with_repair(self, message, *, context, inventory_digest, repair_hint):
+        method = getattr(self.provider, "interpret", None)
+        try:
+            return await method(  # type: ignore[operator]
+                message, context=context, inventory_digest=inventory_digest, repair_hint=repair_hint
+            )
+        except TypeError:
+            # Providers without a repair parameter just retry plainly.
+            return await method(message, context=context, inventory_digest=inventory_digest)  # type: ignore[operator]
+
+    async def _finish_interpret(self, raw, *, message, inventory_digest) -> Intent:
         actions = raw.get("actions") if isinstance(raw, dict) else None
         if actions and actions[0].get("capability", "").startswith("mcp:"):
             resolver = getattr(self.provider, "_resolve", None)

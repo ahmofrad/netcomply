@@ -23,6 +23,7 @@ from app.models.mcp import (
     McpUserPreference,
 )
 from app.models.netbox_import import NetboxImportPreview
+from app.models.notifications import Notification
 from app.models.planning import Approval, ChangeItem, ChangePlan
 from app.models.policies import Finding, Policy, PolicyRun
 from app.models.rbac import Permission, Role, RolePermission, User, UserRole
@@ -59,6 +60,7 @@ __all__ = [
     "McpServer",
     "McpServerGroupGrant",
     "McpUserPreference",
+    "Notification",
     "Snapshot",
     "NetboxImportPreview",
     "Permission",

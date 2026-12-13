@@ -137,4 +137,3 @@ async def test_restore_session_undoes_delete(client):
     assert resp.json()["id"] == session["id"]
     sessions = (await client.get("/api/v1/chat/sessions")).json()
     assert any(s["id"] == session["id"] for s in sessions["items"])
-

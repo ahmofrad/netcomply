@@ -5,12 +5,13 @@ from __future__ import annotations
 import uuid
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import TaskOut
 from app.core.auth import CurrentUser, require
+from app.core.idempotency import idempotency_lookup, idempotency_store
 from app.database.session import get_db
 from app.execution.runner import get_runner
 from app.models.tasks import Task
@@ -80,7 +81,12 @@ async def create_task(
     payload: TaskCreateIn,
     session: AsyncSession = Depends(get_db),
     current: CurrentUser = Depends(require("task.create")),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
+    body = payload.model_dump(mode="json")
+    replay = await idempotency_lookup(session, current, "tasks.create", idempotency_key, body)
+    if replay is not None:
+        return replay
     service = TaskService(session, get_runner())
     task = await service.create_explicit(
         task_type=payload.type,
@@ -89,7 +95,10 @@ async def create_task(
         requester_id=current.id,
         current_user=current,
     )
-    return _serialize_task(task)
+    out = _serialize_task(task).model_dump(mode="json")
+    await idempotency_store(session, current, "tasks.create", idempotency_key, body, out)
+    await session.commit()
+    return out
 
 
 @router.get("", response_model=TaskListOut)

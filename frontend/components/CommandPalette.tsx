@@ -96,7 +96,7 @@ export default function CommandPalette() {
             ref={inputRef}
             className="input"
             aria-label="Search devices, tasks, and chats"
-            placeholder="Search devices, tasks, and chats…"
+            placeholder="Search devices, tasks, chats, and messages…"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
@@ -161,6 +161,7 @@ export default function CommandPalette() {
               {results.chats.map((c) => (
                 <Link key={c.id} href={c.href} className="command-palette-item" onClick={close}>
                   <strong>{c.title}</strong>
+                  {c.detail && <span className="small muted">{c.detail}</span>}
                 </Link>
               ))}
             </>

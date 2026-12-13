@@ -195,6 +195,21 @@ name a disposable database called exactly `netcomply_test`; otherwise it fails
 closed. Normal testcontainers discovery remains the default. This override is
 test-only and must never identify the persistent application database.
 
+#### Parallel runs
+
+The integration suite can run in parallel with pytest-xdist. Each worker gets
+its own database, `netcomply_test_<worker_id>`. The worker creates it empty,
+then runs `alembic upgrade head` and the schema reset on it. No worker touches
+the shared `netcomply_test` database.
+
+```text
+pytest tests/integration -n 4 --dist loadfile
+```
+
+Use `--dist loadfile`. Tests in one file share module-level counters for
+addresses, so a file must stay on one worker. The default serial command is
+unchanged and stays the release gate.
+
 Each capability must have a shared test checklist.
 
 For a read capability:

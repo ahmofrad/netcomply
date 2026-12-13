@@ -18,9 +18,7 @@ from app.models.rbac import Permission, Role, RolePermission, User
 
 async def test_mcp_lifecycle_guard_blocks_concurrent_registry_deletion(migrated_db, monkeypatch):
     monkeypatch.setenv("NETCOMPLY_DATABASE_URL", migrated_db["async"])
-    monkeypatch.setenv(
-        "NETCOMPLY_SECRET_ENCRYPTION_KEY", "Zm9vYmFyZm9vYmFyZm9vYmFyZm9vYmFyZm8="
-    )
+    monkeypatch.setenv("NETCOMPLY_SECRET_ENCRYPTION_KEY", "Zm9vYmFyZm9vYmFyZm9vYmFyZm9vYmFyZm8=")
     from app.core.config import get_settings
 
     get_settings.cache_clear()

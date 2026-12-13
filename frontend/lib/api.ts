@@ -21,10 +21,11 @@ export interface UserMe {
 }
 
 export interface ChatSearchHit {
-  kind: "session";
+  kind: "session" | "message";
   id: string;
   title: string;
   href: string;
+  detail?: string;
 }
 
 export interface GlobalSearchResults {
@@ -693,7 +694,26 @@ export const api = {
     request<ChatMessageResponse>(`/api/v1/chat/sessions/${sessionId}/messages`, {
       method: "POST",
       body: JSON.stringify({ content }),
+      idempotent: true,
     }),
+  createTask: (payload: {
+    type: "OBSERVE" | "CHANGE";
+    targets: { device_ids: string[] };
+    actions: { capability: string; parameters: Record<string, unknown> }[];
+  }) =>
+    request<Task>(`/api/v1/tasks`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      idempotent: true,
+    }),
+  replanTask: (id: string) =>
+    request<Task>(`/api/v1/tasks/${id}/replan`, { method: "POST", body: JSON.stringify({}) }),
+  searchChatMessages: (q: string) =>
+    request<{
+      items: { id: string; session_id: string; session_title: string | null; role: string; content: string; created_at: string | null }[];
+    }>(`/api/v1/chat/search?q=${encodeURIComponent(q)}&limit=8`),
+  listNotifications: () =>
+    request<{ items: { id: string; kind: string; title: string; body: string | null; task_id: string | null; created_at: string }[] }>(`/api/v1/notifications`),
   listChatMessages: (sessionId: string) =>
     request<ChatMessage[]>(`/api/v1/chat/sessions/${sessionId}/messages`),
   streamChatSession,
@@ -705,10 +725,11 @@ export const api = {
   globalSearch: async (query: string): Promise<GlobalSearchResults> => {
     const q = query.trim();
     if (!q) return { devices: [], tasks: [], chats: [] };
-    const [devicesRes, tasksRes, chatsRes] = await Promise.allSettled([
+    const [devicesRes, tasksRes, chatsRes, msgRes] = await Promise.allSettled([
       api.listDevices({ search: q, limit: "8" }),
       api.listTasks({ limit: "50" }),
       api.listChatSessions({ limit: "50", offset: "0" }),
+      api.searchChatMessages(q),
     ]);
     let deviceItems: Awaited<ReturnType<typeof api.listDevices>>["items"] = [];
     if (devicesRes.status === "fulfilled") deviceItems = devicesRes.value.items;
@@ -750,7 +771,7 @@ export const api = {
               href: `/tasks/${t.id}`,
             }))
         : [];
-    const chats =
+    const chats: ChatSearchHit[] =
       chatsRes.status === "fulfilled"
         ? chatsRes.value.items
             .filter((s) => (s.title ?? "").toLowerCase().includes(q.toLowerCase()))
@@ -762,6 +783,23 @@ export const api = {
               href: `/chat?session=${s.id}`,
             }))
         : [];
+    const messageChats: ChatSearchHit[] =
+      msgRes.status === "fulfilled"
+        ? msgRes.value.items.map((m) => ({
+            kind: "message" as const,
+            id: m.id,
+            title: m.content.replaceAll("\n", " ").slice(0, 80),
+            detail: `${m.session_title ?? "Chat"} · ${m.role}`,
+            href: `/chat?session=${m.session_id}`,
+          }))
+        : [];
+    const seenSessions = new Set(chats.map((c) => c.id));
+    for (const hit of messageChats) {
+      if (chats.length >= 8) break;
+      const sessionId = hit.href.split("session=")[1];
+      if (seenSessions.has(sessionId)) continue;
+      chats.push(hit);
+    }
     return { devices, tasks, chats };
   },
   approveTask: (id: string, planVersion: number, comment?: string) =>

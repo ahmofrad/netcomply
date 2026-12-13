@@ -599,3 +599,8 @@ label.field .hint{font-weight:400;color:var(--muted);font-size:12px}
 .approval-sticky{position:sticky;bottom:0;background:var(--card);padding:10px 0 2px;border-top:1px solid var(--border);margin-top:16px}
 @media(max-width:950px){.device-filters{display:grid;grid-template-columns:1fr 1fr;gap:10px}.device-filters .field:first-child{grid-column:1/-1}}
 @media(max-width:650px){.approval-sticky .approval-actions .btn{flex:1;min-height:44px}.toast-stack{left:12px;right:12px;bottom:12px}}
+
+.notif-bell-wrap{position:relative;margin-left:auto}
+.notif-bell{background:none;border:0;cursor:pointer;font-size:1.1rem;position:relative;padding:.4rem}
+.notif-panel{position:absolute;right:0;top:2.2rem;width:22rem;max-width:90vw;z-index:50;padding:1rem}
+.notif-list{list-style:none;margin:0;padding:0;display:grid;gap:.75rem}

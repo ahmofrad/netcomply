@@ -42,7 +42,7 @@ async def test_mock_mac_lookup_passes_the_mac_as_a_capability_parameter():
 
 
 def test_real_ai_prompt_specifies_the_mac_address_parameter():
-    assert 'mac.list: mac_address, vlan, interface' in system_prompt()
+    assert "mac.list: mac_address, vlan, interface" in system_prompt()
     assert '"mac_address":"30:F6:EF:6C:A2:87"' in system_prompt()
 
 

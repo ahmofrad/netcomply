@@ -34,3 +34,8 @@ build/
 .coverage
 .coverage-report.json
 coverage.xml
+
+# Local runtime artifacts and backups (may contain secrets; never commit)
+/artifacts/
+/backend/artifacts/
+/backups/

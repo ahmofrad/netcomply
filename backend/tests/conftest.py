@@ -59,17 +59,52 @@ def postgres_url():
         yield postgres.get_connection_url()
 
 
-@pytest.fixture(scope="session")
-def migrated_db(postgres_url):
-    """Run alembic migrations against the test database (TESTING.md §15)."""
+def _worker_db_url(request, postgres_url):
+    """Per-worker database URL under pytest-xdist (Item 8).
+
+    Default (no xdist): the shared netcomply_test database, unchanged.
+    With ``-n auto`` each worker gets its own database
+    ``netcomply_test_<worker_id>``, created empty on first use. The worker
+    then runs ``alembic upgrade head`` on it, so no two workers share a
+    schema and no worker ever drops another worker's tables.
+    """
+    worker_id = os.environ.get("PYTEST_XDIST_WORKER") or getattr(
+        request.config, "worker_id", "master"
+    )
+    if worker_id == "master" or not os.environ.get("NETCOMPLY_TEST_POSTGRES_URL"):
+        return postgres_url
+    from sqlalchemy import create_engine, text
     from sqlalchemy.engine import make_url
 
     parsed = make_url(postgres_url)
+    worker_db = f"netcomply_test_{worker_id}"
+    admin_url = parsed.set(database="postgres").set(drivername="postgresql+psycopg2")
+    engine = create_engine(admin_url.render_as_string(hide_password=False))
+    try:
+        # CREATE DATABASE cannot run inside a transaction block.
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+            exists = connection.execute(
+                text("SELECT 1 FROM pg_database WHERE datname = :d"), {"d": worker_db}
+            ).scalar_one_or_none()
+            if not exists:
+                connection.execute(text(f'CREATE DATABASE "{worker_db}"'))
+    finally:
+        engine.dispose()
+    return parsed.set(database=worker_db).render_as_string(hide_password=False)
+
+
+@pytest.fixture(scope="session")
+def migrated_db(postgres_url, request):
+    """Run alembic migrations against the test database (TESTING.md §15)."""
+    from sqlalchemy.engine import make_url
+
+    parsed = make_url(_worker_db_url(request, postgres_url))
     async_url = parsed.set(drivername="postgresql+asyncpg").render_as_string(hide_password=False)
     sync_url = parsed.set(drivername="postgresql+psycopg2").render_as_string(hide_password=False)
 
     # An external database is reused between runs; reset the schema so every
-    # session starts clean. The URL is already pinned to netcomply_test above.
+    # session starts clean. Under xdist the database belongs to this worker
+    # alone, so the reset is still safe and keeps repeat runs deterministic.
     if os.environ.get("NETCOMPLY_TEST_POSTGRES_URL"):
         from sqlalchemy import create_engine, text
 

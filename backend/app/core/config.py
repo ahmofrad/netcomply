@@ -48,6 +48,12 @@ class Settings(BaseSettings):
     max_per_site_concurrency: int = 1  # write executions per site at a time
     write_plan_ttl_minutes: int = 30
     device_lock_ttl_seconds: int = 300
+    # Runtime stuck-task sweep: non-terminal tasks older than this are
+    # failed clearly instead of spinning forever (Item 3).
+    stuck_task_timeout_minutes: int = 30
+    stuck_sweep_interval_seconds: int = 60
+    # Optional webhook URL for approval notifications (Item 5). Empty = off.
+    approval_webhook_url: str = ""
 
     ssh_connect_timeout_seconds: int = 15
     ssh_command_timeout_seconds: int = 60

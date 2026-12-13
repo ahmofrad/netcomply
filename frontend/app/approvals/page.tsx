@@ -19,11 +19,17 @@ export default function ApprovalsPage() {
   const [tab, setTab] = useState<"pending" | "history">("pending");
 
   function remainingLabel(iso: string | undefined) {
-    if (!iso) return "—";
+    if (!iso) return "\u2014";
     const ms = new Date(iso).getTime() - Date.now();
     if (ms <= 0) return "Expired";
     const minutes = Math.round(ms / 60000);
     return minutes < 1 ? "Under a minute" : `${minutes} min`;
+  }
+
+  function expiringSoon(iso: string | undefined): boolean {
+    if (!iso) return false;
+    const ms = new Date(iso).getTime() - Date.now();
+    return ms > 0 && ms <= 5 * 60 * 1000;
   }
 
   const load = useCallback(async (): Promise<boolean> => {
@@ -112,7 +118,12 @@ export default function ApprovalsPage() {
                         <StatusBadge status={t.status} />
                       </td>
                       <td className="small muted">{t.created_at?.slice(0, 19).replace("T", " ")}</td>
-                      <td className="small muted">{remainingLabel(expires[t.id])}</td>
+                      <td className="small muted">
+                        {remainingLabel(expires[t.id])}
+                        {expiringSoon(expires[t.id]) && (
+                          <span className="warn-text"> — expiring soon!</span>
+                        )}
+                      </td>
                       <td>
                         <Link className="btn btn-primary" href={`/approvals/${t.id}`}>
                           Review

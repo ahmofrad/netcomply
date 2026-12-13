@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { Fragment, useEffect, useRef, useState } from "react";
 import CommandPalette from "@/components/CommandPalette";
 import McpNavMenu from "@/components/McpNavMenu";
+import NotificationBell from "@/components/NotificationBell";
 import NavIcon from "@/components/NavIcon";
 import { ToastProvider } from "@/components/Toast";
 import { api, setToken } from "@/lib/api";
@@ -229,7 +230,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           </div>
         </aside>
-        <main className="main">{children}</main>
+        <main className="main">
+          <div className="topbar"><NotificationBell /></div>
+          {children}
+        </main>
         <CommandPalette />
       </div>
     </ToastProvider>
