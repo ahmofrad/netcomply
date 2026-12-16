@@ -108,7 +108,7 @@ The first release intentionally supports a narrow platform set.
 | Vendor | Cisco |
 | Platforms | IOS / IOS-XE |
 | Primary device type | Switch |
-| Transport | SSH; NETCONF for IOS-XE (reads + interface writes, v0.3); RESTCONF reads for IOS-XE (v0.3); HTTPS for FortiGate |
+| Transport | SSH; NETCONF for IOS-XE (reads + interface writes, v0.3); RESTCONF reads for IOS-XE (v0.3); HTTPS for FortiGate and Cisco FTD (FMC REST API) |
 | Authentication | Username/password initially |
 | Inventory | Yes |
 | Natural-language chat | Yes |
@@ -125,6 +125,7 @@ The first release intentionally supports a narrow platform set.
 | AI workflow skills | Inspection, troubleshooting, planning, approved execution |
 | Automatic remediation | No (remediation tasks always require approval) |
 | FortiGate | Reads + interface/address-object writes (REST monitor API, v0.2) |
+| Cisco FTD | Reads + interface shutdown/description writes via FMC REST API (lab validation pending) |
 | NETCONF / RESTCONF | Yes for IOS-XE (NETCONF reads + interface writes, RESTCONF reads — v0.3) |
 | Topology graph | Yes (CDP/LLDP-derived) |
 

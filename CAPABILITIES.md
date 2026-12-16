@@ -736,7 +736,7 @@ workflow capabilities for a deterministic inventory import. They are not
 generic MCP write capabilities and are not generally executable by the AI: the
 AI cannot select them as actions, supply rows, choose a server, or pick tools.
 The backend enters this workflow only from the explicit chat commands
-**Import switches from NetBox** and **Confirm NetBox import**, or from the two
+**Import devices from NetBox** and **Confirm NetBox import**, or from the two
 dedicated API endpoints (API.md §9.2c). Both are OBSERVE/read, LOW risk, no
 approval, no device driver, and an empty supported-platform set.
 
@@ -757,11 +757,13 @@ an incomplete record) are called; the arguments are backend-built from the
 tool's own schema. A missing required tool, unsupported argument schema, failed
 call, or unrecognized result shape fails the preview without adding devices.
 
-**Candidate rules.** A record is a candidate only on affirmative switch evidence
-(`device_kind`/`kind` is `switch`, or the role slug/name contains `switch` or is
-`access`, `distribution`, or `core`); a hostname is never used to infer a switch.
+**Candidate rules.** A record is a candidate only on affirmative switch or
+firewall role evidence (`device_kind`/`kind` is `switch` or `firewall`, or the
+role slug/name contains `switch` or `firewall`, or is `access`, `distribution`,
+or `core`); a hostname is never used to infer a device type.
 The primary management IP is required and any CIDR prefix is stripped.
-Vendor/platform mapping is an allow-list: Cisco IOS/IOS-XE and Fortinet FortiOS
+Vendor/platform mapping is an allow-list: Cisco IOS/IOS-XE, Cisco Secure
+Firewall Threat Defense (Cisco FTD via FMC REST), and Fortinet FortiOS
 only; anything else is `unsupported`, never guessed. Within one NetBox result
 only the first record for a hostname or management IP can be `new`; a later
 record repeating either is classified `conflict`, so a duplicated NetBox entry
@@ -774,7 +776,7 @@ never yields two devices. Each candidate is classified as exactly one of:
 | `conflict` | Hostname or management IP belongs to a different existing device, or duplicates an earlier candidate in the same NetBox result | Never modified or overwritten |
 | `unsupported` | Not a supported platform, incomplete, or detail lookup failed | Not created; reason given |
 
-A preview with more than 100 switch candidates fails with an actionable error
+A preview with more than 100 device candidates fails with an actionable error
 asking the operator to narrow the NetBox inventory first.
 
 **Preview and confirmation.** A preview is a server-generated UUID owned by the
@@ -842,20 +844,20 @@ No write capability should bypass planning and verification.
 
 A capability is only usable when the target driver declares support.
 
-| Capability | Cisco IOS/IOS-XE | FortiGate (FortiOS REST, v0.2) | Junos |
-|---|---:|---:|---:|
-| device.get_facts | ✅ | ✅ | Later |
-| interface.list | ✅ | ✅ | Later |
-| interface.get | ✅ | ✅ | Later |
-| neighbor.list | ✅ | ✅ (LLDP) | Later |
-| vlan.list | ✅ | ✅ | Later |
-| interface.shutdown / no_shutdown | ✅ | ✅ | Later |
-| interface.set_description | ✅ | ✅ | Later |
-| address.create / address.delete | ❌ | ✅ (firewall address objects) | Later |
-| firewall.policy.list | ❌ | ✅ | Later |
-| firewall.policy.create / delete / set_status | ❌ | ✅ (bottom-of-list, disabled-by-default, no reordering) | Later |
-| cli.show | ✅ | ❌ (no SSH transport) | Later |
-| all other capabilities | ✅ | ❌ | Later |
+| Capability | Cisco IOS/IOS-XE | FortiGate (FortiOS REST, v0.2) | Cisco FTD (FMC REST) | Junos |
+|---|---:|---:|---:|---:|
+| device.get_facts | ✅ | ✅ | ✅ | Later |
+| interface.list | ✅ | ✅ | ✅ | Later |
+| interface.get | ✅ | ✅ | ✅ | Later |
+| neighbor.list | ✅ | ✅ (LLDP) | ❌ | Later |
+| vlan.list | ✅ | ✅ | ❌ | Later |
+| interface.shutdown / no_shutdown | ✅ | ✅ | ✅ (FMC deploy + task wait) | Later |
+| interface.set_description | ✅ | ✅ | ✅ (FMC deploy + task wait) | Later |
+| address.create / address.delete | ❌ | ✅ (firewall address objects) | ❌ | Later |
+| firewall.policy.list | ❌ | ✅ | ❌ | Later |
+| firewall.policy.create / delete / set_status | ❌ | ✅ (bottom-of-list, disabled-by-default, no reordering) | ❌ | Later |
+| cli.show | ✅ | ❌ (no SSH transport) | ❌ (FMC API only) | Later |
+| all other capabilities | ✅ | ❌ | ❌ | Later |
 
 If unsupported, the canonical capability result status `UNSUPPORTED` (STATES.md §9, error code `UNSUPPORTED_CAPABILITY`) must be returned instead of falling back to guessed behavior.
 

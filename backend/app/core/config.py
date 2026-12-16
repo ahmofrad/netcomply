@@ -95,6 +95,15 @@ class Settings(BaseSettings):
     # the database this often.
     notification_stream_poll_seconds: int = 2
 
+    # Cisco Secure Firewall Threat Defense managed by a Firewall Management
+    # Center (FMC) REST API. Empty URL = FTD driver disabled. Credentials come
+    # from the device credential profile (FMC API user).
+    ftd_fmc_url: str = ""
+    ftd_fmc_verify_tls: bool = True
+    ftd_fmc_timeout_seconds: int = 30
+    ftd_fmc_deploy_timeout_seconds: int = 1200
+    ftd_fmc_deploy_poll_seconds: int = 10
+
     ssh_connect_timeout_seconds: int = 15
     ssh_command_timeout_seconds: int = 60
 

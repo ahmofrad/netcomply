@@ -398,7 +398,13 @@ Supported:
 Vendor: Cisco
 Platforms: IOS / IOS-XE
 Device type: Switch
+
+Vendor: Cisco
+Platform: FTD (managed through a Firewall Management Center REST API)
+Device type: Firewall
 ```
+
+FortiGate (Fortinet FortiOS REST) is also supported; see CAPABILITIES.md §10.
 
 The implementation should allow later platform drivers without changing task or capability APIs.
 
@@ -790,26 +796,28 @@ Netcomply RBAC, approvals, or device control to a remote MCP server.
 
 ## NBI-001 — Deterministic NetBox inventory import (implemented)
 
-**NBI-001a — Explicit commands only.** Switches can be imported into local
-inventory from a registered NetBox MCP server. The workflow is deterministic and
-is entered only by explicit operator commands: **Import switches from NetBox**
-(preview) and **Confirm NetBox import** (confirm), or the two dedicated API
-endpoints (API.md §9.2c). The AI cannot import inventory on the user's behalf,
+**NBI-001a — Explicit commands only.** Switches and firewalls can be imported
+into local inventory from a registered NetBox MCP server. The workflow is
+deterministic and is entered only by explicit operator commands: **Import
+devices from NetBox** (preview) and **Confirm NetBox import** (confirm), or the
+two dedicated API endpoints (API.md §9.2c). The AI cannot import inventory on the user's behalf,
 cannot select the source server or tools, and cannot supply or alter device
 rows. These two commands are recognised by the backend before AI interpretation.
 
 **NBI-001b — Preview before create.** A preview reads NetBox and classifies every
-switch candidate as `new`, `existing`, `conflict`, or `unsupported` without
+device candidate as `new`, `existing`, `conflict`, or `unsupported` without
 changing inventory. A preview is owned by the requester, expires after 30
 minutes, and can be confirmed once. Confirmation applies to the requester's most
 recent unexpired preview (chat) or an exact `preview_id` (API).
 
 **NBI-001c — Evidence over guessing.** A record is a candidate only on
-affirmative switch evidence — a hostname is never used to infer a switch. Only
-supported Cisco IOS/IOS-XE and Fortinet FortiOS switches are imported; other
-vendors and platforms are listed as `unsupported`, never guessed. A primary
-management IP is required and its CIDR prefix is removed. More than 100 switch
-candidates produces an actionable error rather than a partial import.
+affirmative switch or firewall role evidence — a hostname is never used to infer
+a type. Only supported Cisco IOS/IOS-XE switches, Cisco Secure Firewall Threat
+Defense (FTD) firewalls, and Fortinet FortiOS firewalls are imported; other
+vendors and platforms are listed as `unsupported`, never guessed. A Cisco FTD
+model is never mapped to IOS-XE. A primary management IP is required and its
+CIDR prefix is removed. More than 100 candidates produces an actionable error
+rather than a partial import.
 
 **NBI-001d — Never overwrite.** Only `new` candidates are created. Existing
 devices are never updated, overwritten, or disabled by an import; a hostname or
@@ -2074,10 +2082,16 @@ Still future:
 
 ## v0.5 — Multi-vendor
 
+Implemented:
+
+- FortiGate via REST API;
+- Cisco Secure Firewall Threat Defense (FTD) via the FMC REST API (interface
+  reads, interface shutdown/no-shutdown/description writes with deployment
+  task wait; lab validation pending).
+
 Potential features:
 
 - Cisco NX-OS;
-- FortiGate via REST API;
 - Junos;
 - additional driver/plugin framework.
 

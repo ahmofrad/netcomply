@@ -1073,7 +1073,10 @@ persistence across a restart. `tests/unit/test_webhook_guard.py` covers
 webhook URL checks, allowlist, IP pinning, signatures, and streaming
 CSV/PDF output; `tests/integration/test_followups4.py` covers unsafe
 preference rejection, blocked webhook sends, the notification stream, and
-keyset-paged export.
+keyset-paged export. `tests/unit/test_ftd_driver.py` covers the Cisco FTD
+driver over the FMC REST API with MockTransport fixtures: token auth and
+refresh, device matching, facts, interface reads, interface writes with
+deployment request/task poll, failures, and timeouts.
 
 ---
 

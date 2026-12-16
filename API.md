@@ -459,7 +459,9 @@ Authorization: `device.create` at the endpoint; queueing also requires
 `mcp.invoke`, and `mcp.use`. Both endpoints share the `mcp.invoke` rate limit
 (20 requests/minute). Results are available with `task.read`.
 
-The preview task result (`result_type: "netbox_import"`, null `device_id`):
+The preview task result (`result_type: "netbox_import"`, null `device_id`).
+`total_switches` is kept for compatibility and counts all switch and firewall
+device candidates:
 
 ```json
 {

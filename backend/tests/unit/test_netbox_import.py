@@ -70,6 +70,57 @@ def test_cisco_netbox_record_maps_without_credentials():
     assert payload.tags == ["netbox-import"]
 
 
+def test_cisco_ftd_firewall_maps_to_ftd_not_iosxe():
+    payload = _mapping(
+        {
+            "id": 10688,
+            "name": "HQ-FTD-01",
+            "primary_ip4": {"address": "172.31.250.200/32"},
+            "device_type": {
+                "model": "Cisco Secure Firewall 3110 Threat Defense",
+                "display": "Cisco Secure Firewall 3110 Threat Defense",
+                "manufacturer": {"name": "Cisco"},
+            },
+            "platform": None,
+            "role": {"slug": "firewall", "name": "Firewall"},
+            "site": {"name": "HQ"},
+        }
+    )
+    assert payload.vendor == "cisco"
+    assert payload.platform == "ftd"
+    assert payload.device_type == "firewall"
+    assert payload.role == "firewall"
+    assert payload.transport.type == "https"
+    assert payload.transport.port == 443
+
+
+def test_firewall_role_is_a_candidate_but_server_is_not():
+    rows = [
+        {"name": "HQ-FTD-01", "role": {"slug": "firewall"}},
+        {"name": "HQ-FW-01", "role": "firewall"},
+        {"name": "HQ-SRV-01", "role": {"slug": "server"}},
+    ]
+    assert [r["name"] for r in normalize_candidates(rows)] == [
+        "HQ-FTD-01",
+        "HQ-FW-01",
+    ]
+
+
+def test_cisco_firewall_without_ftd_model_is_not_guessed_as_iosxe():
+    with pytest.raises(ValueError, match="Only supported"):
+        _mapping(
+            {
+                "name": "OLD-ASA-01",
+                "primary_ip4": "10.20.30.41/24",
+                "device_type": {
+                    "model": "ASA 5525-X",
+                    "manufacturer": {"name": "Cisco"},
+                },
+                "role": {"slug": "firewall"},
+            }
+        )
+
+
 def test_unknown_role_does_not_create_a_risk_classification():
     payload = _mapping(
         {
@@ -132,6 +183,7 @@ def test_intent_params_forbid_arbitrary_records_and_credentials():
 @pytest.mark.parametrize(
     "message,expected",
     [
+        ("Import devices from NetBox", True),
         ("Import switches from NetBox", True),
         ("Add NetBox switches to devices", True),
         ("Confirm NetBox import", False),

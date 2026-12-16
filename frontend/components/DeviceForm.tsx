@@ -123,9 +123,9 @@ export default function DeviceForm({
               setForm({
                 ...form,
                 platform,
-                transport: platform === "fortios" ? "https" : form.transport === "https" ? "ssh" : form.transport,
+                transport: platform === "fortios" || platform === "ftd" ? "https" : form.transport === "https" ? "ssh" : form.transport,
                 ssh_port:
-                  platform === "fortios"
+                  platform === "fortios" || platform === "ftd"
                     ? 443
                     : form.ssh_port === 443
                       ? form.transport === "netconf"
@@ -138,11 +138,12 @@ export default function DeviceForm({
             <option value="iosxe">Cisco IOS-XE</option>
             <option value="ios">Cisco IOS</option>
             <option value="fortios">FortiGate (FortiOS, REST)</option>
+            <option value="ftd">Cisco Secure Firewall (FTD, FMC REST)</option>
             <option value="fake">Fake (development)</option>
           </select>
         </label>
         <label className="field">
-          {form.platform === "fortios" ? "HTTPS port" : form.transport === "netconf" ? "NETCONF port" : form.transport === "restconf" ? "RESTCONF port" : "SSH port"}
+          {form.platform === "fortios" || form.platform === "ftd" ? "HTTPS port" : form.transport === "netconf" ? "NETCONF port" : form.transport === "restconf" ? "RESTCONF port" : "SSH port"}
           <input
             className="input"
             type="number"
@@ -158,8 +159,8 @@ export default function DeviceForm({
           Transport
           <select
             className="select"
-            value={form.platform === "fortios" ? "https" : form.transport}
-            disabled={form.platform === "fortios"}
+            value={form.platform === "fortios" || form.platform === "ftd" ? "https" : form.transport}
+            disabled={form.platform === "fortios" || form.platform === "ftd"}
             onChange={(e) => {
               const transport = e.target.value as "ssh" | "https" | "netconf" | "restconf";
               setForm({
@@ -177,7 +178,7 @@ export default function DeviceForm({
             <option value="ssh">SSH (CLI)</option>
             <option value="netconf">NETCONF (YANG, 830)</option>
             <option value="restconf">RESTCONF (YANG/JSON, 443)</option>
-            {form.platform === "fortios" && <option value="https">HTTPS (REST)</option>}
+            {(form.platform === "fortios" || form.platform === "ftd") && <option value="https">HTTPS (REST)</option>}
           </select>
         </label>
         <label className="field">

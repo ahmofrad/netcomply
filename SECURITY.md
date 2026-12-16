@@ -741,7 +741,7 @@ emit secret-free audit events; deletion is blocked by associated task history.
 
 The NetBox import is a deterministic inventory operation, not a device control
 path and not a general MCP write (CAPABILITIES.md §7b). The backend enters it
-only from the explicit chat commands **Import switches from NetBox** and
+only from the explicit chat commands **Import devices from NetBox** and
 **Confirm NetBox import** or from the two dedicated endpoints (API.md §9.2c).
 The request cannot supply device rows, hostnames, addresses, credentials,
 credential profiles, a server name, or tool names: the only accepted inputs are
@@ -889,6 +889,15 @@ redirects, and ignores proxy environment variables. With
 `timestamp + "." + body`. Blocked attempts count in
 `netcomply_notification_deliveries_blocked_total` and log
 `notification_webhook_blocked`.
+
+Cisco Secure Firewall FTD devices are managed through a shared FMC REST API
+(`NETCOMPLY_FTD_FMC_URL`). The credential profile holds the FMC API user, not
+the device login. TLS verification for FMC is on by default
+(`NETCOMPLY_FTD_FMC_VERIFY_TLS=true`); SSH host-key TOFU does not apply to the
+FMC connection. FMC access tokens stay in memory only and are never logged.
+FMC is matched to the device by hostname or management IP; zero or multiple
+matches fail and no device is changed. Interface writes set
+`forceDeploy=false` and `ignoreWarning=false` on FMC deployment requests.
 
 The notification stream (`GET /api/v1/notifications/stream`) uses the same
 login as other endpoints. EventSource cannot send headers, so it passes the

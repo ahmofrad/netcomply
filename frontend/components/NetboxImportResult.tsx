@@ -56,13 +56,13 @@ export default function NetboxImportResult({ data }: { data: Record<string, unkn
   return (
     <section className="netbox-import-result" aria-label="NetBox inventory import">
       <div className="netbox-import-heading">
-        <h3>{isConfirmation ? "NetBox inventory import result" : "Review NetBox switches"}</h3>
+        <h3>{isConfirmation ? "NetBox inventory import result" : "Review NetBox devices"}</h3>
         <span className="small muted">Inventory only · no device connections</span>
       </div>
       {isConfirmation ? (
         <>
           <p className="small">
-            Added <strong>{result.created_count ?? 0}</strong> switches. Credentials remain unassigned.
+            Added <strong>{result.created_count ?? 0}</strong> devices. Credentials remain unassigned.
             Existing inventory was not modified.
             {(result.skipped_count ?? 0) > 0 && ` ${result.skipped_count} skipped.`}
             {(result.failed_count ?? 0) > 0 && ` ${result.failed_count} failed.`}
@@ -99,8 +99,8 @@ export default function NetboxImportResult({ data }: { data: Record<string, unkn
           {(result.candidates?.length ?? 0) > 0 && (
             <div className="table-wrap netbox-import-table-wrap">
               <table className="table">
-                <caption className="sr-only">NetBox switch import review</caption>
-                <thead><tr><th>Switch</th><th>Management IP</th><th>Site</th><th>Status</th></tr></thead>
+                <caption className="sr-only">NetBox device import review</caption>
+                <thead><tr><th>Device</th><th>Management IP</th><th>Site</th><th>Status</th></tr></thead>
                 <tbody>
                   {result.candidates?.map((candidate, index) => (
                     <tr key={`${candidate.hostname}-${candidate.management_ip ?? index}`}>
@@ -115,7 +115,7 @@ export default function NetboxImportResult({ data }: { data: Record<string, unkn
             </div>
           )}
           <p className="small muted">
-            Only new, validated switches will be added. Credentials remain unassigned until you choose a profile.
+            Only new, validated devices will be added. Credentials remain unassigned until you choose a profile.
             {result.expires_at && ` Preview expires ${new Date(result.expires_at).toLocaleString()}.`}
           </p>
           <button
@@ -124,7 +124,7 @@ export default function NetboxImportResult({ data }: { data: Record<string, unkn
             onClick={confirmImport}
             disabled={busy || accepted || result.new_count === 0}
           >
-            {accepted ? "Import queued" : busy ? "Queueing import…" : `Import ${result.new_count} new switches`}
+            {accepted ? "Import queued" : busy ? "Queueing import…" : `Import ${result.new_count} new devices`}
           </button>
         </>
       )}

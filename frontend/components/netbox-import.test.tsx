@@ -387,7 +387,7 @@ describe("NetboxImportResult — review", () => {
   it("is announced as a labelled region and says it never connects to devices", () => {
     const html = renderHtml(preview() as unknown as Record<string, unknown>);
     expect(html).toContain('<section class="netbox-import-result" aria-label="NetBox inventory import">');
-    expect(html).toContain("<h3>Review NetBox switches</h3>");
+    expect(html).toContain("<h3>Review NetBox devices</h3>");
     expect(html).toContain("Inventory only · no device connections");
   });
 
@@ -412,7 +412,7 @@ describe("NetboxImportResult — review", () => {
 
   it("labels the table columns and shows every candidate in order", () => {
     const html = renderHtml(preview() as unknown as Record<string, unknown>);
-    expect(html).toContain("<thead><tr><th>Switch</th><th>Management IP</th><th>Site</th><th>Status</th></tr></thead>");
+    expect(html).toContain("<thead><tr><th>Device</th><th>Management IP</th><th>Site</th><th>Status</th></tr></thead>");
     const rows = rowsOf(html);
     expect(rows).toHaveLength(5); // header + 4 candidates
     expect(rows[1]).toContain("sw-new-01");
@@ -421,7 +421,7 @@ describe("NetboxImportResult — review", () => {
     expect(rows[4]).toContain("fw-edge-01");
   });
 
-  it("shows the server's reason next to each switch, including conflict and unsupported causes", () => {
+  it("shows the server's reason next to each device, including conflict and unsupported causes", () => {
     const rows = rowsOf(renderHtml(preview() as unknown as Record<string, unknown>));
     expect(rows[1]).toContain("Ready to import without a credential profile.");
     expect(rows[2]).toContain("Already in Netcomply; no changes made.");
@@ -429,7 +429,7 @@ describe("NetboxImportResult — review", () => {
     expect(rows[4]).toContain("Only supported Cisco IOS/IOS-XE and Fortinet FortiOS devices can be imported.");
   });
 
-  it("distinguishes existing and conflicting switches visually and textually", () => {
+  it("distinguishes existing and conflicting devices visually and textually", () => {
     const html = renderHtml(preview() as unknown as Record<string, unknown>);
     const badges = [...html.matchAll(/<span class="status (\w+)">([a-z]+)<\/span>/g)].map((m) => `${m[2]}:${m[1]}`);
     expect(badges).toEqual(["new:blue", "existing:green", "conflict:amber", "unsupported:amber"]);
@@ -449,9 +449,9 @@ describe("NetboxImportResult — review", () => {
     expect(row).toContain("—");
   });
 
-  it("states that only new switches are added, credentials stay unassigned, and when the preview expires", () => {
+  it("states that only new devices are added, credentials stay unassigned, and when the preview expires", () => {
     const text = textOf(renderHtml(preview() as unknown as Record<string, unknown>));
-    expect(text).toContain("Only new, validated switches will be added.");
+    expect(text).toContain("Only new, validated devices will be added.");
     expect(text).toContain("Credentials remain unassigned until you choose a profile.");
     expect(text).toMatch(/Preview expires .+\./);
   });
@@ -477,14 +477,14 @@ describe("NetboxImportResult — review", () => {
 });
 
 describe("NetboxImportResult — confirm control", () => {
-  it("names the number of switches the button will import", () => {
+  it("names the number of devices the button will import", () => {
     const html = renderHtml(preview({ new_count: 3 }) as unknown as Record<string, unknown>);
-    expect(html).toContain('<button class="btn btn-primary" type="button">Import 3 new switches</button>');
+    expect(html).toContain('<button class="btn btn-primary" type="button">Import 3 new devices</button>');
   });
 
   it("is disabled when there is nothing new to import", () => {
     const html = renderHtml(preview({ new_count: 0 }) as unknown as Record<string, unknown>);
-    expect(html).toContain("<button class=\"btn btn-primary\" type=\"button\" disabled=\"\">Import 0 new switches</button>");
+    expect(html).toContain("<button class=\"btn btn-primary\" type=\"button\" disabled=\"\">Import 0 new devices</button>");
   });
 
   it("does not render a confirm control at all once the import has completed", () => {
@@ -538,7 +538,7 @@ describe("NetboxImportResult — explicit confirmation", () => {
     await view.clickButton();
     const alert = container.query((el) => el.attributes.role === "alert");
     expect(alert?.textContent).toBe("TASK_STATE_CONFLICT: This NetBox import preview expired. Request a new preview.");
-    expect(view.button().textContent).toBe("Import 1 new switches");
+    expect(view.button().textContent).toBe("Import 1 new devices");
     expect(view.button().attributes.disabled).toBeUndefined();
 
     confirmNetboxImport.mockResolvedValueOnce({ id: "t-3", status: "INTERPRETING" });
@@ -565,8 +565,8 @@ describe("NetboxImportResult — completion", () => {
   it("reports the imported heading and the created count", () => {
     const html = renderHtml(completion() as unknown as Record<string, unknown>);
     expect(html).toContain("<h3>NetBox inventory import result</h3>");
-    expect(html).toContain("Added <strong>2</strong> switches.");
-    expect(html).not.toContain("Review NetBox switches");
+    expect(html).toContain("Added <strong>2</strong> devices.");
+    expect(html).not.toContain("Review NetBox devices");
   });
 
   it("shows per-row skipped and failed outcomes without hiding created devices", () => {
@@ -588,7 +588,7 @@ describe("NetboxImportResult — completion", () => {
     expect(html).toContain('href="/devices/d-111"');
   });
 
-  it("links every created switch to its device page with its management IP", () => {
+  it("links every created device to its device page with its management IP", () => {
     const html = renderHtml(completion() as unknown as Record<string, unknown>);
     expect(html).toContain('<li><a class="link" href="/devices/d-111">sw-new-01</a><span class="mono muted">192.0.2.10</span></li>');
     expect(html).toContain('<li><a class="link" href="/devices/d-222">sw-new-02</a><span class="mono muted">192.0.2.14</span></li>');
@@ -604,7 +604,7 @@ describe("NetboxImportResult — completion", () => {
 
   it("renders a sensible zero-result completion without a list", () => {
     const html = renderHtml(completion({ created_count: 0, created: [] }) as unknown as Record<string, unknown>);
-    expect(html).toContain("Added <strong>0</strong> switches.");
+    expect(html).toContain("Added <strong>0</strong> devices.");
     expect(html).not.toContain("<ul");
     expect(html).toContain("Credentials remain unassigned.");
   });
@@ -636,7 +636,7 @@ describe("TaskResultView — netbox_import result type", () => {
       })
     );
     expect(html).toContain('<section class="netbox-import-result" aria-label="NetBox inventory import">');
-    expect(html).toContain("<h3>Review NetBox switches</h3>");
+    expect(html).toContain("<h3>Review NetBox devices</h3>");
   });
 
   it("renders the created-device links for a completed import", () => {
@@ -674,6 +674,6 @@ describe("TaskResultView — netbox_import result type", () => {
     );
     expect(html).toContain("The NetBox MCP server is disabled.");
     expect(html).not.toContain("<button");
-    expect(html).not.toContain("Review NetBox switches");
+    expect(html).not.toContain("Review NetBox devices");
   });
 });

@@ -152,6 +152,26 @@ async def test_notification_stream_pushes_new_event(client):
     await stream.aclose()
 
 
+async def test_ftd_device_create_accepts_firewall_https(client):
+    resp = await client.post(
+        "/api/v1/devices",
+        json={
+            "hostname": "HQ-FTD-01",
+            "management_ip": "172.31.250.200",
+            "vendor": "cisco",
+            "platform": "ftd",
+            "device_type": "firewall",
+            "role": "firewall",
+            "transport": {"type": "https", "port": 443},
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert body["vendor"] == "cisco"
+    assert body["platform"] == "ftd"
+    assert body["device_type"] == "firewall"
+
+
 async def test_audit_export_streams_in_keyset_batches(client):
     from app.api.v1.audit import _event_batches
     from app.database.session import get_sessionmaker

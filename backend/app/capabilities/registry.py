@@ -442,7 +442,7 @@ register(
         permission="device.get_facts",
         parameters_model=GetFactsParams,
         approval_required=False,
-        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios"}),
+        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios", "ftd"}),
     )
 )
 
@@ -461,7 +461,7 @@ register(
         permission="interface.list",
         parameters_model=InterfaceListParams,
         approval_required=False,
-        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios"}),
+        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios", "ftd"}),
     )
 )
 
@@ -476,7 +476,7 @@ register(
         permission="interface.get",
         parameters_model=InterfaceGetParams,
         approval_required=False,
-        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios"}),
+        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios", "ftd"}),
     )
 )
 
@@ -731,7 +731,7 @@ register(
         permission="interface.shutdown",
         parameters_model=InterfaceShutdownParams,
         approval_required=True,
-        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios"}),
+        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios", "ftd"}),
     )
 )
 
@@ -746,7 +746,7 @@ register(
         permission="interface.no_shutdown",
         parameters_model=InterfaceNoShutdownParams,
         approval_required=True,
-        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios"}),
+        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios", "ftd"}),
     )
 )
 
@@ -761,7 +761,7 @@ register(
         permission="interface.set_description",
         parameters_model=InterfaceSetDescriptionParams,
         approval_required=True,
-        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios"}),
+        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios", "ftd"}),
     )
 )
 

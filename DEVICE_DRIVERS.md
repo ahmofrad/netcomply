@@ -744,6 +744,68 @@ not served on 17.15 — reads use the collection URIs and filter locally.
 
 ---
 
+## 25c. Cisco Secure Firewall Threat Defense Driver (FMC REST API)
+
+Cisco Secure Firewall Threat Defense (FTD) runs FTD software, not IOS-XE, so it
+has its own driver. The management path is a Firewall Management Center (FMC)
+REST API. One FMC manages many FTDs.
+
+```text
+Driver:    FtdFmcDriver (app/devices/cisco_ftd/)
+Platform:  vendor cisco, platform ftd, device type firewall, transport https
+           (registered for https only; an ssh transport has no driver)
+
+Settings:
+  NETCOMPLY_FTD_FMC_URL                    base URL of FMC (required; https://)
+  NETCOMPLY_FTD_FMC_VERIFY_TLS             true by default
+  NETCOMPLY_FTD_FMC_TIMEOUT_SECONDS        30
+  NETCOMPLY_FTD_FMC_DEPLOY_TIMEOUT_SECONDS 1200
+  NETCOMPLY_FTD_FMC_DEPLOY_POLL_SECONDS    10
+
+Credentials (credential profile):
+  username/password = FMC API user for POST /api/fmc_platform/v1/auth/generatetoken
+  The device row hostname and management IP identify the managed FTD in FMC.
+  The driver matches FMC device records by hostName/name filter, then scans
+  device records for hostname or managementIp. Zero or multiple matches fail;
+  it never guesses.
+  Tokens last 30 minutes. A 401 triggers one refreshtoken call and retry; if
+  refresh fails, the driver logs in again once with the profile credentials.
+
+Reads (normalized):
+  device.get_facts   FMC device record: hostName/name, model, serialNumber,
+                     softwareVersion
+  interface.list     FMC physicalinterfaces (expanded, paged): name, ifname,
+  interface.get      description, enabled, mode, managementOnly
+                     admin_status from enabled; oper_status is "unknown"
+                     (FMC config records have no live link state)
+                     managementOnly=true sets is_uplink=true so the existing
+                     shutdown safety matrix blocks management interfaces
+
+Writes (plan -> approval -> pre-check -> lock -> apply -> verify -> audit):
+  interface.shutdown / interface.no_shutdown
+      PUT physicalinterfaces/{id} with the full FMC object and enabled false/true
+  interface.set_description
+      PUT physicalinterfaces/{id} with the full FMC object and new description
+  After the PUT, the driver reads deployment/deployabledevices for the pending
+  change version, POSTs deployment/deploymentrequests (forceDeploy=false,
+  ignoreWarning=false) and polls job/taskstatuses until Deployed/Completed/
+  Success/Succeeded. Failed tasks or timeout raise COMMAND_REJECTED /
+  COMMAND_TIMEOUT, so verification cannot claim success. Verification re-reads
+  the interface; rollback uses the existing inverse capability.
+
+Not supported for ftd: cli.show, config.backup, device.get_config,
+neighbor.list, vlan.list, firewall policy/address capabilities.
+
+Security notes:
+- FMC credentials are read from the credential profile like other secrets.
+- TLS verification is on by default. FMC is a shared manager, so per-device
+  SSH host-key TOFU does not apply (get_host_key returns None).
+- Status: implemented against documented FMC response shapes with
+  httpx.MockTransport fixtures (tests/unit/test_ftd_driver.py).
+  NOT yet validated against a live FMC/FTD; do that before production use.
+
+---
+
 ## 26. UI Relationship
 
 The device inventory and task views represented in:

@@ -5,6 +5,7 @@ implement the contract, register here, declare supported capabilities.
 """
 
 from app.devices.base.driver import DriverRegistry, registry
+from app.devices.cisco_ftd.driver import FtdFmcDriver
 from app.devices.cisco_ios.driver import CiscoIOSDriver
 from app.devices.cisco_ios.netconf_driver import NetconfIOSXEDriver
 from app.devices.cisco_ios.restconf_driver import RestconfIOSXEDriver
@@ -22,6 +23,9 @@ registry.register("cisco", "iosxe", RestconfIOSXEDriver, transport="restconf")
 # FortiGate over the REST monitor API (DEVICE_DRIVERS.md §25).
 registry.register("fortinet", "fortios", FortiOSDriver, transport="https")
 registry.register("fortinet", "fortios", FortiOSDriver)
+
+# Cisco Secure Firewall Threat Defense managed by FMC (DEVICE_DRIVERS.md §25c).
+registry.register("cisco", "ftd", FtdFmcDriver, transport="https")
 
 # Development/test driver — enables E2E without lab hardware.
 registry.register("fake", "fake", FakeDriver)

@@ -52,8 +52,9 @@ NETBOX_IMPORT_CAPABILITY_DEFINITION = Capability(
     name=NETBOX_IMPORT_CAPABILITY,
     version="1.0",
     description=(
-        "Preview importing switches from the registered NetBox MCP server. "
-        "Use for requests to list, synchronize, or add NetBox switches to local inventory. "
+        "Preview importing devices from the registered NetBox MCP server. "
+        "Use for requests to list, synchronize, or add NetBox devices and firewalls to "
+        "local inventory. "
         "This reads NetBox only; it never connects to network devices. New devices have no "
         "credential profile until an administrator assigns one."
     ),
@@ -70,7 +71,7 @@ NETBOX_IMPORT_CONFIRM_CAPABILITY_DEFINITION = Capability(
     name=NETBOX_IMPORT_CONFIRM_CAPABILITY,
     version="1.0",
     description=(
-        "Import the new switches in a current NetBox inventory preview. "
+        "Import the new devices in a current NetBox inventory preview. "
         "Use only when the user explicitly confirms a preview. Requires its exact preview_id. "
         "Creates local inventory records only; never contacts or configures network devices."
     ),
@@ -163,6 +164,15 @@ def _switch_record(row: dict[str, Any]) -> bool:
     return "switch" in role or role in {"access", "distribution", "core"}
 
 
+def _firewall_record(row: dict[str, Any]) -> bool:
+    """Require affirmative firewall evidence; never infer it from a hostname."""
+    kind = (_text(_pick(row, "device_kind", "kind")) or "").lower()
+    if kind == "firewall":
+        return True
+    role = (_text(_pick(row, "role", "device_role")) or "").lower().replace("-", "_")
+    return "firewall" in role
+
+
 def _mapping(row: dict[str, Any]) -> DeviceCreate:
     """Strict allow-listed mapping: unknown vendors/platforms are not guessed."""
     name = _text(_pick(row, "name", "hostname"))
@@ -178,23 +188,41 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
         manufacturer = (_text(row["device_type"].get("manufacturer")) or "").lower()
     platform = (_text(row.get("platform")) or "").lower().replace(" ", "").replace("-", "")
     search = " ".join((manufacturer, platform, device_type.lower(), (model or "").lower()))
+    is_firewall = _firewall_record(row)
     vendor: Literal["cisco", "fortinet", "fake"]
-    if any(term in search for term in ("fortinet", "fortigate", "fortios")):
+    if any(term in search for term in ("secure firewall", "threat defense")) or platform in {
+        "ftd",
+        "ftdv",
+        "firepower",
+    }:
+        # Cisco Secure Firewall Threat Defense runs FTD software, not IOS-XE;
+        # never map it to the cisco/iosxe driver.
+        vendor, normalized_platform = "cisco", "ftd"
+    elif any(term in search for term in ("fortinet", "fortigate", "fortios")):
         vendor, normalized_platform = "fortinet", "fortios"
     elif any(term in search for term in ("cisco", "iosxe", "ios_xe", "catalyst")):
+        if is_firewall:
+            raise ValueError(
+                "Only supported Cisco IOS/IOS-XE switches, Cisco Secure Firewall (FTD), "
+                "and Fortinet FortiOS firewalls can be imported."
+            )
         vendor = "cisco"
         normalized_platform = (
             "ios" if platform in {"ios", "ciscoios"} or "ciscoios" in search else "iosxe"
         )
     else:
         raise ValueError(
-            "Only supported Cisco IOS/IOS-XE and Fortinet FortiOS devices can be imported."
+            "Only supported Cisco IOS/IOS-XE switches, Cisco Secure Firewall (FTD), "
+            "and Fortinet FortiOS firewalls can be imported."
         )
+    device_type_out: Literal["switch", "firewall"] = (
+        "firewall" if is_firewall or normalized_platform in {"fortios", "ftd"} else "switch"
+    )
     source_role = _text(_pick(row, "role", "device_role"), limit=32)
     normalized_role = (source_role or "").lower().replace("-", "_").replace(" ", "_")
     role_aliases = {"dist": "distribution", "distribution_switch": "distribution"}
     role: str | None = role_aliases.get(normalized_role, normalized_role)
-    if role not in {"access", "core", "distribution", "edge", "out_of_band"}:
+    if role not in {"access", "core", "distribution", "edge", "firewall", "out_of_band"}:
         role = None
     site = _text(row.get("site"), limit=64)
     return DeviceCreate(
@@ -202,13 +230,13 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
         management_ip=ip,
         vendor=vendor,
         platform=normalized_platform,
-        device_type="switch",
+        device_type=device_type_out,
         role=role,
         site=SiteRef(name=site, create=True) if site else None,
         location=_text(_pick(row, "location", "rack"), limit=256),
         tags=["netbox-import"],
         transport=TransportSpec(type="https", port=443)
-        if vendor == "fortinet"
+        if normalized_platform in {"fortios", "ftd"}
         else TransportSpec(type="ssh", port=22),
         credential_profile_id=None,
         enabled=True,
@@ -221,10 +249,11 @@ def _source_id(row: dict[str, Any], fallback: str) -> str:
 
 
 def normalize_candidates(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Return switch records with enough evidence to attempt strict mapping."""
+    """Return device records (switches and firewalls) with enough evidence to attempt
+    strict mapping."""
     selected: list[dict[str, Any]] = []
     for row in rows:
-        if _switch_record(row) and _text(_pick(row, "name", "hostname")):
+        if (_switch_record(row) or _firewall_record(row)) and _text(_pick(row, "name", "hostname")):
             selected.append(row)
     return selected
 
@@ -256,7 +285,7 @@ async def preview_inventory(session: AsyncSession, actor) -> dict[str, Any]:
     await _audit_mcp_read(session, actor, server.id, list_tool.name, result["success"])
     if not result["success"]:
         raise ValidationFailedError(
-            "NetBox did not return a switch inventory. No devices were added."
+            "NetBox did not return a device inventory. No devices were added."
         )
     structured = (result.get("data") or {}).get("structured")
     rows = _device_rows(structured)
@@ -267,7 +296,7 @@ async def preview_inventory(session: AsyncSession, actor) -> dict[str, Any]:
     candidates = normalize_candidates(rows)
     if len(candidates) > IMPORT_MAX_CANDIDATES:
         raise ValidationFailedError(
-            f"The preview has more than {IMPORT_MAX_CANDIDATES} switches; "
+            f"The preview has more than {IMPORT_MAX_CANDIDATES} devices; "
             "narrow the NetBox inventory first."
         )
     existing = list((await session.execute(select(Device))).scalars().all())
@@ -297,7 +326,7 @@ async def preview_inventory(session: AsyncSession, actor) -> dict[str, Any]:
                 detail_row = detail_rows[0]
                 detail_name = _text(_pick(detail_row, "name", "hostname"))
                 if detail_name is None or detail_name.casefold() != name.casefold():
-                    raise ValueError("NetBox details did not match the requested switch.")
+                    raise ValueError("NetBox details did not match the requested device.")
                 row = {
                     **row,
                     **{key: value for key, value in detail_row.items() if value is not None},
@@ -433,16 +462,16 @@ def public_preview(preview: dict[str, Any]) -> dict[str, Any]:
 def import_summary(preview: dict[str, Any], *, confirmed: bool = False) -> str:
     if confirmed:
         return (
-            f"Imported {preview.get('created_count', 0)} switches from NetBox; "
+            f"Imported {preview.get('created_count', 0)} devices from NetBox; "
             f"{preview.get('skipped_count', 0)} skipped, {preview.get('failed_count', 0)} failed. "
             "No credentials were assigned and no device connections were attempted. "
             "Existing devices and skipped records were not modified. "
             "Review the result for per-row outcomes."
         )
     return (
-        f"NetBox preview: {preview['new_count']} new switches, "
+        f"NetBox preview: {preview['new_count']} new devices, "
         f"{preview['existing_count']} existing, {preview['conflict_count']} conflicts, "
         f"{preview['unsupported_count']} unsupported. No devices have been added yet.\n\n"
-        "Review the result, then reply **Confirm NetBox import** to add only the new switches. "
+        "Review the result, then reply **Confirm NetBox import** to add only the new devices. "
         "Credentials will remain unassigned."
     )

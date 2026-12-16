@@ -16,12 +16,13 @@ export default function AddDevicePage() {
     setError(null);
     try {
       const isFortios = values.platform === "fortios";
+      const isFirewall = isFortios || values.platform === "ftd";
       const device = await api.createDevice({
         hostname: values.hostname,
         management_ip: values.management_ip,
         vendor: values.platform === "fake" ? "fake" : isFortios ? "fortinet" : "cisco",
         platform: values.platform,
-        device_type: isFortios ? "firewall" : "switch",
+        device_type: isFirewall ? "firewall" : "switch",
         role: values.role || null,
         site: values.site ? { name: values.site, create: values.site_create } : null,
         tags: values.tags ? values.tags.split(",").map((t) => t.trim()).filter(Boolean) : [],
@@ -46,7 +47,7 @@ export default function AddDevicePage() {
       <div className="topbar mt-4">
         <div className="title">
           <h1>Add Device</h1>
-          <p>Register a Cisco IOS / IOS-XE switch or a FortiGate firewall for management.</p>
+          <p>Register a Cisco IOS / IOS-XE switch, a Cisco Secure Firewall (FTD), or a FortiGate firewall for management.</p>
         </div>
       </div>
       <div className="card panel wide">

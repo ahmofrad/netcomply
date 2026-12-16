@@ -153,7 +153,7 @@ class TaskService:
                 if import_request is None:
                     raise ValidationFailedError(
                         "No current NetBox import preview was found. "
-                        "Ask to import switches from NetBox first."
+                        "Ask to import devices from NetBox first."
                     )
             from app.inventory.netbox_import_tasks import create_netbox_import_task
 
