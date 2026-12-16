@@ -173,7 +173,13 @@ async def authorized_tools(
     # Explicitly check the separate menu/use permission too; invocation and
     # administrative discovery remain independent role grants.
     current.require("mcp.use")
-    _, tools = await McpIntegrationService(session).authorized_descriptors(current, server_id)
+    _, discovered = await McpIntegrationService(session).authorized_descriptors(current, server_id)
+    # The MCP SDK stub types this list as non-iterable; it is a normal list.
+    from typing import cast
+
+    from app.integrations.mcp_client import ExternalTool
+
+    tools = cast("list[ExternalTool]", discovered)
     return {
         "items": [{**tool.model_dump(), "allowlisted": True} for tool in tools],
         "discovered_total": len(tools),

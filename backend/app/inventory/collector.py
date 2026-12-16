@@ -150,6 +150,8 @@ class StateCollector:
             )
             for state in states:
                 device = await self.session.get(Device, state.device_id)
+                if device is None:
+                    continue
                 await self._fail_stage(device, state, error)
         await self.session.commit()
 
@@ -202,11 +204,12 @@ class StateCollector:
                     code=ErrorCode.COLLECTION_ALREADY_RUNNING,
                     http_status=409,
                 )
+            lease_owner = lease.owner
 
             async def heartbeat() -> None:
                 async with get_sessionmaker()() as heartbeat_session:
                     await CollectionService(heartbeat_session, get_runner()).heartbeat(
-                        run.id, owner=lease.owner
+                        run.id, owner=lease_owner
                     )
 
         for device in devices:
@@ -214,7 +217,7 @@ class StateCollector:
                 if run_id is not None:
                     await heartbeat()
                 partial = await self._collect_device(
-                    device, run, sweep_owner=lease.owner if run_id is not None else None
+                    device, run, sweep_owner=lease_owner if run_id is not None else None
                 )
                 if partial:
                     run.devices_partial += 1
@@ -248,11 +251,11 @@ class StateCollector:
                     error=redact_text(str(exc))[:200],
                 )
             if run_id is not None:
-                await self._assert_sweep_owner(run, owner=lease.owner)
+                await self._assert_sweep_owner(run, owner=lease_owner)
             await self.session.commit()  # persist per-device progress
 
         if run_id is not None:
-            await self._assert_sweep_owner(run, owner=lease.owner)
+            await self._assert_sweep_owner(run, owner=lease_owner)
         run.finished_at = datetime.now(UTC)
         await AuditService(self.session).record(
             AuditEventType.COLLECTION_COMPLETED,
@@ -267,7 +270,7 @@ class StateCollector:
         )
         await self.session.commit()
         if run_id is not None:
-            await self._assert_sweep_owner(run, owner=lease.owner)
+            await self._assert_sweep_owner(run, owner=lease_owner)
         log.info(
             "collection_run_complete",
             run_id=str(run.id),
@@ -280,7 +283,7 @@ class StateCollector:
         # Revalidation also keeps long policy evaluation from reviving a run
         # whose lease was recovered while it was evaluating.
         if run_id is not None:
-            await self._assert_sweep_owner(run, owner=lease.owner)
+            await self._assert_sweep_owner(run, owner=lease_owner)
         await self._evaluate_policies()
         return run
 

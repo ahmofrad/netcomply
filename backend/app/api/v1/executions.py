@@ -84,7 +84,12 @@ async def rollback_task(
 
     service = TaskService(session, get_runner())
     task = await service.create_rollback_task(task_id, current)
-    return {"task_id": str(task.id), "status": task.status}
+    return {
+        "id": str(task.id),
+        "task_id": str(task.id),
+        "status": task.status,
+        "rollback_of": str(task_id),
+    }
 
 
 @router.post("/tasks/{task_id}/retry", status_code=202, response_model=ExecutionOut)

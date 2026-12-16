@@ -48,14 +48,16 @@ export default function ApprovalDetailPage({ params }: { params: Promise<{ id: s
     setError(null);
     try {
       const fn = action === "approve" ? api.approveTask : api.rejectTask;
-      await fn(taskId, plan.version, comment || undefined);
+      const result = await fn(taskId, plan.version, comment || undefined);
       setDecision(action);
       const t = await api.getTask(taskId);
       setTask(t);
+      const delegated = Boolean(result?.delegated_from_user_id);
       push(
-        action === "approve"
+        (action === "approve"
           ? "Plan approved. Execute it when ready."
-          : "Plan rejected. No change was made."
+          : "Plan rejected. No change was made.") +
+          (delegated ? " Recorded as a delegated decision." : "")
       );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Action failed");

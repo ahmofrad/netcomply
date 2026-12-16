@@ -44,6 +44,13 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     permission: "task.read",
   },
   {
+    href: "/settings/approvals",
+    label: "Approvals",
+    title: "Approval Delegation",
+    subtitle: "Name a backup approver for a date range. Delegates can act only while the window is open.",
+    permission: "task.read",
+  },
+  {
     href: "/settings/identity",
     label: "Identity",
     title: "Identity (LDAP)",

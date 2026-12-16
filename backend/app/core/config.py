@@ -55,6 +55,37 @@ class Settings(BaseSettings):
     # Optional webhook URL for approval notifications (Item 5). Empty = off.
     approval_webhook_url: str = ""
 
+    # Email delivery for approval notifications (Item 3). Empty host = off.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""  # never logged
+    smtp_from: str = "netcomply@localhost"
+    smtp_starttls: bool = True
+    smtp_timeout_seconds: int = 10
+
+    # Monitoring (Item 7). When metrics_token is set, GET /api/metrics needs
+    # the X-Metrics-Token header; otherwise it needs an admin login.
+    metrics_token: str = ""
+    stuck_task_alert_threshold: int = 5
+    # Metrics counters are saved to metric_snapshots every interval seconds
+    # and restored on startup so totals survive a restart (Item 10).
+    metrics_persist_interval_seconds: int = 30
+    # Burst alerts (Item 9): log an error when the count in the window hits
+    # the threshold.
+    login_failure_alert_threshold: int = 10
+    login_failure_window_seconds: int = 300
+    sweep_error_alert_threshold: int = 3
+
+    # Delivery retry queue (Item 5).
+    notification_max_attempts: int = 5
+    notification_retry_interval_seconds: int = 30
+    notification_retry_base_seconds: int = 60
+
+    # Audit retention (Item 6). 0 keeps audit events forever.
+    audit_retention_days: int = 365
+    retention_sweep_interval_seconds: int = 3600
+
     ssh_connect_timeout_seconds: int = 15
     ssh_command_timeout_seconds: int = 60
 

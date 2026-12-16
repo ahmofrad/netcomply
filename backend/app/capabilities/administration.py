@@ -79,7 +79,7 @@ class CapabilityAdministration:
         self.session = session
         self.audit = AuditService(session)
 
-    async def list(self) -> list[dict[str, Any]]:
+    async def list_capabilities(self) -> list[dict[str, Any]]:
         result = await self.session.execute(select(CapabilityMetadataOverride))
         overrides = {item.capability_name: item for item in result.scalars().all()}
         return [
@@ -99,7 +99,7 @@ class CapabilityAdministration:
         self,
         name: str,
         *,
-        actor_id: uuid.UUID,
+        actor_id: uuid.UUID | None,
         description: str | None,
         risk: RiskLevel | None,
         expected_updated_at: datetime | None,
@@ -185,7 +185,7 @@ class CapabilityAdministration:
         )
         return serialize(capability, override)
 
-    async def restore_defaults(self, *, actor_id: uuid.UUID) -> list[dict[str, Any]]:
+    async def restore_defaults(self, *, actor_id: uuid.UUID | None) -> list[dict[str, Any]]:
         await self._lock()
         result = await self.session.execute(
             delete(CapabilityMetadataOverride).returning(CapabilityMetadataOverride.capability_name)

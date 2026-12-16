@@ -11,19 +11,19 @@ from __future__ import annotations
 import ipaddress
 import re
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas import DeviceCreate
+from app.api.schemas import DeviceCreate, SiteRef, TransportSpec
 from app.audit.service import AuditService
 from app.capabilities.registry import Capability
 from app.core.enums import AuditEventType, RiskLevel
 from app.core.errors import ErrorCode, NetcomplyError, ValidationFailedError
-from app.integrations.mcp_client import invoke_tool
+from app.integrations.mcp_client import ExternalTool, invoke_tool
 from app.integrations.mcp_service import McpIntegrationService
 from app.models.inventory import Device
 
@@ -178,6 +178,7 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
         manufacturer = (_text(row["device_type"].get("manufacturer")) or "").lower()
     platform = (_text(row.get("platform")) or "").lower().replace(" ", "").replace("-", "")
     search = " ".join((manufacturer, platform, device_type.lower(), (model or "").lower()))
+    vendor: Literal["cisco", "fortinet", "fake"]
     if any(term in search for term in ("fortinet", "fortigate", "fortios")):
         vendor, normalized_platform = "fortinet", "fortios"
     elif any(term in search for term in ("cisco", "iosxe", "ios_xe", "catalyst")):
@@ -192,7 +193,7 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
     source_role = _text(_pick(row, "role", "device_role"), limit=32)
     normalized_role = (source_role or "").lower().replace("-", "_").replace(" ", "_")
     role_aliases = {"dist": "distribution", "distribution_switch": "distribution"}
-    role = role_aliases.get(normalized_role, normalized_role)
+    role: str | None = role_aliases.get(normalized_role, normalized_role)
     if role not in {"access", "core", "distribution", "edge", "out_of_band"}:
         role = None
     site = _text(row.get("site"), limit=64)
@@ -203,12 +204,12 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
         platform=normalized_platform,
         device_type="switch",
         role=role,
-        site={"name": site, "create": True} if site else None,
+        site=SiteRef(name=site, create=True) if site else None,
         location=_text(_pick(row, "location", "rack"), limit=256),
         tags=["netbox-import"],
-        transport={"type": "https", "port": 443}
+        transport=TransportSpec(type="https", port=443)
         if vendor == "fortinet"
-        else {"type": "ssh", "port": 22},
+        else TransportSpec(type="ssh", port=22),
         credential_profile_id=None,
         enabled=True,
     )
@@ -240,7 +241,9 @@ async def preview_inventory(session: AsyncSession, actor) -> dict[str, Any]:
             code=ErrorCode.MCP_SERVER_DISABLED,
             http_status=409,
         )
-    _, tools = await integrations.authorized_descriptors(actor, server.id)
+    _, discovered_tools = await integrations.authorized_descriptors(actor, server.id)
+    # The MCP SDK stub types this list as non-iterable; it is a normal list.
+    tools = cast("list[ExternalTool]", discovered_tools)
     descriptors = {tool.name: tool for tool in tools}
     list_tool = descriptors.get("netbox_device_by_role")
     detail_tool = descriptors.get("netbox_device_full")
@@ -324,7 +327,7 @@ async def preview_inventory(session: AsyncSession, actor) -> dict[str, Any]:
                     status, reason = "new", "Ready to import without a credential profile."
                     batch_by_name[payload.hostname.casefold()] = source_id
                     batch_by_ip[ip] = source_id
-            item = {
+            item: dict[str, Any] = {
                 "source_id": source_id,
                 "hostname": payload.hostname,
                 "management_ip": ip,

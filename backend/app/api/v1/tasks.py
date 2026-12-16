@@ -129,21 +129,20 @@ async def get_task(
 ):
     service = TaskService(session, get_runner())
     task = await service.get(task_id)
+    targets: list[dict] = []
+    for target in task.targets:
+        entry: dict = {
+            "device_id": str(target.device_id) if target.device_id else None,
+            "status": target.status,
+        }
+        selector = target.selector_metadata or {}
+        if selector.get("target_type") == "mcp_server":
+            entry.update(selector)
+        targets.append(entry)
     return TaskDetailOut(
         **_serialize_task(task).model_dump(),
         intent=task.intent_json,
-        targets=[
-            {
-                "device_id": str(t.device_id) if t.device_id else None,
-                "status": t.status,
-                **(
-                    t.selector_metadata
-                    if (t.selector_metadata or {}).get("target_type") == "mcp_server"
-                    else {}
-                ),
-            }
-            for t in task.targets
-        ],
+        targets=targets,
     )
 
 

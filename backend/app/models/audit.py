@@ -22,6 +22,8 @@ class AuditEvent(UUIDPrimaryKeyMixin, Base):
         Index("ix_audit_events_task", "task_id"),
         Index("ix_audit_events_device", "device_id"),
         Index("ix_audit_events_created_at", "created_at"),
+        # Item 12: a task's audit trail is read in created_at order.
+        Index("ix_audit_events_task_created_at", "task_id", "created_at"),
     )
 
     event_type: Mapped[str] = mapped_column(String(64), nullable=False)

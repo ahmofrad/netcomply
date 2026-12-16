@@ -174,7 +174,12 @@ export default function ApprovalsPage() {
                           {a.decision === "APPROVED" ? "Approved" : statusLabel(a.decision)}
                         </span>
                       </td>
-                      <td>{a.approver ?? "—"}</td>
+                      <td>
+                        {a.approver ?? "—"}
+                        {a.delegated_from && (
+                          <span className="small muted"> for {a.delegated_from}</span>
+                        )}
+                      </td>
                       <td className="small">{a.comment ?? ""}</td>
                     </tr>
                   ))}

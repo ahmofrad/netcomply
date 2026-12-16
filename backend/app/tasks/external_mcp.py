@@ -39,12 +39,19 @@ async def create_external_task(
             http_status=403,
         )
     actor.require("mcp.invoke")
+    actor_id = actor.id
+    if actor_id is None:
+        raise NetcomplyError(
+            "An authenticated user is required for external MCP tools.",
+            code=ErrorCode.PERMISSION_DENIED,
+            http_status=403,
+        )
     service = McpIntegrationService(session)
     if schema_hash is None:
         # Explicit operator requests bind to the schema discovered for this
         # request. The shared pipeline re-resolves it before execution.
         server = await service.require_access(actor, server_id)
-        if not await service.preference_enabled(actor.id, server_id):
+        if not await service.preference_enabled(actor_id, server_id):
             raise NetcomplyError(
                 "You disabled this MCP server in your personal MCP menu.",
                 code=ErrorCode.MCP_SERVER_DISABLED,
@@ -221,7 +228,7 @@ def _fit_remote_value(value: Any, limit: int) -> tuple[Any, bool]:
     if _remote_json_size(value) <= limit:
         return value, False
     if isinstance(value, dict):
-        output = {}
+        output: dict[str, Any] = {}
         for key, item in value.items():
             overhead = _remote_json_size({**output, key: None}) - 4
             fitted, changed = _fit_remote_value(item, max(0, limit - overhead))
@@ -231,15 +238,15 @@ def _fit_remote_value(value: Any, limit: int) -> tuple[Any, bool]:
             output[key] = fitted
         return output, True
     if isinstance(value, list):
-        output = []
+        items: list[Any] = []
         for item in value:
-            overhead = _remote_json_size([*output, None]) - 4
+            overhead = _remote_json_size([*items, None]) - 4
             fitted, changed = _fit_remote_value(item, max(0, limit - overhead))
-            candidate = [*output, fitted]
-            if changed or _remote_json_size(candidate) > limit:
+            candidate_list = [*items, fitted]
+            if changed or _remote_json_size(candidate_list) > limit:
                 break
-            output.append(fitted)
-        return output, True
+            items.append(fitted)
+        return items, True
     if isinstance(value, str):
         return _fit_remote_text(value, limit), True
     return "[TRUNCATED]", True

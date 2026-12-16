@@ -343,6 +343,17 @@ firewall.policy.delete
 
 Even if not implemented in v0.1, the approval data model should not assume one approval forever.
 
+### 7a. Approval delegation (v0.5)
+
+An approver may name a backup approver for a date range. During that window
+the delegate may approve or reject plans on the delegator's behalf. The
+window is enforced server-side on every request. The delegator must still
+hold `task.approve` and be enabled. The approval row stores
+`delegated_from_user_id`, and the audit event records `delegated_from`, so
+the trail shows both the actor and the approver they covered. Delegates also
+receive approver notifications while the window is active. Revoking the
+delegation removes the right at once.
+
 ---
 
 ## 8. Credential Management
@@ -844,6 +855,33 @@ X-Content-Type-Options
 Referrer-Policy
 Strict-Transport-Security
 ```
+
+---
+
+### 18a. Notification delivery and monitoring endpoints
+
+Outbound email uses SMTP with optional STARTTLS. The SMTP password is read
+from `NETCOMPLY_SMTP_PASSWORD` and is never logged, returned, or sent to the
+AI provider. Per-user webhook URLs must use `http://` or `https://`; a
+webhook receives only the notification title, body, kind, and task id, never
+device output or secrets.
+
+`GET /api/metrics` returns counters and gauges. When
+`NETCOMPLY_METRICS_TOKEN` is set, the caller must send the `X-Metrics-Token`
+header; otherwise an authenticated admin (`user.manage`) is required.
+Counters are saved to `metric_snapshots` and restored at startup. The
+snapshot holds only metric names and numbers, never user data.
+
+Repeated login failures log `alert_login_failure_burst` (count only, no
+password) at error level; repeated stuck-task sweep errors log
+`alert_sweep_errors`. Notification delivery sends only the notification
+title, body, kind, and task id, and queued payloads are stored in the
+database without secrets.
+
+Audit export requires `audit.read` and redacts metadata before writing CSV
+or PDF. Audit retention deletes rows older than
+`NETCOMPLY_AUDIT_RETENTION_DAYS` (default 365); normal application flows
+still never update audit rows.
 
 ---
 

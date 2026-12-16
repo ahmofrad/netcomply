@@ -821,6 +821,16 @@ Future batch test:
 
 Read-only interface collection should remain responsive and bounded.
 
+Implemented (v0.5): `tests/integration/test_scale.py` seeds 1500 tasks and 800
+chat messages, checks page slicing and full-text search, and enforces a loose
+3 second bound. For a manual measurement on a dev database:
+
+```bash
+python scripts/seed_scale.py --tasks 5000 --messages 5000
+curl -o /dev/null -s -w '%{time_total}\n' -H "Authorization: Bearer $TOKEN" \
+  'http://localhost:8000/api/v1/tasks?limit=50'
+```
+
 ## 30a. MCP, collection evidence, and AI workflow contracts
 
 Automated tests use only fake drivers and isolated PostgreSQL. The official MCP
@@ -1029,6 +1039,13 @@ e2e-optional
 
 Network-lab tests should run only in dedicated environments.
 
+Implemented pull-request gates (v0.5): `backend-integration-pr` runs the full
+suite in parallel (`pytest tests -q -n 4 --dist loadfile`). The `e2e` job runs
+on pull requests too, with the critical-path smoke spec
+(`tests/e2e/release-gate.spec.ts`); `main` runs every browser spec. Dependency
+updates arrive as weekly Dependabot pull requests (`.github/dependabot.yml`),
+so each update is checked by the same pipeline.
+
 ---
 
 # 35. Python Quality Gates
@@ -1044,6 +1061,15 @@ bandit or equivalent
 ```
 
 Exact tools may evolve, but CI must enforce consistency.
+
+Tool versions are pinned in `backend/pyproject.toml` (`ruff==0.17.7`,
+`mypy==1.13.0`, `bandit==1.9.4`) so the local container, developer machines,
+and CI run the same checks.
+
+Follow-up coverage (v0.5): `tests/unit/test_alerts_export.py` covers alert
+thresholds and CSV/PDF export format; `tests/integration/test_followups3.py`
+covers delivery retries, audit export, retention purge, and metric
+persistence across a restart.
 
 ---
 

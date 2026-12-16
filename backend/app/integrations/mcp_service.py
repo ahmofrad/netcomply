@@ -132,7 +132,7 @@ class McpIntegrationService:
     async def list_for_user(self, actor) -> list[dict[str, Any]]:
         manager = self.is_manager(actor)
         result: list[dict[str, Any]] = []
-        servers = await self.list()
+        servers = await self.list_servers()
         authorized_ids = (
             await self.any_group_access(actor.id, [server.id for server in servers])
             if not manager and actor.id is not None
@@ -166,7 +166,7 @@ class McpIntegrationService:
     async def by_name_for_user(self, name: str, actor) -> McpServer:
         return await self.require_access(actor, (await self.by_name(name)).id)
 
-    async def list(self) -> list[McpServer]:
+    async def list_servers(self) -> list[McpServer]:
         return list(
             (await self.session.execute(select(McpServer).order_by(McpServer.name))).scalars()
         )
@@ -350,7 +350,7 @@ class McpIntegrationService:
     async def all_allowed(self, user_id: uuid.UUID) -> list[dict[str, Any]]:
         """Only enabled, group-granted, personally enabled tools enter AI."""
         tools: list[dict[str, Any]] = []
-        servers = await self.list()
+        servers = await self.list_servers()
         preferences = await self.preference_map(user_id)
         authorized_ids = await self.any_group_access(user_id, [server.id for server in servers])
         for server in servers:

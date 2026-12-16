@@ -280,10 +280,11 @@ async def _fail_import(
 ) -> Task | None:
     task_id, target_id = task.id, target.id
     await session.rollback()
-    task = await session.get(Task, task_id)
-    target = await session.get(TaskTarget, target_id)
-    if task is None or target is None:
+    fresh_task = await session.get(Task, task_id)
+    fresh_target = await session.get(TaskTarget, target_id)
+    if fresh_task is None or fresh_target is None:
         return None
+    task, target = fresh_task, fresh_target
     task.status = TaskStatus.FAILED.value
     task.error_code = code
     task.error_message = message
@@ -340,8 +341,9 @@ async def _confirm_preview(
         update(NetboxImportPreview)
         .where(NetboxImportPreview.id == preview_id, NetboxImportPreview.consumed_at.is_(None))
         .values(consumed_at=now)
+        .returning(NetboxImportPreview.id)
     )
-    if claimed.rowcount != 1:
+    if claimed.scalar_one_or_none() is None:
         await session.rollback()
         raise NetcomplyError(
             "This NetBox import preview was already used.",

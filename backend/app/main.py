@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1 import (
     approvals,
@@ -17,6 +18,7 @@ from app.api.v1 import (
     chat,
     collection,
     credentials,
+    delegations,
     devices,
     executions,
     identity,
@@ -32,6 +34,7 @@ from app.core.config import get_settings
 from app.core.context import RequestIdMiddleware, get_request_id
 from app.core.errors import ErrorCode, NetcomplyError
 from app.core.logging import configure_logging, get_logger
+from app.database.session import get_db
 from app.execution.runner import get_runner
 
 log = get_logger(__name__)
@@ -134,6 +137,7 @@ def create_app() -> FastAPI:
     app.include_router(capabilities.router, prefix="/api/v1")
     app.include_router(topology.router, prefix="/api/v1")
     app.include_router(notifications.router, prefix="/api/v1")
+    app.include_router(delegations.router, prefix="/api/v1")
     app.include_router(identity.router, prefix="/api/v1")
 
     from app.mcp.server import mount_mcp
@@ -142,7 +146,41 @@ def create_app() -> FastAPI:
 
     @app.get("/api/health")
     async def health() -> dict:
-        return {"status": "ok", "environment": settings.environment}
+        return {
+            "status": "ok",
+            "environment": settings.environment,
+            "worker": get_runner().health_snapshot(),
+        }
+
+    @app.get("/api/metrics")
+    async def metrics(request: Request, session: AsyncSession = Depends(get_db)):
+        """Prometheus text metrics (Item 7).
+
+        With NETCOMPLY_METRICS_TOKEN set, the X-Metrics-Token header grants
+        access. Otherwise an authenticated admin (user.manage) is required.
+        """
+        import secrets
+
+        from fastapi.responses import PlainTextResponse
+
+        from app.core.metrics import render_prometheus
+
+        if settings.metrics_token:
+            supplied = request.headers.get("X-Metrics-Token", "")
+            if not secrets.compare_digest(supplied, settings.metrics_token):
+                raise NetcomplyError(
+                    "Invalid metrics token.",
+                    code=ErrorCode.PERMISSION_DENIED,
+                    http_status=403,
+                )
+        else:
+            from app.core.auth import get_current_user
+
+            current = await get_current_user(request, session)
+            current.require("user.manage")
+        return PlainTextResponse(
+            render_prometheus(), media_type="text/plain; version=0.0.4; charset=utf-8"
+        )
 
     return app
 

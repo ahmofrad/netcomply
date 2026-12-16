@@ -208,9 +208,32 @@ class TaskRunner:
         self._collection_queue: asyncio.Queue[uuid.UUID] | None = None
         self._collection_worker: asyncio.Task | None = None
         self._sweep_task: asyncio.Task | None = None
+        # Monitoring snapshot (Item 7).
+        self._last_sweep_at: datetime | None = None
+        self._last_sweep_error: str | None = None
+        self._started = False
+        # Background loops for delivery retries, audit retention, metrics.
+        self._delivery_task: asyncio.Task | None = None
+        self._retention_task: asyncio.Task | None = None
+        self._metrics_task: asyncio.Task | None = None
+
+    def health_snapshot(self) -> dict:
+        """Worker state for /api/health and /api/metrics (Item 7)."""
+        from app.core.metrics import set_gauge
+
+        queue_depth = self._queue.qsize() if self._queue is not None else 0
+        set_gauge("netcomply_worker_queue_depth", float(queue_depth))
+        return {
+            "started": self._started,
+            "worker_count": len(self._workers),
+            "queue_depth": queue_depth,
+            "last_sweep_at": self._last_sweep_at.isoformat() if self._last_sweep_at else None,
+            "last_sweep_error": self._last_sweep_error,
+        }
 
     async def start(self) -> None:
         self._sessionmaker = get_sessionmaker()
+        self._started = True
         self._queue = asyncio.Queue()
         self._collection_queue = asyncio.Queue()
         self._device_semaphore = asyncio.Semaphore(get_settings().max_global_concurrency)
@@ -232,7 +255,67 @@ class TaskRunner:
             self._run_collection_queue(), name="collection-runner"
         )
         self._sweep_task = asyncio.create_task(self._stuck_sweep_loop(), name="stuck-task-sweep")
+        self._delivery_task = asyncio.create_task(
+            self._delivery_loop(), name="notification-delivery-loop"
+        )
+        self._retention_task = asyncio.create_task(
+            self._retention_loop(), name="audit-retention-loop"
+        )
+        self._metrics_task = asyncio.create_task(self._metrics_loop(), name="metrics-persist-loop")
+        try:
+            from app.core.metrics import restore as restore_metrics
+
+            async with self._sessionmaker() as session:
+                await restore_metrics(session)
+        except Exception:
+            log.warning("metrics_restore_failed", exc_info=True)
         log.info("task_runner_started", workers=worker_count)
+
+    async def persist_metrics(self) -> None:
+        """Save metric counters to the database so they survive a restart (Item 10)."""
+        if self._sessionmaker is None:
+            return
+        from app.core.metrics import persist as persist_metrics
+
+        async with self._sessionmaker() as session:
+            await persist_metrics(session)
+
+    async def _delivery_loop(self) -> None:
+        while True:
+            try:
+                await asyncio.sleep(get_settings().notification_retry_interval_seconds)
+                from app.notifications.delivery import process_pending_once
+
+                await process_pending_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.warning("notification_delivery_loop_error", exc_info=True)
+
+    async def _retention_loop(self) -> None:
+        while True:
+            try:
+                await asyncio.sleep(get_settings().retention_sweep_interval_seconds)
+                from app.audit.retention import purge_expired_audit_events
+
+                if self._sessionmaker is None:
+                    continue
+                async with self._sessionmaker() as session:
+                    await purge_expired_audit_events(session)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.warning("audit_retention_loop_error", exc_info=True)
+
+    async def _metrics_loop(self) -> None:
+        while True:
+            try:
+                await asyncio.sleep(max(1, get_settings().metrics_persist_interval_seconds))
+                await self.persist_metrics()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.warning("metrics_persist_failed", exc_info=True)
 
     async def stop(self) -> None:
         if self._collector is not None:
@@ -249,14 +332,21 @@ class TaskRunner:
             self._collection_worker.cancel()
             await asyncio.gather(self._collection_worker, return_exceptions=True)
             self._collection_worker = None
-        if self._sweep_task is not None:
-            self._sweep_task.cancel()
-            await asyncio.gather(self._sweep_task, return_exceptions=True)
-            self._sweep_task = None
+        for task_attr in ("_sweep_task", "_delivery_task", "_retention_task", "_metrics_task"):
+            task = getattr(self, task_attr)
+            if task is not None:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                setattr(self, task_attr, None)
+        try:
+            await asyncio.wait_for(self.persist_metrics(), timeout=10)
+        except Exception:
+            log.warning("metrics_persist_on_stop_failed")
         self._collection_queue = None
         self._queue = None
         self._device_semaphore = None
         self._sessionmaker = None
+        self._started = False
 
     def submit(self, task_id: uuid.UUID, execution_id: uuid.UUID | None = None) -> None:
         if self._queue is None:
@@ -401,19 +491,53 @@ class TaskRunner:
             except Exception:
                 log.warning("expiry_notification_sweep_failed", exc_info=True)
             await session.commit()
+            try:
+                from app.notifications.delivery import kick as kick_delivery
+
+                kick_delivery()
+            except Exception:
+                log.warning("delivery_kick_failed", exc_info=True)
             if rows:
                 log.warning("stuck_tasks_failed", count=len(rows))
+            from app.core.metrics import inc, now, set_gauge
+
+            if rows:
+                inc("netcomply_stuck_tasks_failed_total", len(rows))
+            set_gauge("netcomply_tasks_stuck_total", float(len(rows)))
+            threshold = settings.stuck_task_alert_threshold
+            if threshold > 0 and len(rows) >= threshold:
+                log.error(
+                    "stuck_tasks_alert",
+                    count=len(rows),
+                    threshold=threshold,
+                    hint="Many tasks are stuck. Check the task runner and its logs.",
+                )
+            set_gauge("netcomply_sweep_last_success_timestamp", now())
             return len(rows)
 
     async def _stuck_sweep_loop(self) -> None:
+        from app.core import alerts
+        from app.core.metrics import inc, now, set_gauge
+
         while True:
             try:
                 await asyncio.sleep(get_settings().stuck_sweep_interval_seconds)
                 await self.fail_stuck_tasks()
+                self._last_sweep_at = datetime.now(UTC)
+                self._last_sweep_error = None
+                alerts.clear_streak("stuck_sweep")
+                set_gauge("netcomply_worker_heartbeat_timestamp", now())
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as exc:
+                self._last_sweep_error = type(exc).__name__
+                inc("netcomply_sweep_errors_total")
                 log.warning("stuck_sweep_error", exc_info=True)
+                alerts.record_streak(
+                    "stuck_sweep",
+                    threshold=get_settings().sweep_error_alert_threshold,
+                    event="alert_sweep_errors",
+                )
 
     async def _run_task(self, task_id: uuid.UUID, execution_id: uuid.UUID | None) -> None:
         assert self._sessionmaker is not None
@@ -733,12 +857,13 @@ class TaskRunner:
             for action_id, capability_name, parameters in action_data:
                 # Evidence persistence commits and can roll back this session.
                 # Always reload the rows used by the next action.
-                task = await session.get(Task, task_id)
-                device = await session.get(Device, device_id)
-                action = await session.get(TaskAction, action_id)
-                if task is None or device is None or action is None:
+                loaded_task = await session.get(Task, task_id)
+                loaded_device = await session.get(Device, device_id)
+                loaded_action = await session.get(TaskAction, action_id)
+                if loaded_task is None or loaded_device is None or loaded_action is None:
                     device_ok = False
                     continue
+                task, device, action = loaded_task, loaded_device, loaded_action
                 try:
                     result = await execute_read_capability(
                         driver,
@@ -801,8 +926,10 @@ class TaskRunner:
                     observe_partial = observe_partial or partial
                     # A lock-conflict rollback expires the caller's objects.
                     # The read result was successful; continue with fresh rows.
-                    device = await session.get(Device, device_id)
-                    task = await session.get(Task, task_id)
+                    if await session.get(Device, device_id) is None:
+                        device_ok = False
+                    if await session.get(Task, task_id) is None:
+                        device_ok = False
                     observe_run = await session.get(CollectionRun, observe_run_id)
                 if status not in (CapabilityResultStatus.SUCCESS, CapabilityResultStatus.NO_CHANGE):
                     device_ok = False
@@ -825,9 +952,9 @@ class TaskRunner:
         finally:
             await driver.close()
 
-        target = await session.get(TaskTarget, target_id)
-        if target is not None:
-            target.status = "SUCCESS" if device_ok else "FAILED"
+        loaded_target = await session.get(TaskTarget, target_id)
+        if loaded_target is not None:
+            loaded_target.status = "SUCCESS" if device_ok else "FAILED"
         event = (
             AuditEventType.EXECUTION_DEVICE_SUCCEEDED
             if device_ok
@@ -967,6 +1094,12 @@ class TaskRunner:
                 except Exception:
                     log.warning("approval_notification_failed", exc_info=True)
         await session.commit()
+        try:
+            from app.notifications.delivery import kick as kick_delivery
+
+            kick_delivery()
+        except Exception:
+            log.warning("delivery_kick_failed", exc_info=True)
         log.info(
             "plan_created",
             task_id=str(task.id),

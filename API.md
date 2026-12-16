@@ -1625,6 +1625,85 @@ agent follow-up.
 
 ---
 
+# 18c. Notifications, Delegations, Rollback, and Monitoring (implemented)
+
+Approver notifications (migration `0018_notifications`):
+
+```text
+GET  /api/v1/notifications?unread_only=&limit=
+     requires task.read; returns own rows plus shared rows (user_id NULL)
+POST /api/v1/notifications/{id}/read
+     marks a visible row read
+```
+
+Notification delivery preferences (migration `0019_delivery_delegation_scale`):
+
+```text
+GET  /api/v1/notifications/preferences
+     returns {email, email_enabled, webhook_url} for the current user
+PUT  /api/v1/notifications/preferences
+     body {email?, email_enabled, webhook_url?}
+     email must be a valid address; webhook_url must start with http:// or https://
+```
+
+When SMTP is configured (`NETCOMPLY_SMTP_HOST`), approval notifications are also
+sent by email to approvers with `email_enabled=true`. A per-user webhook URL
+(or the global `NETCOMPLY_APPROVAL_WEBHOOK_URL`) receives a JSON POST. Delivery
+runs in the background; failures are logged and counted, never raised to the task.
+
+Approval delegation (v0.5):
+
+```text
+GET    /api/v1/approvals/delegations
+       current user's delegations (admin sees all)
+POST   /api/v1/approvals/delegations
+       requires task.approve; body {delegate_username, starts_at?, ends_at}
+DELETE /api/v1/approvals/delegations/{id}
+       delegator, delegate, or admin revokes it
+```
+
+During an active delegation, the delegate may call `POST /tasks/{id}/approve`
+and `POST /tasks/{id}/reject` without holding `task.approve` themselves. The
+approval response includes `delegated_from_user_id` when the actor does not
+hold `task.approve`; the audit event carries `delegated_from`.
+
+Rollback:
+
+```text
+POST /api/v1/tasks/{id}/rollback
+     returns {id, task_id, status, rollback_of}
+     creates a normal CHANGE task for VERIFIED items with rollback metadata
+```
+
+Chat search and replan (follow-up batch):
+
+```text
+GET  /api/v1/chat/search?q=&limit=     full-text search over own sessions
+POST /api/v1/tasks/{id}/replan         creates a fresh task for an expired plan
+```
+
+Monitoring:
+
+```text
+GET /api/health     includes worker {started, worker_count, queue_depth,
+                    last_sweep_at, last_sweep_error}
+GET /api/metrics    Prometheus text; with NETCOMPLY_METRICS_TOKEN set the
+                    X-Metrics-Token header is required, otherwise admin login
+
+Audit export (Item 6):
+
+```text
+GET /api/v1/audit-events/export?format=csv|pdf&event_type=&task_id=&device_id=&from=&to=&limit=
+    requires audit.read; returns a download (attachment) of the filtered
+    events, newest first. limit defaults to 10000 (max 50000). from/to are
+    ISO 8601 timestamps. Metadata secrets are redacted in the file.
+```
+
+Approval history records from GET /api/v1/approvals now include
+`delegated_from` (the delegator username, or null).
+
+---
+
 # 19. Pagination
 
 Use consistent pagination:

@@ -31,7 +31,7 @@ async def list_capabilities(
     current: CurrentUser = Depends(require("task.read")),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
-    return {"items": await CapabilityAdministration(session).list()}
+    return {"items": await CapabilityAdministration(session).list_capabilities()}
 
 
 @router.patch("/{name}")

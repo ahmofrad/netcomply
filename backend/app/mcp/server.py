@@ -59,5 +59,6 @@ def mount_mcp(app: FastAPI, *, enabled: bool) -> None:
     )
     app.state.mcp_server = server
     authenticated = AuthenticatedMCP(transport)
-    app.add_route("/mcp", authenticated)
+    # Starlette accepts any ASGI callable; its stub expects a request handler.
+    app.add_route("/mcp", authenticated)  # type: ignore[arg-type]
     app.mount("/mcp", authenticated)

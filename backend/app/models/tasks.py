@@ -22,6 +22,8 @@ class Task(UUIDPrimaryKeyMixin, Base):
         Index("ix_tasks_task_type", "task_type"),
         Index("ix_tasks_requester", "requester_id"),
         Index("ix_tasks_created_at", "created_at"),
+        # Item 12: list filters by status and sorts by created_at.
+        Index("ix_tasks_status_created_at", "status", "created_at"),
     )
 
     task_type: Mapped[str] = mapped_column(

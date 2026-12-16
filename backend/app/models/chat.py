@@ -29,7 +29,11 @@ class ChatSession(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 class ChatMessage(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "chat_messages"
-    __table_args__ = (Index("ix_chat_messages_session", "session_id"),)
+    __table_args__ = (
+        Index("ix_chat_messages_session", "session_id"),
+        # Item 12: session history is read in created_at order.
+        Index("ix_chat_messages_session_created", "session_id", "created_at"),
+    )
 
     session_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("chat_sessions.id", ondelete="CASCADE"), nullable=False

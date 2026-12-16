@@ -9,10 +9,26 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.approvals.service import ApprovalService
-from app.core.auth import CurrentUser, require
+from app.core.auth import CurrentUser, get_current_user, require
 from app.database.session import get_db
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
+
+
+async def require_approver(
+    current: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> CurrentUser:
+    """Allow task.approve holders and active delegates of an approver (Item 11)."""
+    if "task.approve" in current.permissions:
+        return current
+    if current.id is not None:
+        from app.approvals.delegation import acting_delegation
+
+        if await acting_delegation(session, current.id) is not None:
+            return current
+    current.require("task.approve")
+    return current
 
 
 class PlanItemOut(BaseModel):
@@ -53,6 +69,7 @@ class ApprovalOut(BaseModel):
     plan_version: int
     decision: str
     created_at: str
+    delegated_from_user_id: str | None = None
 
 
 @router.get("/{task_id}/plan", response_model=PlanOut)
@@ -96,7 +113,7 @@ async def approve_task(
     task_id: uuid.UUID,
     payload: ApprovalRequest,
     session: AsyncSession = Depends(get_db),
-    current: CurrentUser = Depends(require("task.approve")),
+    current: CurrentUser = Depends(require_approver),
 ):
     service = ApprovalService(session)
     approval = await service.approve(
@@ -107,6 +124,9 @@ async def approve_task(
         plan_version=approval.plan_version,
         decision=approval.decision,
         created_at=approval.created_at.isoformat(),
+        delegated_from_user_id=(
+            str(approval.delegated_from_user_id) if approval.delegated_from_user_id else None
+        ),
     )
 
 
@@ -132,7 +152,7 @@ async def reject_task(
     task_id: uuid.UUID,
     payload: ApprovalRequest,
     session: AsyncSession = Depends(get_db),
-    current: CurrentUser = Depends(require("task.approve")),
+    current: CurrentUser = Depends(require_approver),
 ):
     service = ApprovalService(session)
     approval = await service.reject(
@@ -143,4 +163,7 @@ async def reject_task(
         plan_version=approval.plan_version,
         decision=approval.decision,
         created_at=approval.created_at.isoformat(),
+        delegated_from_user_id=(
+            str(approval.delegated_from_user_id) if approval.delegated_from_user_id else None
+        ),
     )

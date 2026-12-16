@@ -26,6 +26,12 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Integer, nullable=False, default=0, server_default="0"
     )
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # External notification delivery (Item 3): email to `email` when SMTP is
+    # configured, and an optional per-user webhook URL.
+    notify_email: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    notify_webhook_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
 
     roles: Mapped[list[Role]] = relationship(secondary="user_roles", back_populates="users")
 

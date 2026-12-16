@@ -108,12 +108,12 @@ async def list_sessions(
     `archived=true` lists soft-deleted sessions so the UI can offer a restore.
     Ownership is enforced here, not only on delete (SECURITY.md §5.3).
     """
-    from sqlalchemy import func, select
+    from sqlalchemy import ColumnElement, func, select
 
     archived_filter = (
         ChatSession.archived_at.is_not(None) if archived else ChatSession.archived_at.is_(None)
     )
-    scope = [archived_filter]
+    scope: list[ColumnElement[bool]] = [archived_filter]
     if current.id is not None and "user.manage" not in current.permissions:
         scope.append(ChatSession.owner_user_id == current.id)
     base = select(ChatSession).where(*scope)

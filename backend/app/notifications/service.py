@@ -28,7 +28,15 @@ async def approver_user_ids(session: AsyncSession) -> list[uuid.UUID]:
         .where(Permission.name == "task.approve", User.enabled.is_(True))
         .distinct()
     )
-    return list(result.scalars().all())
+    ids = list(result.scalars().all())
+    # Item 11: while a delegation is active, the delegate also gets notified.
+    from app.approvals.delegation import active_delegate_ids
+
+    delegates = await active_delegate_ids(session, ids)
+    for user_id in delegates:
+        if user_id not in ids:
+            ids.append(user_id)
+    return ids
 
 
 async def notify_approval_waiting(
@@ -56,6 +64,46 @@ async def notify_approval_waiting(
             )
         )
     await session.flush()
+    await _enqueue_external(
+        session,
+        recipients=recipients,
+        kind="approval_waiting",
+        title=title,
+        body=body,
+        task_id=task_id,
+    )
+
+
+async def _enqueue_external(
+    session: AsyncSession,
+    *,
+    recipients: list[uuid.UUID],
+    kind: str,
+    title: str,
+    body: str | None,
+    task_id: uuid.UUID | None,
+) -> None:
+    """Queue email and webhook copies for a notification event (Items 3, 5).
+
+    Rows are written in the caller's transaction and sent by the runner's
+    delivery loop, which retries failures with a growing delay.
+    """
+    if not recipients:
+        return
+    try:
+        from app.notifications import delivery
+
+        targets = await delivery.targets_for_users(session, recipients)
+        payloads = delivery.deliveries_for(
+            kind=kind, title=title, body=body, task_id=task_id, targets=targets
+        )
+        delivery.enqueue(session, payloads)
+    except Exception:
+        import structlog
+
+        structlog.get_logger(__name__).warning(
+            "notification_delivery_enqueue_failed", exc_info=True
+        )
 
 
 async def notify_expiring_soon(session: AsyncSession) -> int:
@@ -123,6 +171,15 @@ async def notify_expiring_soon(session: AsyncSession) -> int:
                 )
             )
         created += 1
+        await session.flush()
+        await _enqueue_external(
+            session,
+            recipients=recipients,
+            kind="approval_expiring",
+            title=title,
+            body=body,
+            task_id=plan.task_id,
+        )
     if created:
         await session.flush()
     return created

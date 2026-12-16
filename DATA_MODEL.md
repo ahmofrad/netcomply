@@ -1439,3 +1439,96 @@ The frontend should not invent independent client-side task state inconsistent w
 [ ] Timestamps use UTC
 [ ] Migrations exist for every schema change
 ```
+
+---
+
+# 42. Follow-up tables and indexes (migrations 0018-0019)
+
+`0018_notifications` adds:
+
+```text
+notifications
+  id          UUID PK
+  user_id     UUID FK -> users.id, ON DELETE CASCADE, nullable, indexed
+              (NULL = shared row visible to all approvers)
+  kind        varchar(32)   approval_waiting | approval_expiring
+  title       varchar(256)
+  body        text, nullable
+  task_id     UUID FK -> tasks.id, ON DELETE CASCADE, nullable
+  created_at  timestamptz, default now()
+  read_at     timestamptz, nullable
+  indexes: ix_notifications_created (created_at),
+           ix_notifications_user (user_id)
+
+chat_messages.search_tsv  tsvector, maintained by trigger
+  trg_chat_messages_search_tsv BEFORE INSERT OR UPDATE OF content
+  uses to_tsvector('simple', content); GIN index ix_chat_messages_search
+```
+
+`0019_delivery_delegation_scale` adds:
+
+```text
+users.notify_email          boolean, default true, not null
+users.notify_webhook_url    varchar(1024), nullable
+
+approvals.delegated_from_user_id
+                            UUID FK -> users.id, ON DELETE SET NULL, nullable
+                            set when a delegate approves without task.approve
+
+approval_delegations
+  id           UUID PK
+  delegator_id UUID FK -> users.id, ON DELETE CASCADE, not null, indexed
+  delegate_id  UUID FK -> users.id, ON DELETE CASCADE, not null, indexed
+  starts_at    timestamptz, not null
+  ends_at      timestamptz, not null
+  created_at   timestamptz, default now()
+  indexes: ix_approval_delegations_delegator (delegator_id),
+           ix_approval_delegations_delegate (delegate_id)
+
+composite list indexes:
+  ix_tasks_status_created_at            tasks (status, created_at)
+  ix_chat_messages_session_created      chat_messages (session_id, created_at)
+  ix_notifications_user_created         notifications (user_id, created_at)
+  ix_audit_events_task_created_at       audit_events (task_id, created_at)
+```
+
+Delegations do not grant permissions outside their active window. The delegate
+acts only while `starts_at <= now < ends_at` and the delegator still holds
+`task.approve`.
+
+
+---
+
+# 43. Delivery queue and metric snapshots (migration 0020)
+
+`0020_delivery_retry_metrics` adds:
+
+```text
+notification_deliveries
+  id               UUID PK
+  channel          varchar(16)   email | webhook
+  destination      varchar(1024) email address or webhook URL
+  payload_json     jsonb         email {subject, body} or webhook JSON
+  status           varchar(16)   PENDING | SENT | FAILED (default PENDING)
+  attempts         integer       attempts made so far (default 0)
+  max_attempts     integer       retry limit captured at enqueue (default 5)
+  last_error       varchar(512)  redacted last error, nullable
+  next_attempt_at  timestamptz   when the next attempt is due
+  created_at       timestamptz, default now()
+  sent_at          timestamptz, nullable
+  index: ix_notification_deliveries_due (status, next_attempt_at)
+
+metric_snapshots
+  name       varchar(128) PK
+  value      double precision
+  updated_at timestamptz, default now()
+```
+
+Delivery rows are created in the same transaction as the notification. A
+worker loop sends due rows with a growing delay (base 60 s, doubled, capped
+at 1 hour) until they succeed or reach `max_attempts`. Metrics counters are
+saved to `metric_snapshots` every `NETCOMPLY_METRICS_PERSIST_INTERVAL_SECONDS`
+and on shutdown, then restored at startup.
+
+Audit retention (`NETCOMPLY_AUDIT_RETENTION_DAYS`, default 365, 0 = keep)
+deletes older `audit_events` rows in a scheduled job and logs the count.

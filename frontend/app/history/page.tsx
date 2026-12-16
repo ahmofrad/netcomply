@@ -12,6 +12,20 @@ export default function HistoryPage() {
   const [events, setEvents] = useState<AuditEvent[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [eventType, setEventType] = useState("");
+  const [exporting, setExporting] = useState<"csv" | "pdf" | null>(null);
+
+  async function onExport(format: "csv" | "pdf") {
+    if (exporting) return;
+    setExporting(format);
+    setError(null);
+    try {
+      await api.downloadAuditExport(format, eventType ? { event_type: eventType } : undefined);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Audit export failed");
+    } finally {
+      setExporting(null);
+    }
+  }
 
   useEffect(() => {
     api
@@ -44,6 +58,24 @@ export default function HistoryPage() {
             <option value="device.connection_tested">device.connection_tested</option>
             <option value="device.host_key_enrolled">device.host_key_enrolled</option>
           </select>
+          <div className="flex items-center" style={{ gap: 8, justifyContent: "flex-end" }}>
+            <button
+              type="button"
+              className="btn"
+              disabled={exporting !== null}
+              onClick={() => void onExport("csv")}
+            >
+              {exporting === "csv" ? "Exporting…" : "Export CSV"}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={exporting !== null}
+              onClick={() => void onExport("pdf")}
+            >
+              {exporting === "pdf" ? "Exporting…" : "Export PDF"}
+            </button>
+          </div>
         </div>
 
         {error && <ErrorAlert message={error} onRetry={() => { setEvents(null); }} />}

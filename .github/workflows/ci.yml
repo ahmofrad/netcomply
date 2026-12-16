@@ -75,6 +75,30 @@ jobs:
           path: backend/coverage.xml
           if-no-files-found: ignore
 
+  backend-integration-pr:
+    # Pull requests: run the full integration suite in parallel so regressions
+    # fail before merge (Item 5). Each xdist worker gets its own database.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Integration suite (4 workers)
+        run: python -m pytest tests -q -n 4 --dist loadfile
+        timeout-minutes: 25
+
   frontend:
     runs-on: ubuntu-latest
     defaults:
@@ -104,8 +128,8 @@ jobs:
 
   e2e:
     # Release gate (TESTING.md §29/§39): full UI flow against the isolated
-    # stack with the deterministic mock provider — main pushes only.
-    if: github.ref == 'refs/heads/main'
+    # stack with the deterministic mock provider. Pull requests run the
+    # critical-path smoke spec only (Item 5); main runs every spec.
     runs-on: ubuntu-latest
     env:
       NETCOMPLY_SECRET_ENCRYPTION_KEY: Zm9vYmFyZm9vYmFyZm9vYmFyZm9vYmFyZm9vYmFyZm8=
@@ -141,8 +165,16 @@ jobs:
         timeout-minutes: 10
 
       - name: Run the release gate
+        if: github.ref == 'refs/heads/main'
         working-directory: frontend
         run: npx playwright test
+        env:
+          E2E_BASE_URL: http://localhost:13000
+
+      - name: Run the PR browser smoke test
+        if: github.ref != 'refs/heads/main'
+        working-directory: frontend
+        run: npx playwright test tests/e2e/release-gate.spec.ts
         env:
           E2E_BASE_URL: http://localhost:13000
 

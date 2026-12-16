@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense, useCallback, useState } from "react";
+import { Suspense, useCallback, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import DensityToggle from "@/components/DensityToggle";
 import EmptyState from "@/components/EmptyState";
@@ -14,19 +14,28 @@ import { usePolling } from "@/hooks/usePolling";
 import { api, type Task } from "@/lib/api";
 import { RUNNING_STATUSES } from "@/lib/status";
 
+const PAGE_SIZE = 50;
+
 function TasksPageInner() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
   const { density, setDensity } = useTableDensity();
   const [tasks, setTasks] = useState<Task[] | null>(null);
+  const [total, setTotal] = useState<number | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState(searchParams.get("search") ?? "");
+  const loadedRef = useRef(0);
 
   const load = useCallback(async (): Promise<boolean> => {
     try {
-      const res = await api.listTasks({ limit: "200" });
+      // Refresh keeps what the operator already loaded, up to the API cap.
+      const limit = Math.min(200, Math.max(PAGE_SIZE, loadedRef.current));
+      const res = await api.listTasks({ limit: String(limit) });
       setTasks(res.items);
+      setTotal(res.page.total);
+      loadedRef.current = res.items.length;
       setError(null);
       return !res.items.some((t) => RUNNING_STATUSES.includes(t.status));
     } catch (e) {
@@ -36,6 +45,26 @@ function TasksPageInner() {
   }, []);
 
   usePolling("tasks", load, 15000);
+
+  async function loadMore() {
+    if (!tasks || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const res = await api.listTasks({
+        limit: String(PAGE_SIZE),
+        offset: String(tasks.length),
+      });
+      const merged = [...tasks, ...res.items];
+      setTasks(merged);
+      setTotal(res.page.total);
+      loadedRef.current = merged.length;
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to load more tasks");
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   function onSearchChange(value: string) {
     setSearch(value);
@@ -97,7 +126,7 @@ function TasksPageInner() {
         {visible !== null && visible.length > 0 && (
           <>
             <p className="small muted mt-4" aria-live="polite">
-              Showing {visible.length} of {tasks?.length ?? 0} tasks
+              Showing {visible.length} of {total ?? tasks?.length ?? 0} tasks
             </p>
             <div className="table-wrap mt-2">
               <table className={`table ${density === "compact" ? "table-compact" : ""}`}>
@@ -131,6 +160,20 @@ function TasksPageInner() {
                 </tbody>
               </table>
             </div>
+            {total !== null && tasks !== null && tasks.length < total && (
+              <div className="mt-4" style={{ display: "flex", justifyContent: "center" }}>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void loadMore()}
+                  disabled={loadingMore}
+                >
+                  {loadingMore
+                    ? "Loading…"
+                    : `Load more (${total - tasks.length} remaining)`}
+                </button>
+              </div>
+            )}
           </>
         )}
       </section>

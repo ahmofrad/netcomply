@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Literal
+from typing import Any, Literal
 
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
@@ -11,7 +11,6 @@ from sqlalchemy.orm import selectinload
 from app.approvals.service import ApprovalService
 from app.execution.runner import get_runner
 from app.execution.submission import ExecutionSubmissionService
-from app.mcp.schemas import ExplicitAction, ExplicitTargets
 from app.mcp.tools.serialization import serialize_execution, serialize_plan, serialize_task
 from app.models.execution import Execution
 from app.models.planning import Approval
@@ -32,8 +31,8 @@ async def _execution_with_steps(session, execution_id: uuid.UUID) -> Execution:
 async def create(
     *,
     type: Literal["OBSERVE", "PLAN", "CHANGE", "VERIFY"],
-    targets: ExplicitTargets,
-    actions: list[ExplicitAction],
+    targets: dict[str, Any],
+    actions: list[dict[str, Any]],
     session,
     actor,
 ) -> dict[str, object]:

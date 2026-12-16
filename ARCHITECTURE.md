@@ -776,7 +776,38 @@ Passwords, tokens, private keys, and sensitive raw prompts must be redacted.
 
 ### Metrics
 
-Future Prometheus-compatible metrics may include:
+Implemented (v0.5): the process keeps small in-memory counters and gauges
+(`app/core/metrics.py`) and renders Prometheus text at `GET /api/metrics`.
+
+```text
+netcomply_stuck_tasks_failed_total
+netcomply_sweep_errors_total
+netcomply_login_failures_total
+netcomply_notification_delivery_failures_total
+netcomply_email_deliveries_total
+netcomply_webhook_deliveries_total
+netcomply_worker_heartbeat_timestamp
+netcomply_sweep_last_success_timestamp
+netcomply_worker_queue_depth
+netcomply_tasks_stuck_total
+```
+
+The stuck-task sweep logs `stuck_tasks_alert` (error level) when it fails at
+least `NETCOMPLY_STUCK_TASK_ALERT_THRESHOLD` tasks in one pass. The health
+endpoint `GET /api/health` includes the runner snapshot (`started`,
+`worker_count`, `queue_depth`, `last_sweep_at`, `last_sweep_error`).
+Counters are saved to `metric_snapshots` every
+`NETCOMPLY_METRICS_PERSIST_INTERVAL_SECONDS` and at shutdown, then restored
+on startup, so totals survive a restart. Burst alerts: login failures
+(`alert_login_failure_burst`), repeated sweep errors (`alert_sweep_errors`),
+and delivery retries that run out (`alert_notification_delivery_failed`).
+
+External notification delivery (email SMTP, webhooks) goes through a
+database queue (`notification_deliveries`) with a runner loop that retries
+failures with a growing delay. Audit retention runs in its own runner loop
+(default hourly).
+
+Future counters may include:
 
 ```text
 netcomply_tasks_total

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 REDACTED = "[REDACTED]"
@@ -34,7 +34,7 @@ SENSITIVE_KEYS = frozenset(
 )
 
 # Cisco config/output patterns that embed secrets. Order matters.
-_LINE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+_LINE_PATTERNS: list[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]]] = [
     (re.compile(r"(snmp-server community\s+)\S+", re.IGNORECASE), r"\1" + REDACTED),
     (re.compile(r"(tacacs-server (?:host \S+ )?key\s+)\S+", re.IGNORECASE), r"\1" + REDACTED),
     (re.compile(r"(radius-server host \S+.*key\s+)\S+", re.IGNORECASE), r"\1" + REDACTED),

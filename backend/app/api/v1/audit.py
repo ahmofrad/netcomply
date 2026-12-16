@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -67,3 +70,59 @@ async def list_audit_events(
         ],
         "page": {"limit": limit, "offset": offset, "total": total},
     }
+
+
+@router.get("/export")
+async def export_audit_events(
+    format: str = Query(default="csv", pattern="^(csv|pdf)$"),
+    event_type: str | None = None,
+    task_id: str | None = None,
+    device_id: str | None = None,
+    from_date: str | None = Query(default=None, alias="from"),
+    to_date: str | None = Query(default=None, alias="to"),
+    limit: int = Query(default=10000, ge=1, le=50000),
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("audit.read")),
+) -> Response:
+    """Export filtered audit events as CSV or PDF (Item 6).
+
+    Filters match the list endpoint plus an optional ``from``/``to`` range
+    (ISO 8601). The newest events come first; ``limit`` caps the file size.
+    """
+    from app.audit.export import export_csv, export_pdf
+
+    stmt = select(AuditEvent)
+    if event_type:
+        stmt = stmt.where(AuditEvent.event_type == event_type)
+    if task_id:
+        stmt = stmt.where(AuditEvent.task_id == task_id)
+    if device_id:
+        stmt = stmt.where(AuditEvent.device_id == device_id)
+    try:
+        if from_date:
+            stmt = stmt.where(AuditEvent.created_at >= datetime.fromisoformat(from_date))
+        if to_date:
+            stmt = stmt.where(AuditEvent.created_at <= datetime.fromisoformat(to_date))
+    except ValueError as exc:
+        from app.core.errors import ValidationFailedError
+
+        raise ValidationFailedError("Use ISO 8601 dates for from and to.") from exc
+    events = list(
+        (await session.execute(stmt.order_by(AuditEvent.created_at.desc()).limit(limit)))
+        .scalars()
+        .all()
+    )
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    if format == "pdf":
+        body = export_pdf(events)
+        media_type = "application/pdf"
+        filename = f"audit-events-{stamp}.pdf"
+    else:
+        body = export_csv(events)
+        media_type = "text/csv; charset=utf-8"
+        filename = f"audit-events-{stamp}.csv"
+    return Response(
+        content=body,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

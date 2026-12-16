@@ -142,7 +142,14 @@ class TaskService:
             if import_request is False:
                 from app.inventory.netbox_import_tasks import latest_preview_id
 
-                import_request = await latest_preview_id(self.session, current_user.id)
+                requester_id = current_user.id
+                if requester_id is None:
+                    raise NetcomplyError(
+                        "Authentication is required for NetBox inventory import.",
+                        code=ErrorCode.PERMISSION_DENIED,
+                        http_status=403,
+                    )
+                import_request = await latest_preview_id(self.session, requester_id)
                 if import_request is None:
                     raise ValidationFailedError(
                         "No current NetBox import preview was found. "

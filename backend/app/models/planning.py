@@ -90,8 +90,34 @@ class Approval(UUIDPrimaryKeyMixin, Base):
     approver_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    # Set when an active delegate acts on an approver's behalf (Item 11).
+    delegated_from_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     decision: Mapped[str] = mapped_column(String(16), nullable=False)
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default="now()", nullable=False
+    )
+
+
+class ApprovalDelegation(UUIDPrimaryKeyMixin, Base):
+    """An approver names a backup approver for a date range (Item 11)."""
+
+    __tablename__ = "approval_delegations"
+    __table_args__ = (
+        Index("ix_approval_delegations_delegator", "delegator_id"),
+        Index("ix_approval_delegations_delegate", "delegate_id"),
+    )
+
+    delegator_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    delegate_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default="now()", nullable=False
     )

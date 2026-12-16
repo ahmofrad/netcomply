@@ -76,6 +76,20 @@ async def login(payload: LoginRequest, session: AsyncSession = Depends(get_db)):
             user.password_hash is None or not verify_password(user.password_hash, payload.password)
         )
     ):
+        from app.core import alerts
+        from app.core.config import get_settings
+        from app.core.logging import get_logger
+        from app.core.metrics import inc
+
+        inc("netcomply_login_failures_total")
+        get_logger(__name__).warning("login_failed", username=payload.username)
+        settings = get_settings()
+        alerts.record_burst(
+            "login_failures",
+            threshold=settings.login_failure_alert_threshold,
+            window_seconds=settings.login_failure_window_seconds,
+            event="alert_login_failure_burst",
+        )
         await audit.record(
             AuditEventType.USER_LOGIN, metadata={"result": "failed", "username": payload.username}
         )

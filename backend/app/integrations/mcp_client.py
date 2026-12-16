@@ -222,11 +222,12 @@ def observation_summary(tool_name: str, structured: Any) -> str:
     if not isinstance(structured, dict):
         return "External observation received. Open the result to inspect its sanitized response."
     if tool_name == "netbox_rack_inventory":
-        rack = structured.get("rack") if isinstance(structured.get("rack"), dict) else {}
-        devices = structured.get("devices") if isinstance(structured.get("devices"), list) else []
-        feeds = (
-            structured.get("power_feeds") if isinstance(structured.get("power_feeds"), list) else []
-        )
+        rack_value = structured.get("rack")
+        rack: dict[str, Any] = rack_value if isinstance(rack_value, dict) else {}
+        devices_value = structured.get("devices")
+        devices: list[Any] = devices_value if isinstance(devices_value, list) else []
+        feeds_value = structured.get("power_feeds")
+        feeds: list[Any] = feeds_value if isinstance(feeds_value, list) else []
         lines = [
             f"Rack {rack.get('name', 'unknown')} at {rack.get('site', 'unknown site')}: "
             f"{len(devices)} recorded items, {rack.get('u_height', 'unknown')}U."
@@ -236,13 +237,13 @@ def observation_summary(tool_name: str, structured: Any) -> str:
                 lines.append(f"Power {feed.get('name', 'feed')}: {feed['description']}")
         return "\n".join(lines)[:2000]
     if tool_name == "netbox_list_sites":
-        sites = structured.get("sites") if isinstance(structured.get("sites"), list) else []
+        sites_value = structured.get("sites")
+        sites: list[Any] = sites_value if isinstance(sites_value, list) else []
         count = structured.get("count", len(sites))
         return f"NetBox returned {count} sites. Open the result to inspect the site inventory."
     if tool_name in {"netbox_get_device", "netbox_device_full"}:
-        device = (
-            structured.get("device") if isinstance(structured.get("device"), dict) else structured
-        )
+        device_value = structured.get("device")
+        device: dict[str, Any] = device_value if isinstance(device_value, dict) else structured
         name = device.get("name", "requested device")
         model = device.get("model", device.get("device_type", "unknown model"))
         return f"NetBox device {name}: {model}. Open the result for interfaces, site, and details."
@@ -275,7 +276,8 @@ async def invoke_tool(server, tool: ExternalTool, arguments: dict[str, Any]) -> 
             result,
             inventory_read=tool.name in {"netbox_device_by_role", "netbox_device_full"},
         )
-        structured = serialized["data"].get("structured")
+        data = serialized["data"]
+        structured = data.get("structured") if isinstance(data, dict) else None
         return {
             "success": not result.is_error,
             "summary": observation_summary(tool.name, structured),

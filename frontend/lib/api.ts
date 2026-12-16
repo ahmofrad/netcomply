@@ -265,6 +265,32 @@ export interface ApprovalRecord {
   decision: string;
   comment: string | null;
   approver: string | null;
+  delegated_from: string | null;
+  created_at: string;
+}
+
+export interface ApprovalDecision {
+  task_id: string;
+  plan_version: number;
+  decision: string;
+  created_at: string;
+  delegated_from_user_id?: string | null;
+}
+
+export interface NotificationPreferences {
+  email: string | null;
+  email_enabled: boolean;
+  webhook_url: string | null;
+}
+
+export interface DelegationRecord {
+  id: string;
+  delegator_id: string;
+  delegator_username: string | null;
+  delegate_id: string;
+  delegate_username: string | null;
+  starts_at: string;
+  ends_at: string;
   created_at: string;
 }
 
@@ -714,6 +740,44 @@ export const api = {
     }>(`/api/v1/chat/search?q=${encodeURIComponent(q)}&limit=8`),
   listNotifications: () =>
     request<{ items: { id: string; kind: string; title: string; body: string | null; task_id: string | null; created_at: string }[] }>(`/api/v1/notifications`),
+  getNotificationPreferences: () =>
+    request<NotificationPreferences>(`/api/v1/notifications/preferences`),
+  updateNotificationPreferences: (payload: NotificationPreferences) =>
+    request<NotificationPreferences>(`/api/v1/notifications/preferences`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  listDelegations: () => request<DelegationRecord[]>(`/api/v1/approvals/delegations`),
+  createDelegation: (payload: {
+    delegate_username: string;
+    starts_at?: string | null;
+    ends_at: string;
+  }) =>
+    request<DelegationRecord>(`/api/v1/approvals/delegations`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteDelegation: (id: string) =>
+    request<void>(`/api/v1/approvals/delegations/${id}`, { method: "DELETE" }),
+  downloadAuditExport: async (format: "csv" | "pdf", params?: Record<string, string>) => {
+    const query = new URLSearchParams({ format, ...(params ?? {}) }).toString();
+    const token = getToken();
+    const res = await fetch(`/api/v1/audit-events/export?${query}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error("Audit export failed");
+    const blob = await res.blob();
+    const disposition = res.headers.get("Content-Disposition") ?? "";
+    const fromHeader = /filename="?([^";]+)"?/.exec(disposition)?.[1];
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fromHeader ?? `audit-events.${format}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  },
   listChatMessages: (sessionId: string) =>
     request<ChatMessage[]>(`/api/v1/chat/sessions/${sessionId}/messages`),
   streamChatSession,
@@ -803,12 +867,12 @@ export const api = {
     return { devices, tasks, chats };
   },
   approveTask: (id: string, planVersion: number, comment?: string) =>
-    request(`/api/v1/tasks/${id}/approve`, {
+    request<ApprovalDecision>(`/api/v1/tasks/${id}/approve`, {
       method: "POST",
       body: JSON.stringify({ plan_version: planVersion, comment: comment ?? null }),
     }),
   rejectTask: (id: string, planVersion: number, comment?: string) =>
-    request(`/api/v1/tasks/${id}/reject`, {
+    request<ApprovalDecision>(`/api/v1/tasks/${id}/reject`, {
       method: "POST",
       body: JSON.stringify({ plan_version: planVersion, comment: comment ?? null }),
     }),

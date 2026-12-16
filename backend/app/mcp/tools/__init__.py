@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 
@@ -21,7 +23,16 @@ from app.mcp.tools import capabilities, collection, inventory, tasks
 
 
 def _actor(context: Context):
-    request = context.request_context.request
+    request_context = context.request_context
+    if request_context is None:
+        raise ToolError(
+            '{"error":{"code":"PERMISSION_DENIED","message":"Authentication required."}}'
+        )
+    request = request_context.request
+    if request is None:
+        raise ToolError(
+            '{"error":{"code":"PERMISSION_DENIED","message":"Authentication required."}}'
+        )
     actor = getattr(request.state, "mcp_actor", None)
     if actor is None:
         raise ToolError(
@@ -33,7 +44,7 @@ def _actor(context: Context):
 def _register(server, *, name: str, input_type: type, handler) -> None:
     """Bind public input to per-call actor/session without leaking either into JSON schema."""
 
-    async def operation(input: input_type, context: Context) -> dict[str, object]:
+    async def operation(input: Any, context: Context) -> dict[str, object]:
         try:
             async with get_sessionmaker()() as session:
                 return await handler(**input.model_dump(), session=session, actor=_actor(context))

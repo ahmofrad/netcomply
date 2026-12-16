@@ -22,9 +22,10 @@ from app.models.mcp import (
     McpServerGroupGrant,
     McpUserPreference,
 )
+from app.models.metrics import MetricSnapshot
 from app.models.netbox_import import NetboxImportPreview
-from app.models.notifications import Notification
-from app.models.planning import Approval, ChangeItem, ChangePlan
+from app.models.notifications import Notification, NotificationDelivery
+from app.models.planning import Approval, ApprovalDelegation, ChangeItem, ChangePlan
 from app.models.policies import Finding, Policy, PolicyRun
 from app.models.rbac import Permission, Role, RolePermission, User, UserRole
 from app.models.runbooks import Runbook, RunbookAction
@@ -32,6 +33,7 @@ from app.models.tasks import Task, TaskAction, TaskTarget
 
 __all__ = [
     "Approval",
+    "ApprovalDelegation",
     "AuditEvent",
     "Base",
     "CapabilityMetadataOverride",
@@ -60,7 +62,9 @@ __all__ = [
     "McpServer",
     "McpServerGroupGrant",
     "McpUserPreference",
+    "MetricSnapshot",
     "Notification",
+    "NotificationDelivery",
     "Snapshot",
     "NetboxImportPreview",
     "Permission",

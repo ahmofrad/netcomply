@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.core.auth import CurrentUser, require
 from app.database.session import get_db
@@ -22,16 +23,18 @@ async def list_approvals(
     session: AsyncSession = Depends(get_db),
     current: CurrentUser = Depends(require("task.read")),
 ) -> dict:
+    delegated_user = aliased(User)
     result = await session.execute(
-        select(Approval, Task, User)
+        select(Approval, Task, User, delegated_user)
         .join(Task, Approval.task_id == Task.id)
         .outerjoin(User, Approval.approver_id == User.id)
+        .outerjoin(delegated_user, Approval.delegated_from_user_id == delegated_user.id)
         .order_by(Approval.created_at.desc())
         .limit(limit)
         .offset(offset)
     )
     items = []
-    for approval, task, approver in result.all():
+    for approval, task, approver, delegated in result.all():
         items.append(
             {
                 "id": str(approval.id),
@@ -41,6 +44,7 @@ async def list_approvals(
                 "decision": approval.decision,
                 "comment": approval.comment,
                 "approver": approver.username if approver else None,
+                "delegated_from": delegated.username if delegated else None,
                 "created_at": approval.created_at.isoformat(),
             }
         )

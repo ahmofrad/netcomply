@@ -306,6 +306,8 @@ task.auto_approved
 task.rejected
 task.cancelled
 task.expired
+approval.delegated
+approval.delegation_revoked
 policy.created
 policy.updated
 policy.evaluated

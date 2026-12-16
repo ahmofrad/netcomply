@@ -178,10 +178,11 @@ class MockAIProvider:
 
         # A MAC endpoint-location question is more specific than the generic
         # "connected to" neighbor heuristic and must preserve the MAC filter.
-        if "mac" in lower and _MAC_RE.search(text):
+        mac_match = _MAC_RE.search(text)
+        if "mac" in lower and mac_match is not None:
             return _observe(
                 "mac.list",
-                {"mac_address": _MAC_RE.search(text).group(0)},
+                {"mac_address": mac_match.group(0)},
                 targets,
                 reason,
             )

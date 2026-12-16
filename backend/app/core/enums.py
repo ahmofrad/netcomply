@@ -232,6 +232,8 @@ class AuditEventType(StrEnum):
     TASK_TARGETS_RESOLVED = "task.targets_resolved"
     TASK_PLAN_CREATED = "task.plan_created"
     TASK_APPROVED = "task.approved"
+    APPROVAL_DELEGATED = "approval.delegated"
+    APPROVAL_DELEGATION_REVOKED = "approval.delegation_revoked"
     TASK_AUTO_APPROVED = "task.auto_approved"
     TASK_REJECTED = "task.rejected"
     TASK_CANCELLED = "task.cancelled"
