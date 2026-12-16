@@ -147,6 +147,12 @@ async def test_webhook_failure_counts_metric(monkeypatch):
 
     import httpx
 
+    from app.core import webhook_guard
+
+    async def _fake_resolve(url: str):
+        return None, "93.184.216.34"
+
+    monkeypatch.setattr(webhook_guard, "resolve_webhook_target", _fake_resolve)
     monkeypatch.setattr(httpx, "AsyncClient", _BoomClient)
     ok = await delivery.send_webhook(url="https://hooks.test/x", payload={"a": 1})
     assert ok is False

@@ -9,7 +9,9 @@ the metrics registry.
 from __future__ import annotations
 
 import asyncio
+import json
 import smtplib
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -105,14 +107,47 @@ async def send_email(*, to: str, subject: str, body: str) -> bool:
 
 
 async def attempt_webhook(*, url: str, payload: dict[str, Any]) -> tuple[bool, str | None]:
-    """Try one webhook post. Returns (ok, error text)."""
+    """Try one webhook post. Returns (ok, error text).
+
+    The destination is checked before every attempt: HTTPS only, public
+    addresses only, optional allowlist. The request connects to the checked
+    IP with the real host name in the Host header and TLS SNI. Redirects are
+    not followed and proxy env vars are ignored. With a signing secret set,
+    an HMAC-SHA256 header signs the timestamp and exact body bytes.
+    """
     if not url:
         return False, "Webhook URL is empty"
+    from urllib.parse import urlsplit
+
+    from app.core.webhook_guard import pinned_url, resolve_webhook_target, sign_payload
+
+    guard_error, ip = await resolve_webhook_target(url)
+    if guard_error:
+        inc("netcomply_notification_deliveries_blocked_total")
+        log.warning("notification_webhook_blocked", reason=guard_error)
+        return False, guard_error
+    settings = get_settings()
+    body = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    if settings.webhook_signing_secret:
+        timestamp = str(int(time.time()))
+        headers["X-Netcomply-Timestamp"] = timestamp
+        headers["X-Netcomply-Signature"] = sign_payload(
+            body, secret=settings.webhook_signing_secret, timestamp=timestamp
+        )
+    send_url, host_header = pinned_url(url, ip)
+    headers["Host"] = host_header
+    hostname = (urlsplit(url).hostname or "").lower().rstrip(".")
     try:
         import httpx
 
-        async with httpx.AsyncClient(timeout=5) as client:
-            response = await client.post(url, json=payload)
+        async with httpx.AsyncClient(timeout=5, follow_redirects=False, trust_env=False) as client:
+            response = await client.post(
+                send_url,
+                content=body,
+                headers=headers,
+                extensions={"sni_hostname": hostname},
+            )
             response.raise_for_status()
     except Exception as exc:
         inc("netcomply_notification_delivery_failures_total")

@@ -1696,7 +1696,18 @@ Audit export (Item 6):
 GET /api/v1/audit-events/export?format=csv|pdf&event_type=&task_id=&device_id=&from=&to=&limit=
     requires audit.read; returns a download (attachment) of the filtered
     events, newest first. limit defaults to 10000 (max 50000). from/to are
-    ISO 8601 timestamps. Metadata secrets are redacted in the file.
+    ISO 8601 timestamps. Metadata secrets are redacted in the file. The
+    response is streamed in batches of 1000 rows (keyset paging), so large
+    exports use little memory.
+
+Notifications live stream (follow-up 8):
+
+```text
+GET /api/v1/notifications/stream?token=<jwt>
+    requires task.read; text/event-stream. Sends `event: notification` with
+    the same JSON as a list item when a new notification appears for the
+    user, plus comment keepalives every 15 s. The bell uses EventSource and
+    keeps a 30 s poll as fallback.
 ```
 
 Approval history records from GET /api/v1/approvals now include

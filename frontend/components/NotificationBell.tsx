@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { api, getToken } from "@/lib/api";
 
 type NotificationItem = {
   id: string;
@@ -29,8 +29,23 @@ export default function NotificationBell() {
 
   useEffect(() => {
     void load();
+    // Polling stays as a fallback when the live stream is not available.
     const timer = setInterval(() => void load(), 30000);
-    return () => clearInterval(timer);
+    const token = getToken();
+    let source: EventSource | null = null;
+    if (token) {
+      source = new EventSource(`/api/v1/notifications/stream?token=${encodeURIComponent(token)}`);
+      source.addEventListener("notification", () => void load());
+      source.onerror = () => {
+        // Close on error; the 30 s poll keeps the bell fresh until reload.
+        source?.close();
+        source = null;
+      };
+    }
+    return () => {
+      clearInterval(timer);
+      source?.close();
+    };
   }, []);
 
   const unread = items.filter((i) => !i.read_at).length;

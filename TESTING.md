@@ -1069,7 +1069,11 @@ and CI run the same checks.
 Follow-up coverage (v0.5): `tests/unit/test_alerts_export.py` covers alert
 thresholds and CSV/PDF export format; `tests/integration/test_followups3.py`
 covers delivery retries, audit export, retention purge, and metric
-persistence across a restart.
+persistence across a restart. `tests/unit/test_webhook_guard.py` covers
+webhook URL checks, allowlist, IP pinning, signatures, and streaming
+CSV/PDF output; `tests/integration/test_followups4.py` covers unsafe
+preference rejection, blocked webhook sends, the notification stream, and
+keyset-paged export.
 
 ---
 

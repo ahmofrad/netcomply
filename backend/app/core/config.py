@@ -86,6 +86,15 @@ class Settings(BaseSettings):
     audit_retention_days: int = 365
     retention_sweep_interval_seconds: int = 3600
 
+    # Webhook safety (follow-up 1). Comma-separated host names or "*.domain"
+    # entries. Empty allows any public HTTPS host. A non-empty signing secret
+    # adds an X-Netcomply-Signature HMAC header to each webhook POST.
+    webhook_allowlist: str = ""
+    webhook_signing_secret: str = ""  # never logged
+    # The notification bell listens on a server-sent events stream that polls
+    # the database this often.
+    notification_stream_poll_seconds: int = 2
+
     ssh_connect_timeout_seconds: int = 15
     ssh_command_timeout_seconds: int = 60
 

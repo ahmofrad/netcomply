@@ -878,6 +878,23 @@ password) at error level; repeated stuck-task sweep errors log
 title, body, kind, and task id, and queued payloads are stored in the
 database without secrets.
 
+Webhook targets are checked on save and before every send: `https://` only,
+no user info, no single-label or `.local`/`.internal` hosts, and every DNS
+answer must be a public address. `NETCOMPLY_WEBHOOK_ALLOWLIST` can limit
+hosts further (exact or `*.domain`). The request connects to the checked IP
+with the real host name in the Host header and TLS SNI, does not follow
+redirects, and ignores proxy environment variables. With
+`NETCOMPLY_WEBHOOK_SIGNING_SECRET` set, each POST carries
+`X-Netcomply-Timestamp` and `X-Netcomply-Signature: sha256=<hmac>` over
+`timestamp + "." + body`. Blocked attempts count in
+`netcomply_notification_deliveries_blocked_total` and log
+`notification_webhook_blocked`.
+
+The notification stream (`GET /api/v1/notifications/stream`) uses the same
+login as other endpoints. EventSource cannot send headers, so it passes the
+token as the `token` query parameter; it returns only notifications visible
+to the signed-in user.
+
 Audit export requires `audit.read` and redacts metadata before writing CSV
 or PDF. Audit retention deletes rows older than
 `NETCOMPLY_AUDIT_RETENTION_DAYS` (default 365); normal application flows

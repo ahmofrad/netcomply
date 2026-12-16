@@ -805,7 +805,13 @@ and delivery retries that run out (`alert_notification_delivery_failed`).
 External notification delivery (email SMTP, webhooks) goes through a
 database queue (`notification_deliveries`) with a runner loop that retries
 failures with a growing delay. Audit retention runs in its own runner loop
-(default hourly).
+(default hourly). Webhook sends use a guard module (`app/core/webhook_guard.py`)
+for HTTPS/public-address checks, IP pinning, and HMAC signing.
+
+The bell gets live updates from a server-sent events endpoint that polls
+the notifications table every `NETCOMPLY_NOTIFICATION_STREAM_POLL_SECONDS`
+and keeps a 30 s client poll as fallback. Audit export streams rows from
+the database in keyset-paged batches and writes CSV or PDF bytes as it goes.
 
 Future counters may include:
 
