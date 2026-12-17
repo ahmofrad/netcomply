@@ -24,6 +24,7 @@ class Task(UUIDPrimaryKeyMixin, Base):
         Index("ix_tasks_created_at", "created_at"),
         # Item 12: list filters by status and sorts by created_at.
         Index("ix_tasks_status_created_at", "status", "created_at"),
+        Index("ix_tasks_parent_task_id", "parent_task_id"),
     )
 
     task_type: Mapped[str] = mapped_column(
@@ -36,6 +37,9 @@ class Task(UUIDPrimaryKeyMixin, Base):
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     chat_session_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
+    parent_task_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True
+    )
     original_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
     intent_version: Mapped[str | None] = mapped_column(String(16), nullable=True)
     intent_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)

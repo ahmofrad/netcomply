@@ -52,6 +52,7 @@ class MessageOut(BaseModel):
     role: str
     content: str
     task_id: str | None = None
+    metadata: dict | None = None
     created_at: str | None = None
 
 
@@ -67,6 +68,7 @@ def _serialize_message(m: ChatMessage) -> MessageOut:
         role=m.role,
         content=m.content,
         task_id=str(m.task_id) if m.task_id else None,
+        metadata=m.metadata_json,
         created_at=m.created_at.isoformat() if m.created_at else None,
     )
 
@@ -247,30 +249,25 @@ async def search_messages(
         has_fts = False
         await session.rollback()
     if has_fts:
-        rows = (
-            await session.execute(
-                text(
-                    "SELECT m.id, m.session_id, m.role, m.content, m.created_at, s.title "
-                    "FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id "
-                    "WHERE m.search_tsv @@ plainto_tsquery('simple', :q) "
-                    + (
-                        "AND s.owner_user_id = :uid "
-                        if current.id is not None and "user.manage" not in current.permissions
-                        else ""
-                    )
-                    + "ORDER BY m.created_at DESC LIMIT :lim"
-                ),
-                {
-                    "q": q,
-                    "lim": limit,
-                    **(
-                        {"uid": current.id}
-                        if current.id is not None and "user.manage" not in current.permissions
-                        else {}
-                    ),
-                },
+        scoped_fts = current.id is not None and "user.manage" not in current.permissions
+        if scoped_fts:
+            fts_stmt = text(
+                "SELECT m.id, m.session_id, m.role, m.content, m.created_at, s.title "
+                "FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id "
+                "WHERE m.search_tsv @@ plainto_tsquery('simple', :q) "
+                "AND s.owner_user_id = :uid "
+                "ORDER BY m.created_at DESC LIMIT :lim"
             )
-        ).fetchall()
+            fts_params = {"q": q, "lim": limit, "uid": current.id}
+        else:
+            fts_stmt = text(
+                "SELECT m.id, m.session_id, m.role, m.content, m.created_at, s.title "
+                "FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id "
+                "WHERE m.search_tsv @@ plainto_tsquery('simple', :q) "
+                "ORDER BY m.created_at DESC LIMIT :lim"
+            )
+            fts_params = {"q": q, "lim": limit}
+        rows = (await session.execute(fts_stmt, fts_params)).fetchall()
         items = [
             {
                 "id": str(r[0]),
@@ -351,24 +348,43 @@ async def send_message(
         title_task.add_done_callback(_TITLE_TASKS.discard)
 
     service = TaskService(session, get_runner())
-    task = await service.create_from_message(
+    task, answer = await service.handle_chat_message(
         payload.content, session_id=session_id, requester_id=current.id, current_user=current
     )
 
-    assistant_text = _assistant_text(task)
-    assistant_msg = ChatMessage(
-        session_id=session_id,
-        role="assistant",
-        content=assistant_text,
-        task_id=task.id,
-        metadata_json={"task_status": task.status},
-    )
-    session.add(assistant_msg)
-    out = MessageWithTaskOut(
-        message=_serialize_message(user_msg),
-        assistant_message=_serialize_message(assistant_msg),
-        task={"id": str(task.id), "status": task.status},
-    )
+    if answer is not None:
+        assistant_msg = ChatMessage(
+            session_id=session_id,
+            role="assistant",
+            content=answer.answer,
+            task_id=None,
+            metadata_json={
+                "mode": "answer",
+                "referenced_task_ids": answer.referenced_task_ids,
+            },
+        )
+        session.add(assistant_msg)
+        out = MessageWithTaskOut(
+            message=_serialize_message(user_msg),
+            assistant_message=_serialize_message(assistant_msg),
+            task=None,
+        )
+    else:
+        assert task is not None
+        assistant_text = _assistant_text(task)
+        assistant_msg = ChatMessage(
+            session_id=session_id,
+            role="assistant",
+            content=assistant_text,
+            task_id=task.id,
+            metadata_json={"task_status": task.status},
+        )
+        session.add(assistant_msg)
+        out = MessageWithTaskOut(
+            message=_serialize_message(user_msg),
+            assistant_message=_serialize_message(assistant_msg),
+            task={"id": str(task.id), "status": task.status},
+        )
     await idempotency_store(
         session, current, "chat.send_message", idempotency_key, body, out.model_dump(mode="json")
     )
@@ -426,18 +442,18 @@ async def stream_session(
 
     async def event_stream():
         last_status = None
+        seen_followups: dict[str, str] = {}
         deadline = asyncio.get_event_loop().time() + 600.0
-        # Track the most recent task in the session across the stream.
-        # agent_loop follow-ups (PRD §13a) share the chat session but are
-        # backend-internal; streaming them would hijack the stream after the
-        # primary task completes and the UI (which matches on its own task
-        # id) would never see the primary's terminal `done` event.
+        # Track the most recent primary task in the session across the stream.
+        # agent_loop follow-ups are streamed via `followup` events keyed to
+        # the primary task and included in `done.followups`.
         from sqlalchemy import or_, select
 
         user_facing = or_(Task.source.is_(None), Task.source != "agent_loop")
         while True:
             if await request.is_disconnected():
                 return
+            session.expire_all()
             row = (
                 await session.execute(
                     select(Task)
@@ -455,6 +471,37 @@ async def stream_session(
                 if row.status != last_status:
                     last_status = row.status
                     yield _sse_event("task", payload)
+
+                follow_rows = (
+                    (
+                        await session.execute(
+                            select(Task)
+                            .where(Task.parent_task_id == row.id)
+                            .order_by(Task.created_at)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                for idx, ft in enumerate(follow_rows, start=1):
+                    fid = str(ft.id)
+                    if seen_followups.get(fid) != ft.status:
+                        seen_followups[fid] = ft.status
+                        intent = ft.intent_json or {}
+                        yield _sse_event(
+                            "followup",
+                            {
+                                "parent_task_id": str(row.id),
+                                "task_id": fid,
+                                "round": idx,
+                                "status": ft.status,
+                                "reason": intent.get("reason") or "",
+                                "capabilities": [
+                                    str(a.get("capability", "")) for a in intent.get("actions", [])
+                                ],
+                            },
+                        )
+
                 if row.status not in _ACTIVE_TASK_STATES:
                     result = (
                         (
@@ -469,11 +516,40 @@ async def stream_session(
                     )
                     from app.tasks.service import serialize_result
 
+                    followups_payload: list[dict] = []
+                    for idx, ft in enumerate(follow_rows, start=1):
+                        f_res = (
+                            (
+                                await session.execute(
+                                    select(TaskResult)
+                                    .where(TaskResult.task_id == ft.id)
+                                    .order_by(TaskResult.created_at)
+                                )
+                            )
+                            .scalars()
+                            .all()
+                        )
+                        f_intent = ft.intent_json or {}
+                        followups_payload.append(
+                            {
+                                "task_id": str(ft.id),
+                                "round": idx,
+                                "status": ft.status,
+                                "reason": f_intent.get("reason") or "",
+                                "capabilities": [
+                                    str(a.get("capability", ""))
+                                    for a in f_intent.get("actions", [])
+                                ],
+                                "items": [serialize_result(r) for r in f_res],
+                            }
+                        )
+
                     yield _sse_event(
                         "done",
                         {
                             **payload,
                             "results": [serialize_result(r) for r in result],
+                            "followups": followups_payload,
                         },
                     )
                     return

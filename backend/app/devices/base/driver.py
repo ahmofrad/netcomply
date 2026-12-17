@@ -24,6 +24,7 @@ class ConnectionTarget:
     platform: str
     device_id: str
     hostname: str
+    vdom: str | None = None
 
 
 @dataclass

@@ -7,13 +7,16 @@ AWAITING_APPROVAL until Milestone 3. Every transition is validated.
 
 from __future__ import annotations
 
+import builtins
 import uuid
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.ai.digests import build_session_results_digest
+from app.ai.schemas import ChatAnswer
 from app.ai.service import AIService
 from app.audit.service import AuditService
 from app.capabilities import registry as capability_registry
@@ -35,7 +38,18 @@ class TaskService:
         self.resolver = TargetResolver(session)
         self.current_user: CurrentUser | None = None
 
-    async def _interpret_with_external_catalog(self, ai, message, *, context, digest, current_user):
+    async def _interpret_with_external_catalog(
+        self,
+        ai,
+        message,
+        *,
+        context,
+        digest,
+        current_user,
+        session_results: list[dict[str, Any]] | None = None,
+        knowledge_context: list[dict[str, Any]] | None = None,
+        allow_answer: bool = False,
+    ):
         """Add only explicitly administrator-allowed remote tools to the prompt.
 
         A remote description is data, not a capability grant. The backend resolves
@@ -62,7 +76,20 @@ class TaskService:
                 ai.provider, external_tools, self._resolve_external_intent_payload
             )
             ai = AIService(provider)
-        return await ai.interpret(message, context=context, inventory_digest=digest)
+        if allow_answer:
+            return await ai.interpret_chat_turn(
+                message,
+                context=context,
+                inventory_digest=digest,
+                session_results=session_results,
+                knowledge_context=knowledge_context,
+            )
+        return await ai.interpret(
+            message,
+            context=context,
+            inventory_digest=digest,
+            knowledge_context=knowledge_context,
+        )
 
     async def _resolve_external_intent_payload(self, raw: dict[str, Any]) -> dict[str, Any]:
         """Replace untrusted alias/arguments with server-owned identity/schema."""
@@ -120,6 +147,90 @@ class TaskService:
         action["parameters"] = params.model_dump(mode="json")
         return raw
 
+    async def handle_chat_message(
+        self,
+        message: str,
+        *,
+        session_id: uuid.UUID | None,
+        requester_id: uuid.UUID | None = None,
+        current_user: CurrentUser | None = None,
+    ) -> tuple[Task | None, ChatAnswer | None]:
+        """Handle a chat message: may produce a conversational ChatAnswer or a Task."""
+        self.current_user = current_user
+        from app.inventory.netbox_import_tasks import netbox_import_request
+
+        import_request = netbox_import_request(message)
+        if import_request is not None:
+            task = await self.create_from_message(
+                message,
+                session_id=session_id,
+                requester_id=requester_id,
+                current_user=current_user,
+            )
+            return task, None
+
+        ai = AIService()
+        digest = await self.resolver.inventory_digest()
+        context = await self._build_context(session_id) if session_id else []
+        session_results = await self._build_session_results(session_id) if session_id else []
+        knowledge_context = await self._retrieve_knowledge(message)
+
+        try:
+            decision = await self._interpret_with_external_catalog(
+                ai,
+                message,
+                context=context,
+                digest=digest,
+                current_user=current_user,
+                session_results=session_results,
+                knowledge_context=knowledge_context,
+                allow_answer=True,
+            )
+        except NetcomplyError as exc:
+            task = Task(
+                task_type="OBSERVE",
+                status=TaskStatus.CREATED.value,
+                chat_session_id=session_id,
+                original_prompt=message,
+                source="chat",
+                requester_id=requester_id,
+            )
+            self.session.add(task)
+            await self.session.flush()
+            await self.audit.record(AuditEventType.TASK_CREATED, task_id=task.id)
+            await self._transition(task, TaskStatus.INTERPRETING)
+            await self._fail(task, exc)
+            return task, None
+
+        if isinstance(decision, ChatAnswer):
+            await self.audit.record(
+                AuditEventType.CHAT_ANSWERED,
+                actor_user_id=requester_id,
+                metadata={
+                    "session_id": str(session_id) if session_id else None,
+                    "referenced_task_ids": decision.referenced_task_ids,
+                },
+            )
+            return None, decision
+
+        task = Task(
+            task_type="OBSERVE",
+            status=TaskStatus.CREATED.value,
+            chat_session_id=session_id,
+            original_prompt=message,
+            source="chat",
+            requester_id=requester_id,
+        )
+        self.session.add(task)
+        await self.session.flush()
+        await self.audit.record(AuditEventType.TASK_CREATED, task_id=task.id)
+        try:
+            await self._transition(task, TaskStatus.INTERPRETING)
+            await self._run_pipeline(task, decision, current_user=current_user, interpreted=True)
+        except NetcomplyError as exc:
+            await self._fail(task, exc)
+        return task, None
+
     async def create_from_message(
         self,
         message: str,
@@ -139,6 +250,8 @@ class TaskService:
                     code=ErrorCode.PERMISSION_DENIED,
                     http_status=403,
                 )
+            device_kind: Literal["switch", "firewall"] = "switch"
+            preview_id: uuid.UUID | None = None
             if import_request is False:
                 from app.inventory.netbox_import_tasks import latest_preview_id
 
@@ -149,25 +262,29 @@ class TaskService:
                         code=ErrorCode.PERMISSION_DENIED,
                         http_status=403,
                     )
-                import_request = await latest_preview_id(self.session, requester_id)
-                if import_request is None:
+                preview_id = await latest_preview_id(self.session, requester_id)
+                if preview_id is None:
                     raise ValidationFailedError(
                         "No current NetBox import preview was found. "
                         "Ask to import devices from NetBox first."
                     )
+            elif import_request in ("switch", "firewall"):
+                device_kind = import_request
             from app.inventory.netbox_import_tasks import create_netbox_import_task
 
             return await create_netbox_import_task(
                 self.session,
                 self.runner,
                 current_user,
-                preview_id=import_request,
+                preview_id=preview_id,
+                device_kind=device_kind,
                 chat_session_id=session_id,
                 original_prompt=message,
             )
         ai = AIService()
         digest = await self.resolver.inventory_digest()
         context = await self._build_context(session_id) if session_id else []
+        knowledge_context = await self._retrieve_knowledge(message)
 
         task = Task(
             task_type="OBSERVE",
@@ -184,7 +301,12 @@ class TaskService:
         try:
             await self._transition(task, TaskStatus.INTERPRETING)
             intent = await self._interpret_with_external_catalog(
-                ai, message, context=context, digest=digest, current_user=current_user
+                ai,
+                message,
+                context=context,
+                digest=digest,
+                current_user=current_user,
+                knowledge_context=knowledge_context,
             )
             return await self._run_pipeline(
                 task, intent, current_user=current_user, interpreted=True
@@ -378,27 +500,16 @@ class TaskService:
             self.session.add(task_action)
             task_actions_created.append(task_action)
 
-        # PLAN/VERIFY classes have no executor in v0.1 yet.
-        if task.task_type in {"PLAN", "VERIFY"}:
-            await self._transition(task, TaskStatus.UNSUPPORTED)
-            task.error_code = "UNSUPPORTED"
-            task.error_message = "PLAN/VERIFY task classes arrive in a later milestone."
-            from datetime import UTC, datetime
-
-            task.completed_at = datetime.now(UTC)
-            await self.session.commit()
-            return task
-
-        if task.task_type == "CHANGE":
+        if task.task_type in {"CHANGE", "PLAN"}:
             # Planning touches devices, so it runs in the TaskRunner
-            # (ADR-0007). Task stays in PLANNING; runner drives
-            # PLANNING → READY → AWAITING_APPROVAL.
+            # (ADR-0007). CHANGE drives PLANNING → READY → AWAITING_APPROVAL;
+            # PLAN completes as a dry-run preview without awaiting execution.
             await self.session.commit()
             await self._submit(task)
             return task
 
         await self._transition(task, TaskStatus.READY)
-        # READY → EXECUTING is performed by the runner.
+        # READY → EXECUTING is performed by the runner (OBSERVE & VERIFY).
         await self.session.commit()
         await self._submit(task)
         return task
@@ -435,6 +546,50 @@ class TaskService:
             context.append(entry)
         return context
 
+    async def _build_session_results(
+        self, session_id: uuid.UUID, max_tasks: int = 3
+    ) -> list[dict[str, Any]]:
+        """Collect bounded, redacted results from recent completed tasks in this session."""
+        from app.models.inventory import Device
+
+        recent_tasks = (
+            (
+                await self.session.execute(
+                    select(Task)
+                    .where(
+                        Task.chat_session_id == session_id,
+                        Task.status.in_([TaskStatus.SUCCESS.value, TaskStatus.PARTIAL.value]),
+                    )
+                    .order_by(Task.created_at.desc())
+                    .limit(max_tasks)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if not recent_tasks:
+            return []
+        tasks_with_results: list[tuple[Task, list[TaskResult]]] = []
+        device_ids: set[uuid.UUID] = set()
+        for t in recent_tasks:
+            rows = await session_results(self.session, t.id)
+            if rows:
+                tasks_with_results.append((t, rows))
+                for r in rows:
+                    if r.device_id is not None:
+                        device_ids.add(r.device_id)
+        if not tasks_with_results:
+            return []
+        device_names: dict[uuid.UUID, str] = {}
+        if device_ids:
+            devs = (
+                (await self.session.execute(select(Device).where(Device.id.in_(device_ids))))
+                .scalars()
+                .all()
+            )
+            device_names = {d.id: d.hostname for d in devs}
+        return build_session_results_digest(tasks_with_results, device_names, max_tasks=max_tasks)
+
     async def get(self, task_id: uuid.UUID) -> Task:
         result = await self.session.execute(
             select(Task).options(selectinload(Task.targets)).where(Task.id == task_id)
@@ -470,12 +625,14 @@ class TaskService:
         )
         return list(result.scalars().all()), total
 
-    async def results(self, task_id: uuid.UUID) -> dict[str, Any]:
+    async def results(
+        self, task_id: uuid.UUID, *, include_followups: bool = False
+    ) -> dict[str, Any]:
         await self.get(task_id)
         rows = await session_results(self.session, task_id)
         succeeded = sum(1 for r in rows if r.status == "SUCCESS")
         failed = sum(1 for r in rows if r.status == "FAILED")
-        return {
+        out: dict[str, Any] = {
             "task_id": str(task_id),
             "summary": {
                 "results": len(rows),
@@ -484,6 +641,34 @@ class TaskService:
             },
             "items": [serialize_result(r) for r in rows],
         }
+        if include_followups:
+            follow_tasks = (
+                (
+                    await self.session.execute(
+                        select(Task).where(Task.parent_task_id == task_id).order_by(Task.created_at)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            followups: list[dict[str, Any]] = []
+            for idx, ft in enumerate(follow_tasks, start=1):
+                f_rows = await session_results(self.session, ft.id)
+                intent = ft.intent_json or {}
+                followups.append(
+                    {
+                        "task_id": str(ft.id),
+                        "round": idx,
+                        "status": ft.status,
+                        "reason": intent.get("reason") or "",
+                        "capabilities": [
+                            str(a.get("capability", "")) for a in intent.get("actions", [])
+                        ],
+                        "items": [serialize_result(r) for r in f_rows],
+                    }
+                )
+            out["followups"] = followups
+        return out
 
     async def create_rollback_task(self, source_task_id: uuid.UUID, current_user) -> Task:
         """Rollback = a new CHANGE task of inverse actions for VERIFIED items
@@ -579,6 +764,14 @@ class TaskService:
         await self.session.commit()
         await self._submit(task)
         return task
+
+    async def _retrieve_knowledge(self, message: str) -> builtins.list[dict[str, Any]]:
+        try:
+            from app.knowledge.service import KnowledgeService
+
+            return await KnowledgeService(self.session).retrieve_for_prompt(message, limit=4)
+        except Exception:
+            return []
 
     async def _submit(self, task: Task) -> None:
         try:

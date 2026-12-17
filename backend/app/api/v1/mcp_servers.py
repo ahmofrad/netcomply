@@ -52,6 +52,15 @@ class McpInvoke(BaseModel):
     schema_hash: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
+@router.get("/templates")
+async def list_templates(
+    _current: CurrentUser = Depends(require("mcp.read")),
+):
+    from app.integrations.mcp_templates import MCP_CONNECTOR_TEMPLATES
+
+    return {"items": MCP_CONNECTOR_TEMPLATES}
+
+
 @router.get("")
 async def list_servers(
     session: AsyncSession = Depends(get_db), current: CurrentUser = Depends(require("mcp.read"))

@@ -668,6 +668,24 @@ Reads (normalized):
                      missing_av_policies — full detail rows for exactly the
                      policies without AV, capped at 100 — by_utm_status,
                      by_av_profile) computed over the full result.
+  vdom.list          CMDB /api/v2/cmdb/system/vdom (gracefully falls back to
+                     single-VDOM root when multi-VDOM is disabled).
+                     Setting `device.vdom` or passing `vdom` scopes CMDB &
+                     monitor reads/writes via `?vdom=`; `vdom="*"` fans out
+                     reads across all configured VDOMs.
+  system.get_resources  /api/v2/monitor/system/resource/usage (CPU & memory)
+  system.get_inventory  /api/v2/monitor/system/status (chassis PID/serial/OS)
+  system.get_clock   /api/v2/monitor/system/time + CMDB system/ntp
+  system.get_logs    /api/v2/log/memory/event/system (disk fallback, redacted)
+  arp.list           /api/v2/monitor/network/arp (system/arp fallback)
+  routing.get_routes /api/v2/monitor/router/ipv4 (CIDR & nexthop normalized)
+  routing.get_neighbors  /api/v2/monitor/router/{bgp,ospf}/neighbors
+  ha.status          CMDB system/ha + monitor/system/ha-checksums & ha-peer
+  firewall.session.list  /api/v2/monitor/firewall/session (filtered & bounded)
+  firewall.policy.lookup /api/v2/monitor/firewall/policy-lookup (5-tuple match)
+  vpn.ipsec.list     /api/v2/monitor/vpn/ipsec (Phase-1 & Phase-2 tunnels)
+  firewall.vip.list  CMDB /api/v2/cmdb/firewall/vip
+  firewall.service.list CMDB /api/v2/cmdb/firewall.service/custom
 
 Validated against a FortiGate-1800F running FortiOS 7.2.13 (lab: FW-HQ-01).
 
@@ -696,10 +714,11 @@ Not supported yet: cli.show, device.get_users, firewall policy REORDERING,
 policy edits in place (create+delete only), and route changes.
 
 Security notes:
-- TOFU host-key enrollment is SSH-only; REST connections skip it
-  (get_host_key returns None). FortiGates commonly use self-signed TLS
-  certificates, so certificate verification is disabled — certificate pinning
-  is a documented follow-up. Deploy accordingly (trusted management network).
+- TOFU peer certificate pinning applies via `get_host_key()` (SHA-256 X.509
+  fingerprint stored in `device_host_keys`).
+- TLS PKI verification defaults to `false` for self-signed TOFU labs
+  (`NETCOMPLY_FORTIOS_VERIFY_TLS=false`) and can be enabled via
+  `NETCOMPLY_FORTIOS_VERIFY_TLS=true` and optional `NETCOMPLY_FORTIOS_CA_BUNDLE`.
 - API tokens/credentials are read from the credential profile like any other
   secret; they are never logged or returned by the API.
 ```
@@ -803,6 +822,97 @@ Security notes:
 - Status: implemented against documented FMC response shapes with
   httpx.MockTransport fixtures (tests/unit/test_ftd_driver.py).
   NOT yet validated against a live FMC/FTD; do that before production use.
+
+---
+
+## 25d. FortiManager & FortiAnalyzer Drivers (JSON-RPC)
+
+FortiManager (`fortimanager`) and FortiAnalyzer (`fortianalyzer`) share an
+async JSON-RPC 2.0 client (`app/integrations/fortinet_manager.py`, `POST /jsonrpc`)
+supporting `/sys/login/user` session auth (+ automatic re-login on expiry) or
+Bearer API tokens (`username="token"`), configurable TLS/CA verification
+(`NETCOMPLY_FORTIMANAGER_VERIFY_TLS`, `NETCOMPLY_FORTIANALYZER_VERIFY_TLS`),
+optional URL overrides (`NETCOMPLY_FORTIMANAGER_URL`,
+`NETCOMPLY_FORTIANALYZER_URL`), and SHA-256 TLS TOFU pinning.
+
+```text
+FortiManagerDriver (vendor=fortinet, platform=fortimanager, device_type=management):
+  device.get_facts, fortimanager.adom.list, fortimanager.device.list,
+  fortimanager.package.list, firewall.policy.list, fortimanager.install.preview
+
+FortiAnalyzerDriver (vendor=fortinet, platform=fortianalyzer, device_type=management):
+  device.get_facts, system.get_logs, fortianalyzer.device.list,
+  fortianalyzer.logs.search (traffic/event/utm/attack logview search + poll)
+```
+
+---
+
+## 25e. FortiWeb WAF Driver (REST API `/api/v2.0/...`)
+
+FortiWeb (`vendor=fortinet`, `platform=fortiweb`, `device_type=waf`, `transport=https`)
+uses FortiWeb's REST v2.0 API with either Bearer API tokens (`username="token"`) or
+`/api/v2.0/user/login` token sessions (plus Basic auth fallback), configurable TLS
+settings (`NETCOMPLY_FORTIWEB_VERIFY_TLS`, `NETCOMPLY_FORTIWEB_CA_BUNDLE`), and
+X.509 SHA-256 TOFU pinning (`get_host_key()`).
+
+```text
+Reads (normalized):
+  device.get_facts, device.get_config, config.backup, interface.list, interface.get,
+  system.get_resources, system.get_inventory, system.get_clock, ha.status,
+  waf.virtual_server.list, waf.server_pool.list, waf.policy.list, waf.cert.list,
+  waf.logs.attack, waf.logs.traffic, waf.ip_list.list
+
+Approval-gated writes (plan -> pre-check -> approval -> lock -> verify -> rollback metadata):
+  waf.server_pool.set_member_status  (blocks disabling the last healthy pool member)
+  waf.ip_list.add / waf.ip_list.remove (blocks blacklisting the device management IP)
+  waf.policy.set_status
+```
+
+---
+
+## 25f. Cisco NX-OS Driver (`cisco/nxos`)
+
+`CiscoNXOSDriver` (`app/devices/cisco_nxos/`) connects over async SSH using Scrapli
+`AsyncNXOSDriver` and parses operational output with `ntc-templates` (`cisco_nxos`),
+enforcing SSH host-key TOFU pinning via `get_scrapli_host_key`.
+
+Supported capabilities: `device.get_facts`, `device.get_config`, `config.backup`,
+`config.diff`, `interface.list`, `interface.get`, `interface.errors`,
+`interface.summary`, `neighbor.list`, `vlan.list`, `mac.list`, `arp.list`,
+`routing.get_routes`, `routing.get_neighbors`, `redundancy.list` (HSRP),
+`etherchannel.list`, `vrf.list`, `acl.list`, `system.get_resources`,
+`system.get_environment`, `system.get_inventory`, `system.get_clock`, `system.get_logs`,
+`interface.get_transceiver`, platform-aware `cli.show` & `cli.diagnostic`, plus writes
+`interface.shutdown`, `interface.no_shutdown`, `interface.set_description`,
+`interface.set_vlan`, `vlan.create`, `vlan.delete`, `config.save`.
+
+---
+
+## 25g. Cisco ASA Driver (`cisco/asa`)
+
+`CiscoASADriver` (`app/devices/cisco_asa/`) connects over async SSH using Scrapli
+`AsyncGenericDriver` configured with ASA privilege escalation and `terminal pager 0`,
+parsing outputs with `ntc-templates` (`cisco_asa`).
+
+Supported capabilities: `device.get_facts`, `device.get_config`, `config.backup`,
+`interface.list`, `interface.get`, `interface.errors`, `arp.list`,
+`routing.get_routes`, `routing.get_neighbors`, `acl.list`, `ha.status` (`show failover`),
+`vpn.ipsec.list` (`show crypto ipsec sa`), `system.get_resources`,
+`system.get_inventory`, `system.get_logs`, platform-aware `cli.show` &
+`cli.diagnostic`, plus writes `interface.shutdown`, `interface.no_shutdown`,
+`interface.set_description`, `config.save`.
+
+---
+
+## 25h. Multi-Vendor ("etc.") Outbound MCP Connector Pattern
+
+Additional vendor OSes and infrastructure tools (e.g., LibreNMS SNMP monitoring,
+Zabbix/PRTG alerts, NetBox CMDB, MikroTik RouterOS, Juniper Junos, Arista EOS via
+Ansible/Nornir MCP) integrate cleanly without bypassing Netcomply's control plane by
+registering a Streamable HTTP server via `/api/v1/mcp-servers` (connector blueprints
+exposed via `GET /api/v1/mcp-servers/templates` and in Settings -> MCP). Each tool
+remains SHA-256 descriptor-pinned, RBAC-gated, and explicitly allow-listed before AI
+chat or `agent_loop` can invoke it.
 
 ---
 

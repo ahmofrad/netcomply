@@ -105,6 +105,51 @@ export default function TaskResultView({ item }: { item: TaskResultItem }) {
       return <McpObservationView data={item.data} />;
     case "firewall_policies":
       return <FirewallPoliciesTable rows={(item.data.firewall_policies as AnyRow[]) ?? []} />;
+    case "ha_status":
+      return <HaStatusCard ha={(item.data.ha_status as AnyRow) ?? {}} />;
+    case "firewall_sessions":
+      return <GenericTable rows={item.data.firewall_sessions} columns={SESSION_COLUMNS} mono />;
+    case "policy_lookup":
+      return <PolicyLookupCard lookup={(item.data.policy_lookup as AnyRow) ?? {}} />;
+    case "vpn_tunnels":
+      return <GenericTable rows={item.data.vpn_tunnels} columns={VPN_COLUMNS} />;
+    case "vdoms":
+      return <GenericTable rows={item.data.vdoms} columns={VDOM_COLUMNS} />;
+    case "vips":
+      return <GenericTable rows={item.data.vips} columns={VIP_COLUMNS} mono />;
+    case "firewall_services":
+      return <GenericTable rows={item.data.firewall_services} columns={FW_SERVICE_COLUMNS} mono />;
+    case "fmg_adoms":
+      return <GenericTable rows={item.data.fmg_adoms} columns={FMG_ADOM_COLUMNS} />;
+    case "fmg_devices":
+      return <GenericTable rows={item.data.fmg_devices} columns={FMG_DEVICE_COLUMNS} />;
+    case "fmg_packages":
+      return <GenericTable rows={item.data.fmg_packages} columns={FMG_PKG_COLUMNS} />;
+    case "fmg_install_preview":
+      return (
+        <CliOutput
+          command={`install preview ${String((item.data.fmg_install_preview as AnyRow)?.device ?? "")}`}
+          output={String((item.data.fmg_install_preview as AnyRow)?.preview_text ?? "")}
+        />
+      );
+    case "faz_devices":
+      return <GenericTable rows={item.data.faz_devices} columns={FAZ_DEVICE_COLUMNS} />;
+    case "faz_logs":
+      return <GenericTable rows={item.data.faz_logs} columns={FAZ_LOG_COLUMNS} mono />;
+    case "waf_virtual_servers":
+      return <GenericTable rows={item.data.waf_virtual_servers} columns={WAF_VS_COLUMNS} />;
+    case "waf_server_pools":
+      return <WafPoolsView pools={(item.data.waf_server_pools as AnyRow[]) ?? []} />;
+    case "waf_policies":
+      return <GenericTable rows={item.data.waf_policies} columns={WAF_POLICY_COLUMNS} />;
+    case "waf_certs":
+      return <WafCertsTable rows={(item.data.waf_certs as AnyRow[]) ?? []} />;
+    case "waf_attack_logs":
+      return <GenericTable rows={item.data.waf_attack_logs} columns={WAF_ATTACK_LOG_COLUMNS} mono />;
+    case "waf_traffic_logs":
+      return <GenericTable rows={item.data.waf_traffic_logs} columns={WAF_TRAFFIC_LOG_COLUMNS} mono />;
+    case "waf_ip_lists":
+      return <GenericTable rows={item.data.waf_ip_lists} columns={WAF_IPLIST_COLUMNS} mono />;
     default:
       return null;
   }
@@ -883,6 +928,218 @@ const REDUN_COLUMNS: Column[] = [
   { key: "active_router", label: "Active" },
   { key: "standby_router", label: "Standby" },
 ];
+const VDOM_COLUMNS: Column[] = [
+  { key: "name", label: "VDOM", mono: true },
+  { key: "short_name", label: "Short name" },
+  { key: "opmode", label: "Op Mode" },
+  { key: "comments", label: "Comments" },
+];
+const SESSION_COLUMNS: Column[] = [
+  { key: "src_ip", label: "Src IP", mono: true },
+  { key: "src_port", label: "Src Port" },
+  { key: "dst_ip", label: "Dst IP", mono: true },
+  { key: "dst_port", label: "Dst Port" },
+  { key: "protocol", label: "Proto" },
+  { key: "policy_id", label: "Policy ID" },
+  { key: "src_interface", label: "From" },
+  { key: "dst_interface", label: "To" },
+  { key: "bytes", label: "Bytes" },
+];
+const VPN_COLUMNS: Column[] = [
+  { key: "name", label: "Tunnel" },
+  { key: "phase1_name", label: "Phase 1" },
+  { key: "remote_gateway", label: "Remote GW", mono: true },
+  { key: "status", label: "Status" },
+  { key: "incoming_bytes", label: "In Bytes" },
+  { key: "outgoing_bytes", label: "Out Bytes" },
+];
+const VIP_COLUMNS: Column[] = [
+  { key: "name", label: "Name" },
+  { key: "extip", label: "External IP", mono: true },
+  { key: "mappedip", label: "Mapped IP", mono: true },
+  { key: "extintf", label: "Interface" },
+  { key: "extport", label: "Ext Port" },
+  { key: "mappedport", label: "Mapped Port" },
+];
+const FW_SERVICE_COLUMNS: Column[] = [
+  { key: "name", label: "Service" },
+  { key: "category", label: "Category" },
+  { key: "protocol", label: "Protocol" },
+  { key: "tcp_portrange", label: "TCP Ports", mono: true },
+  { key: "udp_portrange", label: "UDP Ports", mono: true },
+];
+const FMG_ADOM_COLUMNS: Column[] = [
+  { key: "name", label: "ADOM" },
+  { key: "os_ver", label: "OS Ver" },
+  { key: "mr", label: "MR" },
+  { key: "state", label: "State" },
+  { key: "desc", label: "Description" },
+];
+const FMG_DEVICE_COLUMNS: Column[] = [
+  { key: "name", label: "Name" },
+  { key: "ip", label: "IP", mono: true },
+  { key: "platform", label: "Platform" },
+  { key: "os_version", label: "OS Version" },
+  { key: "conn_status", label: "Conn Status" },
+  { key: "conf_status", label: "Config Sync" },
+];
+const FMG_PKG_COLUMNS: Column[] = [
+  { key: "name", label: "Package" },
+  { key: "type", label: "Type" },
+  { key: "scope_targets", label: "Targets" },
+  { key: "adom", label: "ADOM" },
+];
+const FAZ_DEVICE_COLUMNS: Column[] = [
+  { key: "name", label: "Device" },
+  { key: "ip", label: "IP", mono: true },
+  { key: "serial_number", label: "Serial", mono: true },
+  { key: "conn_status", label: "Conn Status" },
+  { key: "log_status", label: "Log Status" },
+];
+const FAZ_LOG_COLUMNS: Column[] = [
+  { key: "timestamp", label: "Time", mono: true },
+  { key: "logtype", label: "Type" },
+  { key: "devname", label: "Device" },
+  { key: "srcip", label: "Src IP", mono: true },
+  { key: "dstip", label: "Dst IP", mono: true },
+  { key: "action", label: "Action" },
+  { key: "message", label: "Message" },
+];
+
+function HaStatusCard({ ha }: { ha: AnyRow }) {
+  const members = (Array.isArray(ha.members) ? ha.members : []) as AnyRow[];
+  const sync = String(ha.sync_status ?? "unknown");
+  return (
+    <div className="mt-2">
+      <div className={sync === "out-of-sync" ? "warnbox mb-2" : "infobox mb-2"}>
+        <b>HA Mode:</b> {String(ha.mode ?? "standalone")}
+        {ha.group_name ? ` (${String(ha.group_name)})` : ""} · <b>Sync:</b> {sync}
+      </div>
+      {members.length > 0 && (
+        <GenericTable
+          rows={members}
+          columns={[
+            { key: "hostname", label: "Member" },
+            { key: "serial", label: "Serial", mono: true },
+            { key: "role", label: "Role" },
+            { key: "state", label: "State" },
+          ]}
+        />
+      )}
+    </div>
+  );
+}
+
+function PolicyLookupCard({ lookup }: { lookup: AnyRow }) {
+  const matched = lookup.matched === true;
+  return (
+    <div className={`${matched ? "infobox" : "warnbox"} mt-2`}>
+      <div>
+        <b>{matched ? `Matched Policy ${String(lookup.policy_id ?? "")}` : "No explicit match (deny)"}</b>
+        {lookup.policy_name ? ` — ${String(lookup.policy_name)}` : ""} ·{" "}
+        <b>Action:</b> {String(lookup.action ?? "deny")}
+      </div>
+      <div className="small muted mt-1 mono">
+        {String(lookup.src_ip ?? "?")} → {String(lookup.dst_ip ?? "?")}
+        {lookup.dst_port ? `:${String(lookup.dst_port)}` : ""} ({String(lookup.protocol ?? "tcp")})
+      </div>
+    </div>
+  );
+}
+
+const WAF_VS_COLUMNS: Column[] = [
+  { key: "name", label: "Virtual Server" },
+  { key: "ip", label: "VIP", mono: true },
+  { key: "interface", label: "Interface" },
+  { key: "status", label: "Status" },
+  { key: "ssl", label: "SSL" },
+];
+const WAF_POLICY_COLUMNS: Column[] = [
+  { key: "name", label: "WAF Policy" },
+  { key: "status", label: "Status" },
+  { key: "virtual_server", label: "Virtual Server" },
+  { key: "server_pool", label: "Server Pool" },
+  { key: "protection_profile", label: "Protection Profile" },
+  { key: "monitor_mode", label: "Monitor Mode" },
+];
+const WAF_ATTACK_LOG_COLUMNS: Column[] = [
+  { key: "timestamp", label: "Time", mono: true },
+  { key: "src_ip", label: "Src IP", mono: true },
+  { key: "http_host", label: "Host" },
+  { key: "http_url", label: "URL", mono: true },
+  { key: "attack_type", label: "Attack" },
+  { key: "action", label: "Action" },
+  { key: "threat_level", label: "Severity" },
+];
+const WAF_TRAFFIC_LOG_COLUMNS: Column[] = [
+  { key: "timestamp", label: "Time", mono: true },
+  { key: "src_ip", label: "Src IP", mono: true },
+  { key: "http_method", label: "Method" },
+  { key: "http_host", label: "Host" },
+  { key: "http_url", label: "URL", mono: true },
+  { key: "http_retcode", label: "Code" },
+  { key: "action", label: "Action" },
+];
+const WAF_IPLIST_COLUMNS: Column[] = [
+  { key: "list_name", label: "List" },
+  { key: "ip", label: "IP / CIDR", mono: true },
+  { key: "type", label: "Type" },
+];
+
+function WafPoolsView({ pools }: { pools: AnyRow[] }) {
+  if (pools.length === 0) return <p className="small muted mt-2">No WAF server pools.</p>;
+  return (
+    <div className="mt-2">
+      {pools.map((pool) => (
+        <div key={String(pool.name)} className="mb-3">
+          <p className="small mb-1">
+            <b>{String(pool.name)}</b> · {String(pool.lb_algo ?? "round-robin")} ·{" "}
+            <span className={Number(pool.healthy_count ?? 0) < Number(pool.member_count ?? 0) ? "warn-text" : "success-text"}>
+              {String(pool.healthy_count ?? 0)}/{String(pool.member_count ?? 0)} healthy
+            </span>
+          </p>
+          <GenericTable
+            rows={pool.members}
+            columns={[
+              { key: "ip", label: "Member IP", mono: true },
+              { key: "port", label: "Port" },
+              { key: "status", label: "Admin" },
+              { key: "health", label: "Health" },
+            ]}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function WafCertsTable({ rows }: { rows: AnyRow[] }) {
+  if (rows.length === 0) return <p className="small muted mt-2">No certificates.</p>;
+  return (
+    <div className="table-wrap mt-2">
+      <table className="table">
+        <thead>
+          <tr><th>Certificate</th><th>Subject</th><th>Valid To</th><th>Days Left</th><th>Status</th></tr>
+        </thead>
+        <tbody>
+          {rows.map((c) => (
+            <tr key={String(c.name)}>
+              <td className="mono">{String(c.name)}</td>
+              <td>{String(c.subject ?? "—")}</td>
+              <td className="mono">{String(c.valid_to ?? "—")}</td>
+              <td className="mono">{String(c.days_remaining ?? "—")}</td>
+              <td>
+                <span className={c.status === "expired" ? "danger-text" : c.status === "expiring_soon" ? "warn-text" : "success-text"}>
+                  {String(c.status ?? "unknown")}
+                </span>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
 function ResourcesCard({ resources }: { resources: unknown }) {
   const r = (resources ?? {}) as AnyRow;

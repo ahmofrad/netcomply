@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Query
 from pydantic import BaseModel, ConfigDict
@@ -44,6 +45,7 @@ def _serialize_device(device: Device) -> DeviceOut:
         os_version=device.os_version,
         device_type=device.device_type,
         role=device.role,
+        vdom=getattr(device, "vdom", None),
         site=(
             SiteOut(
                 id=str(device.site.id),
@@ -98,6 +100,11 @@ async def create_device(
     return out
 
 
+class NetboxImportPreview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    device_kind: Literal["switch", "firewall"] = "switch"
+
+
 class NetboxImportConfirm(BaseModel):
     model_config = ConfigDict(extra="forbid")
     preview_id: uuid.UUID
@@ -105,6 +112,7 @@ class NetboxImportConfirm(BaseModel):
 
 @router.post("/netbox-import/preview", status_code=202, response_model=TaskOut)
 async def preview_netbox_import(
+    payload: NetboxImportPreview | None = None,
     session: AsyncSession = Depends(get_db),
     current: CurrentUser = Depends(require("device.create")),
     _limit: None = Depends(rate_limit("mcp.invoke", per_minute=20)),
@@ -112,7 +120,12 @@ async def preview_netbox_import(
     from app.execution.runner import get_runner
     from app.inventory.netbox_import_tasks import create_netbox_import_task
 
-    task = await create_netbox_import_task(session, get_runner(), current)
+    task = await create_netbox_import_task(
+        session,
+        get_runner(),
+        current,
+        device_kind=payload.device_kind if payload is not None else "switch",
+    )
     return _serialize_task(task)
 
 

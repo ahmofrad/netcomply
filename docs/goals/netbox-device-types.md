@@ -234,3 +234,6 @@ device write lock -> apply -> verify -> audit.
 - 2026-12-16: NetBox import labels, messages, and docs now say devices and
   firewalls instead of only switches. FTD device lookup falls back to the
   full device scan when an FMC filter query is rejected.
+- 2026-12-16: NetBox import preview accepts `device_kind` (`switch` or
+  `firewall`) from the API and chat wording, reads the matching NetBox role,
+  and keeps the 100-candidate limit per preview.

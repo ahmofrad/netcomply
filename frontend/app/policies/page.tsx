@@ -8,20 +8,116 @@ import PageHeader from "@/components/PageHeader";
 import { api, type Finding, type Policy } from "@/lib/api";
 import { statusBadge } from "@/lib/status";
 
+const POLICY_PRESETS = [
+  {
+    id: "unused_ports",
+    label: "Unused switch ports (IOS / NX-OS)",
+    conditionCap: "interface.unused_ports",
+    conditionParams: '{"min_days": 30}',
+    remediationCap: "interface.shutdown",
+  },
+  {
+    id: "waf_certs",
+    label: "FortiWeb expiring SSL certificates (<= 30 days)",
+    conditionCap: "waf.cert.list",
+    conditionParams: '{"min_days_remaining": 30}',
+    remediationCap: "",
+  },
+  {
+    id: "waf_monitor",
+    label: "FortiWeb policies in monitor-only mode",
+    conditionCap: "waf.policy.list",
+    conditionParams: '{"require_block_mode": true}',
+    remediationCap: "",
+  },
+  {
+    id: "fw_any_any",
+    label: "FortiOS/ASA permissive any-to-any rules",
+    conditionCap: "firewall.policy.list",
+    conditionParams: '{"disallow_any_any": true}',
+    remediationCap: "firewall.policy.set_status",
+  },
+  {
+    id: "ntp_sync",
+    label: "Missing NTP servers (IOS / NX-OS / FortiOS)",
+    conditionCap: "ntp.get",
+    conditionParams: "{}",
+    remediationCap: "",
+  },
+  {
+    id: "syslog_missing",
+    label: "Missing Syslog servers (IOS / NX-OS / FortiOS)",
+    conditionCap: "syslog.get_servers",
+    conditionParams: "{}",
+    remediationCap: "",
+  },
+  {
+    id: "ha_sync",
+    label: "HA cluster synchronization health (FortiOS / FortiWeb / ASA)",
+    conditionCap: "ha.status",
+    conditionParams: "{}",
+    remediationCap: "",
+  },
+] as const;
+
 export default function PoliciesPage() {
   const [policies, setPolicies] = useState<Policy[] | null>(null);
+  const [canManage, setCanManage] = useState(false);
   const [selected, setSelected] = useState<Policy | null>(null);
   const [findings, setFindings] = useState<Finding[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [evaluating, setEvaluating] = useState<string | null>(null);
   const [lastEval, setLastEval] = useState<Record<string, string>>({});
+  const [showCreate, setShowCreate] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [presetId, setPresetId] = useState<string>("waf_certs");
+  const [conditionCap, setConditionCap] = useState("waf.cert.list");
+  const [conditionParams, setConditionParams] = useState('{"min_days_remaining": 30}');
+  const [remediationCap, setRemediationCap] = useState("");
 
   async function refresh() {
     try {
-      const res = await api.listPolicies();
+      const [res, me] = await Promise.all([api.listPolicies(), api.me().catch(() => null)]);
       setPolicies(res.items);
+      if (me) setCanManage(me.permissions.includes("policy.manage"));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load policies");
+    }
+  }
+
+  function applyPreset(id: string) {
+    setPresetId(id);
+    const p = POLICY_PRESETS.find((x) => x.id === id);
+    if (!p) return;
+    setConditionCap(p.conditionCap);
+    setConditionParams(p.conditionParams);
+    setRemediationCap(p.remediationCap);
+  }
+
+  async function createPolicy(e: React.FormEvent) {
+    e.preventDefault();
+    setCreating(true);
+    setError(null);
+    try {
+      const parsedParams = conditionParams.trim() ? (JSON.parse(conditionParams) as Record<string, unknown>) : {};
+      await api.createPolicy({
+        name: name.trim(),
+        description: description.trim(),
+        target_selector: {},
+        condition: { capability: conditionCap, parameters: parsedParams },
+        remediation: remediationCap ? { capability: remediationCap } : null,
+        enabled: true,
+      });
+      setName("");
+      setDescription("");
+      setShowCreate(false);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create policy");
+    } finally {
+      setCreating(false);
     }
   }
 
@@ -69,10 +165,91 @@ export default function PoliciesPage() {
     <>
       <PageHeader
         title="Policies"
-        subtitle="Persistent desired state. Findings remediate through approval-gated tasks."
+        subtitle="Multi-vendor desired state & compliance. Findings remediate through approval-gated tasks."
+        actions={
+          canManage ? (
+            <button className="btn btn-primary" onClick={() => setShowCreate((s) => !s)}>
+              {showCreate ? "Close form" : "New policy"}
+            </button>
+          ) : undefined
+        }
       />
 
       {error && <ErrorAlert message={error} />}
+
+      {showCreate && canManage && (
+        <section className="card panel mb-6" aria-label="Create compliance policy">
+          <h2 className="card-title">Create Multi-Vendor Compliance Policy</h2>
+          <form onSubmit={createPolicy} className="stack mt-3">
+            <label className="field">
+              Preset template
+              <select
+                className="input"
+                value={presetId}
+                onChange={(e) => applyPreset(e.target.value)}
+              >
+                {POLICY_PRESETS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              Policy name
+              <input
+                className="input"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. WAF Certificates Must Not Expire Soon"
+              />
+            </label>
+            <label className="field">
+              Description
+              <input
+                className="input"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Optional operational description"
+              />
+            </label>
+            <div className="flex" style={{ gap: 12, flexWrap: "wrap" }}>
+              <label className="field" style={{ flex: 1 }}>
+                Condition capability
+                <input
+                  className="input mono"
+                  required
+                  value={conditionCap}
+                  onChange={(e) => setConditionCap(e.target.value)}
+                />
+              </label>
+              <label className="field" style={{ flex: 1 }}>
+                Parameters (JSON)
+                <input
+                  className="input mono"
+                  value={conditionParams}
+                  onChange={(e) => setConditionParams(e.target.value)}
+                />
+              </label>
+              <label className="field" style={{ flex: 1 }}>
+                Optional remediation capability
+                <input
+                  className="input mono"
+                  value={remediationCap}
+                  onChange={(e) => setRemediationCap(e.target.value)}
+                  placeholder="none (report findings only)"
+                />
+              </label>
+            </div>
+            <div className="approval-actions">
+              <button className="btn btn-primary" type="submit" disabled={creating || !name.trim()}>
+                {creating ? "Creating…" : "Create policy"}
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
 
       <section className="card panel">
         {policies === null && <LoadingSkeleton />}
@@ -149,9 +326,10 @@ export default function PoliciesPage() {
               <table className="table">
                 <thead>
                   <tr>
+                    <th>Type</th>
                     <th>Resource</th>
                     <th>Status</th>
-                    <th>Down days</th>
+                    <th>Detail</th>
                     <th>First seen</th>
                     <th>Last seen</th>
                   </tr>
@@ -159,13 +337,20 @@ export default function PoliciesPage() {
                 <tbody>
                   {findings.map((f) => (
                     <tr key={f.id}>
+                      <td>
+                        <span className="badge">{f.resource_type}</span>
+                      </td>
                       <td className="mono">{f.resource_id}</td>
                       <td>
                         <span className={statusBadge(f.status === "OPEN" ? "BLOCKED" : "SUCCESS")}>
                           {f.status}
                         </span>
                       </td>
-                      <td>{String(f.detail.down_days ?? "—")}</td>
+                      <td className="small mono">
+                        {f.detail.down_days !== undefined
+                          ? `down ${f.detail.down_days}d`
+                          : JSON.stringify(f.detail)}
+                      </td>
                       <td className="small muted">{f.first_seen_at.slice(0, 10)}</td>
                       <td className="small muted">{f.last_seen_at.slice(0, 10)}</td>
                     </tr>

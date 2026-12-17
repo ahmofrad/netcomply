@@ -1,29 +1,33 @@
-"""Agent loop (PRD §13a): backend-owned multi-step read refinement.
+"""Agent loop (PRD §13a): backend-owned multi-step read investigation.
 
-After an OBSERVE task completes, the backend may decide — deterministically —
-to run bounded follow-up read rounds when the operator's request implies
-follow-up questions ("and which of those are err-disabled?"). The loop:
+After an OBSERVE task completes its primary pass, the backend runs up to
+MAX_ROUNDS bounded read-only follow-up rounds when additional evidence from the
+same or adjacent managed devices can answer the operator's request better:
 
-1. re-interprets the operator's ORIGINAL message with the completed results
-   in bounded context;
-2. validates the follow-up intent through the identical pipeline
-   (parse_intent → capability allow-list → parameter validation);
-3. refuses any follow-up intent that is not pure OBSERVE with read-only
-   capabilities — the loop can NEVER widen into a write, an approval, or a
-   device outside the original task's resolved targets;
-4. runs at most MAX_ROUNDS rounds per session turn.
+1. builds a bounded, redacted, value-bearing digest of results gathered so far;
+2. asks the AI whether more reads would resolve the question or `"done": true`;
+3. validates any proposed follow-up through the identical control-plane pipeline
+   (parse_intent → capability allow-list → parameter validation → RBAC check →
+   TargetResolver over enabled inventory → deduplication);
+4. refuses any write, PLAN/VERIFY, external MCP/NetBox, or blind wildcard scope;
+5. executes each follow-up round as a first-class persisted OBSERVE task
+   (`source="agent_loop"`, `parent_task_id=task.id`) with full audit trail.
 
-The LLM proposes; the backend disposes. A hostile or confused model output
-fails validation and simply ends the loop with the results already collected.
+Recursion safety: `task.source == "agent_loop"` ALWAYS returns [] immediately.
 """
 
 from __future__ import annotations
 
+import json
 import uuid
+from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.digests import build_followup_evidence
+from app.ai.schemas import FollowupDone, Intent
 from app.ai.service import AIService
 from app.audit.service import AuditService
 from app.capabilities import registry as capability_registry
@@ -31,71 +35,131 @@ from app.core.enums import AuditEventType, TaskStatus
 from app.core.errors import ErrorCode, NetcomplyError
 from app.core.logging import get_logger
 from app.models.chat import TaskResult
+from app.models.inventory import Device
 from app.models.tasks import Task, TaskAction, TaskTarget
 
 log = get_logger(__name__)
 
 MAX_ROUNDS = 3
+MAX_FOLLOWUP_TARGETS = 10
+
+_EXCLUDED_CAPABILITIES = frozenset(
+    {
+        "external.mcp.invoke",
+        "netbox.inventory_import",
+        "netbox.inventory_import_confirm",
+    }
+)
 
 
 class FollowUpRound:
-    """One completed follow-up round's summary for the chat digest."""
+    """One completed follow-up round's metadata for chat digest and UI."""
 
-    __slots__ = ("task_id", "reason", "capabilities")
+    __slots__ = ("task_id", "round_number", "reason", "capabilities", "status", "devices")
 
-    def __init__(self, task_id: uuid.UUID, reason: str, capabilities: list[str]) -> None:
+    def __init__(
+        self,
+        task_id: uuid.UUID,
+        reason: str,
+        capabilities: list[str],
+        *,
+        round_number: int = 1,
+        status: str = TaskStatus.READY.value,
+        devices: list[str] | None = None,
+    ) -> None:
         self.task_id = task_id
+        self.round_number = round_number
         self.reason = reason
         self.capabilities = capabilities
+        self.status = status
+        self.devices = devices or []
 
 
-def _all_read_observe(intent) -> bool:
+def _all_read_observe(intent: Intent) -> bool:
     if intent.operation != "observe":
         return False
     for action in intent.actions:
+        if action.capability in _EXCLUDED_CAPABILITIES:
+            return False
         capability = capability_registry.get(action.capability)
         if capability.access != "read":
             return False
     return True
 
 
+async def _load_requester_permissions(
+    session: AsyncSession, requester_id: uuid.UUID | None
+) -> set[str] | None:
+    """Resolve the originating user's effective permissions for RBAC fencing."""
+    if requester_id is None:
+        return None
+    from sqlalchemy.orm import selectinload
+
+    from app.models.rbac import Role, User
+
+    try:
+        result = await session.execute(
+            select(User)
+            .where(User.id == requester_id)
+            .options(selectinload(User.roles).selectinload(Role.permissions))
+        )
+        user = result.scalars().all()
+    except Exception:
+        return None
+    if not user:
+        return None
+    u = user[0]
+    if not getattr(u, "enabled", True):
+        return set()
+    return {p.name for role in u.roles for p in role.permissions}
+
+
+async def _load_device_names(
+    session: AsyncSession, device_ids: set[uuid.UUID]
+) -> dict[uuid.UUID, str]:
+    if not device_ids:
+        return {}
+    try:
+        rows = (
+            (await session.execute(select(Device).where(Device.id.in_(device_ids)))).scalars().all()
+        )
+        return {d.id: d.hostname for d in rows}
+    except Exception:
+        return {}
+
+
+def _signature(
+    capability: str, device_ids: list[uuid.UUID], parameters: dict[str, Any]
+) -> tuple[str, tuple[str, ...], str]:
+    return (
+        capability,
+        tuple(sorted(str(did) for did in device_ids)),
+        json.dumps(parameters or {}, sort_keys=True, default=str),
+    )
+
+
 async def run_followup_rounds(
     session: AsyncSession,
     task: Task,
-    runner,
+    runner: Any,
     *,
     max_rounds: int = MAX_ROUNDS,
 ) -> list[FollowUpRound]:
-    """Run bounded follow-up read rounds after an OBSERVE task completed.
+    """Run up to `max_rounds` bounded read-only follow-up rounds for an OBSERVE task.
 
-    Returns the rounds that were actually spawned (possibly empty). Every
-    round is a full first-class task: same validation, same audit trail,
-    same runner. Any validation failure, non-observe intent, or scope
-    widening ends the loop silently — the operator still has the first
-    round's results.
-
-    The runner hook calls this on EVERY completed OBSERVE task, including
-    this loop's own follow-ups. Re-entry is the recursion hazard: a
-    follow-up completing would spawn another follow-up, forever. The
-    `source != "agent_loop"` guard is the loop boundary — only
-    user-initiated tasks may spawn one round.
+    Every follow-up is persisted as a first-class OBSERVE task (`source="agent_loop"`,
+    `parent_task_id=task.id`) with identical validation and audit trail.
     """
     if task.source == "agent_loop" or bool(
         task.intent_json
         and any(
-            action.get("capability")
-            in {
-                "external.mcp.invoke",
-                "netbox.inventory_import",
-                "netbox.inventory_import_confirm",
-            }
+            action.get("capability") in _EXCLUDED_CAPABILITIES
             for action in task.intent_json.get("actions", [])
         )
     ):
-        # A follow-up completed. Its results refine the answer for the
-        # operator; it must never spawn another round.
         return []
     if task.task_type != "OBSERVE" or task.status not in (
+        TaskStatus.VERIFYING.value,
         TaskStatus.SUCCESS.value,
         TaskStatus.PARTIAL.value,
     ):
@@ -103,7 +167,6 @@ async def run_followup_rounds(
     if not task.chat_session_id or not task.original_prompt:
         return []
 
-    # Original scope: the devices this task actually resolved to.
     original_ids: set[uuid.UUID] = {
         t.device_id
         for t in (await session.execute(select(TaskTarget).where(TaskTarget.task_id == task.id)))
@@ -114,7 +177,6 @@ async def run_followup_rounds(
     if not original_ids:
         return []
 
-    # Results digest (bounded, redacted) becomes the loop's context.
     rows = (
         (await session.execute(select(TaskResult).where(TaskResult.task_id == task.id)))
         .scalars()
@@ -123,74 +185,133 @@ async def run_followup_rounds(
     if not rows:
         return []
 
-    from app.core.security import redact_deep
+    from app.inventory.resolver import TargetResolver
 
-    digest = [
-        {
-            "result_type": r.result_type,
-            "status": r.status,
-            "data_keys": sorted((r.result_json or {}).keys()),
-        }
-        for r in rows[:10]
+    resolver = TargetResolver(session)
+    inventory_digest = await resolver.inventory_digest()
+    device_names = await _load_device_names(session, original_ids)
+    for item in inventory_digest:
+        # Digest carries hostnames; device_names maps UUID -> hostname from DB.
+        _ = item
+
+    requester_permissions = await _load_requester_permissions(session, task.requester_id)
+    if requester_permissions is not None and len(requester_permissions) == 0:
+        return []
+
+    evidence_rounds: list[dict[str, Any]] = [
+        build_followup_evidence(rows, device_names, round_index=0)
     ]
+    seen_signatures: set[tuple[str, tuple[str, ...], str]] = set()
+    executed_steps: list[dict[str, Any]] = []
+    orig_device_list = sorted(original_ids, key=str)
+    for act in (task.intent_json or {}).get("actions", []):
+        cap_name = str(act.get("capability", ""))
+        params = act.get("parameters") or {}
+        if cap_name:
+            seen_signatures.add(_signature(cap_name, orig_device_list, params))
+            executed_steps.append(
+                {
+                    "round": 0,
+                    "capability": cap_name,
+                    "targets": [device_names.get(d, str(d)) for d in orig_device_list],
+                    "parameters": params,
+                }
+            )
+
+    orig_targets_json = (task.intent_json or {}).get("targets") or {}
+    original_unscoped = not orig_targets_json.get("devices") and not orig_targets_json.get(
+        "device_filters"
+    )
 
     ai = AIService()
     audit = AuditService(session)
     rounds: list[FollowUpRound] = []
 
     for round_index in range(max_rounds):
-        # The follow-up question is the operator's original prompt plus the
-        # first round's results; subsequent rounds refine further. The model
-        # is asked whether more reads would answer the request better; a
-        # "done" answer ends the loop.
+        round_num = round_index + 1
         context = [
             {
                 "role": "assistant",
-                "content": f"Round {round_index} results digest: "
-                + str(redact_deep(digest))[:1200],
+                "content": (
+                    f"Round {round_index} evidence: "
+                    + json.dumps(evidence_rounds[-1], default=str)[:3000]
+                ),
             }
         ]
+        followup_payload = {
+            "evidence_rounds": evidence_rounds,
+            "executed_steps": executed_steps,
+        }
         try:
-            intent = await ai.interpret(task.original_prompt, context=context, inventory_digest=[])
-        except Exception:
-            # Malformed intent, provider outage, anything: the loop ends and
-            # the first task's results stand. Never crash the runner hook.
-            break
-
-        if not _all_read_observe(intent):
-            break
-
-        # Scope fence: every explicitly named device must be within the
-        # original task's resolved targets. The resolver rejects unknown
-        # hostnames outright; disabled devices too. Resolution against the
-        # digest-less inventory uses the full DB, so intersect here.
-        try:
-            devices = await _resolve_restricted(session, intent, original_ids)
+            decision = await ai.interpret(
+                task.original_prompt,
+                context=context,
+                inventory_digest=inventory_digest,
+                allow_done=True,
+                followup_payload=followup_payload,
+            )
         except Exception:
             break
-        if not devices:
+
+        if decision is None or isinstance(decision, FollowupDone):
             break
+        if not isinstance(decision, Intent) or not _all_read_observe(decision):
+            break
+
+        # Enforce originating user's RBAC on every follow-up capability.
+        if requester_permissions is not None:
+            if any(
+                capability_registry.get(a.capability).permission not in requester_permissions
+                for a in decision.actions
+            ):
+                break
+
+        # Scope fence: refuse blind wildcard widening when primary request was scoped.
+        has_explicit_devices = bool(decision.targets.devices)
+        has_filters = bool(
+            decision.targets.device_filters
+            and decision.targets.device_filters.model_dump(exclude_none=True)
+        )
+        if not has_explicit_devices and not has_filters and not original_unscoped:
+            break
+
+        try:
+            devices = await resolver.resolve(decision.targets)
+        except Exception:
+            break
+        if not devices or len(devices) > MAX_FOLLOWUP_TARGETS:
+            break
+
+        resolved_ids = [d.id for d in devices]
+        new_sigs = [_signature(a.capability, resolved_ids, a.parameters) for a in decision.actions]
+        if all(sig in seen_signatures for sig in new_sigs):
+            break
+        seen_signatures.update(new_sigs)
+
+        for d in devices:
+            device_names[d.id] = d.hostname
 
         follow_task = Task(
             task_type="OBSERVE",
             status=TaskStatus.CREATED.value,
             chat_session_id=task.chat_session_id,
+            parent_task_id=task.id,
             original_prompt=task.original_prompt,
             source="agent_loop",
             requester_id=task.requester_id,
-            intent_version=intent.intent_version,
-            intent_json=intent.model_dump(),
+            intent_version=decision.intent_version,
+            intent_json=decision.model_dump(),
         )
         session.add(follow_task)
         await session.flush()
         await audit.record(
             AuditEventType.TASK_CREATED,
             task_id=follow_task.id,
-            metadata={"agent_loop_round": round_index + 1, "parent_task": str(task.id)},
+            metadata={"agent_loop_round": round_num, "parent_task": str(task.id)},
         )
         for device in devices:
             session.add(TaskTarget(task_id=follow_task.id, device_id=device.id))
-        for sequence, action in enumerate(intent.actions):
+        for sequence, action in enumerate(decision.actions):
             capability = capability_registry.get(action.capability)
             session.add(
                 TaskAction(
@@ -208,10 +329,7 @@ async def run_followup_rounds(
             task_id=follow_task.id,
             metadata={"device_ids": [str(d.id) for d in devices]},
         )
-        # Drive the task through its pre-runner states (CREATED →
-        # INTERPRETING → RESOLVING_TARGETS → PLANNING → READY), mirroring
-        # TaskService._run_pipeline, then submit to the runner. Without this
-        # the task would sit in CREATED forever.
+
         from app.tasks.state import validate_transition
 
         validate_transition(TaskStatus.CREATED, TaskStatus.INTERPRETING)
@@ -223,41 +341,77 @@ async def run_followup_rounds(
         validate_transition(TaskStatus.PLANNING, TaskStatus.READY)
         follow_task.status = TaskStatus.READY.value
         await session.commit()
-        try:
-            runner.submit(follow_task.id)
-        except RuntimeError:
-            # Runner unavailable: fail the follow-up honestly instead of
-            # leaving it stuck in CREATED.
-            follow_task.status = TaskStatus.FAILED.value
-            follow_task.error_code = "COLLECTION_QUEUE_UNAVAILABLE"
-            follow_task.error_message = "Task runner is unavailable; retry after startup."
-            follow_task.completed_at = _now_utc()
-            await session.commit()
+
+        if hasattr(runner, "execute_observe_inline"):
+            await runner.execute_observe_inline(session, follow_task)
+            follow_rows = (
+                (
+                    await session.execute(
+                        select(TaskResult).where(TaskResult.task_id == follow_task.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            rounds.append(
+                FollowUpRound(
+                    follow_task.id,
+                    decision.reason,
+                    [a.capability for a in decision.actions],
+                    round_number=round_num,
+                    status=follow_task.status,
+                    devices=[d.hostname for d in devices],
+                )
+            )
+            if follow_rows:
+                evidence_rounds.append(
+                    build_followup_evidence(follow_rows, device_names, round_index=round_num)
+                )
+            for act in decision.actions:
+                executed_steps.append(
+                    {
+                        "round": round_num,
+                        "capability": act.capability,
+                        "targets": [d.hostname for d in devices],
+                        "parameters": act.parameters,
+                    }
+                )
+            if follow_task.status not in (
+                TaskStatus.SUCCESS.value,
+                TaskStatus.PARTIAL.value,
+            ):
+                break
+        else:
+            try:
+                runner.submit(follow_task.id)
+            except RuntimeError:
+                follow_task.status = TaskStatus.FAILED.value
+                follow_task.error_code = "COLLECTION_QUEUE_UNAVAILABLE"
+                follow_task.error_message = "Task runner is unavailable; retry after startup."
+                follow_task.completed_at = datetime.now(UTC)
+                await session.commit()
+                break
+            rounds.append(
+                FollowUpRound(
+                    follow_task.id,
+                    decision.reason,
+                    [a.capability for a in decision.actions],
+                    round_number=round_num,
+                    status=follow_task.status,
+                    devices=[d.hostname for d in devices],
+                )
+            )
             break
-        rounds.append(
-            FollowUpRound(follow_task.id, intent.reason, [a.capability for a in intent.actions])
-        )
-        # Exactly one round per user-initiated task: when this follow-up
-        # completes, the runner hook will see source="agent_loop" and stop.
-        break
 
     return rounds
 
 
-def _now_utc():
-    from datetime import UTC, datetime
-
-    return datetime.now(UTC)
-
-
-async def _resolve_restricted(session: AsyncSession, intent, original_ids: set[uuid.UUID]):
+async def _resolve_restricted(session: AsyncSession, intent: Intent, original_ids: set[uuid.UUID]):
     """Resolve targets restricted to the original task's device IDs."""
     from app.inventory.resolver import TargetResolver
 
     devices = await TargetResolver(session).resolve(intent.targets)
     restricted = [d for d in devices if d.id in original_ids]
-    # A named device outside the original scope is a scope widening attempt:
-    # refuse rather than silently narrow.
     if len(restricted) < len(devices):
         raise NetcomplyError(
             "Follow-up targets fall outside the original task's scope.",

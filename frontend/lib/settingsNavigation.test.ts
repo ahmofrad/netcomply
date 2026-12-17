@@ -18,6 +18,7 @@ describe("Settings navigation", () => {
       "/settings/identity",
       "/settings/sites",
       "/settings/mcp",
+      "/settings/knowledge",
     ]);
     expect(SETTINGS_TABS.find((tab) => tab.href === "/settings/credentials")?.label).toBe("Credential Profiles");
     expect(SETTINGS_TABS.find((tab) => tab.href === "/settings/users")?.permission).toBe("user.manage");
@@ -40,6 +41,9 @@ describe("Settings navigation", () => {
     expect(visibleSettingsTabs(["device.read", "mcp.read"]).map((tab) => tab.href)).toEqual([
       "/settings", "/settings/sites", "/settings/mcp",
     ]);
+    expect(visibleSettingsTabs(["knowledge.read"]).map((tab) => tab.href)).toEqual([
+      "/settings", "/settings/knowledge",
+    ]);
     // user.manage opens both Users and Identity; task.read opens Capabilities and Approvals.
     expect(visibleSettingsTabs(["user.manage", "task.read"]).map((tab) => tab.href)).toEqual([
       "/settings", "/settings/users", "/settings/capabilities", "/settings/approvals", "/settings/identity",
@@ -58,6 +62,7 @@ describe("Settings navigation", () => {
     expect(activeSettingsTab("/settings/identity").label).toBe("Identity");
     expect(activeSettingsTab("/settings/sites").label).toBe("Sites & Roles");
     expect(activeSettingsTab("/settings/mcp/child").label).toBe("MCP Connections");
+    expect(activeSettingsTab("/settings/knowledge").label).toBe("Knowledge Base");
     expect(activeSettingsTab("/settings-old").label).toBe("General");
   });
 

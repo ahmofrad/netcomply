@@ -27,9 +27,23 @@ from app.models.tasks import Task
 
 log = get_logger(__name__)
 
-# Condition capabilities are read-only and return an interfaces list.
-_ALLOWED_CONDITIONS = {"interface.unused_ports"}
-_ALLOWED_REMEDIATIONS = {"interface.shutdown", "interface.no_shutdown", "interface.set_description"}
+# Multi-vendor compliance conditions (read capabilities) and approval-gated remediations.
+_ALLOWED_CONDITIONS = {
+    "interface.unused_ports",
+    "waf.cert.list",
+    "waf.policy.list",
+    "firewall.policy.list",
+    "ntp.get",
+    "syslog.get_servers",
+    "ha.status",
+}
+_ALLOWED_REMEDIATIONS = {
+    "interface.shutdown",
+    "interface.no_shutdown",
+    "interface.set_description",
+    "firewall.policy.set_status",
+    "waf.policy.set_status",
+}
 
 
 class PolicyService:
@@ -106,7 +120,7 @@ class PolicyService:
         capability_registry.get(condition.get("capability", ""))  # raises UNKNOWN_CAPABILITY
         if condition.get("capability") not in _ALLOWED_CONDITIONS:
             raise NetcomplyError(
-                f"Policy conditions in v0.4 support: {sorted(_ALLOWED_CONDITIONS)}.",
+                f"Policy conditions support: {sorted(_ALLOWED_CONDITIONS)}.",
                 code=ErrorCode.VALIDATION_FAILED,
                 http_status=422,
             )
@@ -121,7 +135,7 @@ class PolicyService:
             capability_registry.get(cap)
             if cap not in _ALLOWED_REMEDIATIONS:
                 raise NetcomplyError(
-                    f"Policy remediation in v0.4 supports: {sorted(_ALLOWED_REMEDIATIONS)}.",
+                    f"Policy remediations support: {sorted(_ALLOWED_REMEDIATIONS)}.",
                     code=ErrorCode.VALIDATION_FAILED,
                     http_status=422,
                 )
@@ -137,9 +151,12 @@ class PolicyService:
     async def evaluate(
         self, policy_id: uuid.UUID, *, trigger: str = "manual", actor: CurrentUser | None = None
     ) -> PolicyRun:
+        from app.devices.connect import open_device_driver
         from app.execution.executor import execute_read_capability
 
         policy = await self.get(policy_id)
+        cap = policy.condition_json["capability"]
+        params = dict(policy.condition_json.get("parameters", {}))
         run = PolicyRun(
             policy_id=policy.id, started_at=datetime.now(UTC), trigger=trigger, status="RUNNING"
         )
@@ -151,17 +168,71 @@ class PolicyService:
         open_keys: set[tuple[uuid.UUID, str]] = set()
 
         for device in devices:
-            result = await execute_read_capability(
-                driver=None,  # policy conditions are DB-driven (unused_ports)
-                device=device,
-                capability_name=policy.condition_json["capability"],
-                parameters=policy.condition_json.get("parameters", {}),
-                session=self.session,
-                task_id=None,
-            )
-            for iface in (result.data or {}).get("interfaces", []):
-                open_keys.add((device.id, iface["name"]))
-                await self._record_finding(policy, run, device, iface)
+            if cap == "interface.unused_ports":
+                result = await execute_read_capability(
+                    driver=None,  # DB-backed history query
+                    device=device,
+                    capability_name=cap,
+                    parameters=params,
+                    session=self.session,
+                    task_id=None,
+                )
+                for iface in (result.data or {}).get("interfaces", []):
+                    open_keys.add((device.id, iface["name"]))
+                    await self._record_finding(
+                        policy,
+                        run,
+                        device,
+                        resource_type="interface",
+                        resource_id=iface["name"],
+                        detail={
+                            "short_name": iface.get("short_name"),
+                            "description": iface.get("description"),
+                            "down_days": iface.get("down_days"),
+                            "state_since": iface.get("state_since"),
+                        },
+                    )
+            else:
+                # Multi-vendor live capability check (skip unsupported platforms cleanly)
+                spec = capability_registry.get(cap)
+                if device.platform not in spec.supported_platforms:
+                    continue
+                try:
+                    driver, _ = await open_device_driver(self.session, device)
+                except NetcomplyError as exc:
+                    open_keys.add((device.id, f"connectivity:{device.hostname}"))
+                    await self._record_finding(
+                        policy,
+                        run,
+                        device,
+                        resource_type="device",
+                        resource_id=f"connectivity:{device.hostname}",
+                        detail={"error_code": exc.code.value, "message": exc.message},
+                    )
+                    continue
+                try:
+                    exec_params = self._driver_params_for(cap)
+                    result = await execute_read_capability(
+                        driver=driver,
+                        device=device,
+                        capability_name=cap,
+                        parameters=exec_params,
+                        session=self.session,
+                        task_id=None,
+                    )
+                finally:
+                    await driver.close()
+
+                for item in self._evaluate_capability_data(cap, device, result.data or {}, params):
+                    open_keys.add((device.id, item["resource_id"]))
+                    await self._record_finding(
+                        policy,
+                        run,
+                        device,
+                        resource_type=item["resource_type"],
+                        resource_id=item["resource_id"],
+                        detail=item["detail"],
+                    )
             run.findings_count = len(open_keys)
 
         await self._resolve_closed_findings(policy, open_keys)
@@ -186,33 +257,156 @@ class PolicyService:
         await self.session.commit()
         return run
 
+    @staticmethod
+    def _driver_params_for(cap: str) -> dict[str, Any]:
+        return {}
+
+    @staticmethod
+    def _evaluate_capability_data(
+        cap: str, device: Device, data: dict[str, Any], params: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        findings: list[dict[str, Any]] = []
+        if cap == "waf.cert.list":
+            min_days = int(params.get("min_days_remaining", 30))
+            certs = data.get("waf_certs") or data.get("certs") or []
+            for cert in certs:
+                days = cert.get("days_remaining")
+                status = str(cert.get("status") or "").lower()
+                if status in {"expired", "expiring_soon"} or (
+                    days is not None and int(days) <= min_days
+                ):
+                    findings.append(
+                        {
+                            "resource_type": "certificate",
+                            "resource_id": str(cert.get("name") or "unknown-cert"),
+                            "detail": {
+                                "days_remaining": days,
+                                "status": status or "expiring",
+                                "valid_to": cert.get("valid_to"),
+                            },
+                        }
+                    )
+        elif cap == "waf.policy.list":
+            require_block = bool(params.get("require_block_mode", True))
+            if require_block:
+                waf_pols = data.get("waf_policies") or data.get("policies") or []
+                for pol in waf_pols:
+                    if pol.get("monitor_mode") or str(pol.get("action") or "").lower() == "alert":
+                        findings.append(
+                            {
+                                "resource_type": "waf_policy",
+                                "resource_id": str(pol.get("name") or "unknown-waf-policy"),
+                                "detail": {
+                                    "action": pol.get("action"),
+                                    "monitor_mode": bool(pol.get("monitor_mode")),
+                                },
+                            }
+                        )
+        elif cap == "firewall.policy.list":
+            fw_pols = data.get("firewall_policies") or data.get("policies") or []
+            for pol in fw_pols:
+                if str(pol.get("status") or "enable").lower() != "enable":
+                    continue
+                if str(pol.get("action") or "").lower() != "accept":
+                    continue
+                src = {
+                    str(s.get("name") if isinstance(s, dict) else s).lower()
+                    for s in (pol.get("srcaddr") or [])
+                }
+                dst = {
+                    str(s.get("name") if isinstance(s, dict) else s).lower()
+                    for s in (pol.get("dstaddr") or [])
+                }
+                svc = {
+                    str(s.get("name") if isinstance(s, dict) else s).lower()
+                    for s in (pol.get("service") or [])
+                }
+                if "all" in src and "all" in dst and "all" in svc:
+                    findings.append(
+                        {
+                            "resource_type": "firewall_policy",
+                            "resource_id": str(pol.get("name") or pol.get("policyid") or "any-any"),
+                            "detail": {"action": "accept", "any_any_service_all": True},
+                        }
+                    )
+        elif cap == "ntp.get":
+            raw_services = data.get("services")
+            svc_obj = raw_services if isinstance(raw_services, dict) else data
+            raw_servers = (
+                svc_obj.get("ntp_servers") if "ntp_servers" in svc_obj else svc_obj.get("servers")
+            )
+            servers = [str(s) for s in (raw_servers or []) if s]
+            required = [str(s) for s in (params.get("required_servers") or []) if s]
+            missing = [s for s in required if s not in servers]
+            if not servers or missing:
+                findings.append(
+                    {
+                        "resource_type": "ntp",
+                        "resource_id": f"ntp:{device.hostname}",
+                        "detail": {"configured_servers": servers, "missing": missing},
+                    }
+                )
+        elif cap == "syslog.get_servers":
+            raw_services = data.get("services")
+            svc_obj = raw_services if isinstance(raw_services, dict) else data
+            raw_servers = (
+                svc_obj.get("syslog_servers")
+                if "syslog_servers" in svc_obj
+                else svc_obj.get("servers")
+            )
+            servers = [str(s) for s in (raw_servers or []) if s]
+            required = [str(s) for s in (params.get("required_servers") or []) if s]
+            missing = [s for s in required if s not in servers]
+            if not servers or missing:
+                findings.append(
+                    {
+                        "resource_type": "syslog",
+                        "resource_id": f"syslog:{device.hostname}",
+                        "detail": {"configured_servers": servers, "missing": missing},
+                    }
+                )
+        elif cap == "ha.status":
+            ha = data.get("ha_status") or data
+            mode = str(ha.get("ha_mode") or "").lower()
+            sync = str(ha.get("sync_status") or "").lower()
+            if mode not in {"", "standalone"} and sync not in {"in-sync", "synchronized"}:
+                findings.append(
+                    {
+                        "resource_type": "ha_cluster",
+                        "resource_id": f"ha:{device.hostname}",
+                        "detail": {"ha_mode": mode, "sync_status": sync},
+                    }
+                )
+        return findings
+
     async def _record_finding(
-        self, policy: Policy, run: PolicyRun, device: Device, iface: dict
+        self,
+        policy: Policy,
+        run: PolicyRun,
+        device: Device,
+        *,
+        resource_type: str,
+        resource_id: str,
+        detail: dict[str, Any],
     ) -> None:
         existing = (
             await self.session.execute(
                 select(Finding).where(
                     Finding.policy_id == policy.id,
                     Finding.device_id == device.id,
-                    Finding.resource_id == iface["name"],
+                    Finding.resource_id == resource_id,
                 )
             )
         ).scalar_one_or_none()
         now = datetime.now(UTC)
-        detail = {
-            "short_name": iface.get("short_name"),
-            "description": iface.get("description"),
-            "down_days": iface.get("down_days"),
-            "state_since": iface.get("state_since"),
-        }
         if existing is None:
             self.session.add(
                 Finding(
                     policy_id=policy.id,
                     policy_run_id=run.id,
                     device_id=device.id,
-                    resource_type="interface",
-                    resource_id=iface["name"],
+                    resource_type=resource_type,
+                    resource_id=resource_id,
                     status="OPEN",
                     detail_json=detail,
                     first_seen_at=now,
@@ -222,7 +416,7 @@ class PolicyService:
             await self.audit.record(
                 AuditEventType.FINDING_OPENED,
                 device_id=device.id,
-                metadata={"policy": policy.name, "resource": iface["name"]},
+                metadata={"policy": policy.name, "resource": resource_id},
             )
         else:
             if existing.status == "RESOLVED":
@@ -293,14 +487,22 @@ class PolicyService:
 
         task: Task | None = None
         remediation = policy.remediation_json or {}
+        rem_cap = remediation["capability"]
         for device_id, resources in by_device.items():
             actions = [
                 {
-                    "capability": remediation["capability"],
-                    "parameters": {"interface": r},
+                    "capability": rem_cap,
+                    "parameters": (
+                        {"name": r, "status": "disable"}
+                        if rem_cap in {"firewall.policy.set_status", "waf.policy.set_status"}
+                        else {"interface": r}
+                    ),
                 }
                 for r in resources
+                if not r.startswith("connectivity:")
             ]
+            if not actions:
+                continue
             task = await TaskService(self.session, _get_runner()).create_explicit(
                 task_type="CHANGE",
                 targets={"devices": [str(device_id)]},

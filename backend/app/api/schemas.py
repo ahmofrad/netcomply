@@ -55,11 +55,14 @@ class DeviceCreate(BaseModel):
     hostname: str = Field(min_length=1, max_length=253)
     management_ip: str
     vendor: Literal["cisco", "fortinet", "fake"]
-    platform: str = Field(pattern="^(ios|iosxe|fortios|ftd|fake)$")
-    device_type: Literal["switch", "firewall"] = "switch"
+    platform: str = Field(
+        pattern="^(ios|iosxe|nxos|asa|fortios|fortiweb|fortimanager|fortianalyzer|ftd|fake)$"
+    )
+    device_type: Literal["switch", "firewall", "router", "waf", "management"] = "switch"
     role: str | None = None
     site: SiteRef | None = None
     location: str | None = None
+    vdom: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_\-]+$")
     tags: list[str] = Field(default_factory=list)
     transport: TransportSpec = TransportSpec()
     credential_profile_id: uuid.UUID | None = None
@@ -91,11 +94,15 @@ class DeviceUpdate(BaseModel):
     hostname: str | None = None
     management_ip: str | None = None
     vendor: Literal["cisco", "fortinet", "fake"] | None = None
-    platform: str | None = Field(default=None, pattern="^(ios|iosxe|fortios|ftd|fake)$")
-    device_type: Literal["switch", "firewall"] | None = None
+    platform: str | None = Field(
+        default=None,
+        pattern="^(ios|iosxe|nxos|asa|fortios|fortiweb|fortimanager|fortianalyzer|ftd|fake)$",
+    )
+    device_type: Literal["switch", "firewall", "router", "waf", "management"] | None = None
     role: str | None = None
     site: SiteRef | None = None
     location: str | None = None
+    vdom: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_\-]+$")
     tags: list[str] | None = None
     transport: TransportSpec | None = None
     credential_profile_id: uuid.UUID | None = None
@@ -127,6 +134,7 @@ class DeviceOut(BaseModel):
     os_version: str | None = None
     device_type: str
     role: str | None = None
+    vdom: str | None = None
     site: SiteOut | None = None
     tags: list[str] = []
     transport: dict = {}
@@ -177,8 +185,8 @@ class HostKeyOut(BaseModel):
 class SecretPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    username: str
-    password: str | None = None  # None = keep current password (PATCH)
+    username: str = ""
+    password: str | None = None  # None = keep current password (PATCH) or omit for Vault
     enable_secret: str | None = None
 
 
@@ -186,13 +194,17 @@ class CredentialProfileCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=128)
-    secret: SecretPayload
+    provider: Literal["database_encrypted", "vault"] = "database_encrypted"
+    secret_reference: str | None = Field(default=None, max_length=512)
+    username_hint: str | None = Field(default=None, max_length=128)
+    secret: SecretPayload | None = None
 
 
 class CredentialProfileOut(BaseModel):
     id: str
     name: str
     provider: str
+    secret_reference: str | None = None
     username_hint: str | None = None
     has_enable_secret: bool
     enabled: bool

@@ -212,6 +212,12 @@ class PlanningService:
             "firewall.policy.set_status",
         }:
             return await self._plan_firewall_policy(plan, task, device, action)
+        if action.capability_name == "waf.server_pool.set_member_status":
+            return await self._plan_waf_pool_member(plan, task, device, action)
+        if action.capability_name in {"waf.ip_list.add", "waf.ip_list.remove"}:
+            return await self._plan_waf_ip_list(plan, task, device, action)
+        if action.capability_name == "waf.policy.set_status":
+            return await self._plan_waf_policy_status(plan, task, device, action)
         raise NetcomplyError(
             f"No planner for capability {action.capability_name}.",
             details={"capability": action.capability_name},
@@ -293,6 +299,13 @@ class PlanningService:
         )
         from app.core.enums import RiskLevel
 
+        rollback: dict[str, Any] | None = None
+        if status == ChangeItemStatus.PLANNED.value:
+            if capability == "vlan.create" and existing is None:
+                rollback = {"capability": "vlan.delete", "vlan_id": vlan_id}
+            elif capability == "vlan.delete" and existing is not None:
+                rollback = {"capability": "vlan.create", "vlan_id": vlan_id, "name": existing.name}
+
         risk = self._risk(capability, RiskLevel.HIGH if capability == "vlan.delete" else None)
         return [
             self._item(
@@ -315,6 +328,7 @@ class PlanningService:
                     }
                 ],
                 risk=risk,
+                rollback_metadata=rollback,
             )
         ]
 
@@ -428,6 +442,7 @@ class PlanningService:
         reason,
         prechecks,
         risk: str | None = None,
+        rollback_metadata: dict[str, Any] | None = None,
     ) -> ChangeItem:
         from app.models.planning import ChangeItem as _CI
 
@@ -447,10 +462,323 @@ class PlanningService:
             risk=risk,
             status=status,
             reason=reason,
-            rollback_metadata_json=None,
+            rollback_metadata_json=rollback_metadata,
         )
         self.session.add(item)
         return item
+
+    async def _plan_waf_pool_member(
+        self, plan: ChangePlan, task: Task, device: Device, action: TaskAction
+    ) -> list[ChangeItem]:
+        from app.devices.fortiweb.driver import FortiWebDriver
+
+        capability = action.capability_name
+        params = action.parameters_json
+        pool_name = str(params.get("pool_name", ""))
+        member_ip = str(params.get("member_ip", ""))
+        target_status = str(params.get("status", ""))
+
+        pools: list[dict[str, Any]] = []
+        collect_error: NetcomplyError | None = None
+        try:
+            driver, _ = await open_device_driver(self.session, device)
+            try:
+                if isinstance(driver, FortiWebDriver):
+                    pools = await driver.list_waf_server_pools(pool_name=pool_name)
+            finally:
+                await driver.close()
+        except NetcomplyError as exc:
+            collect_error = exc
+
+        pool = next((p for p in pools if p.get("name") == pool_name), None)
+        members = (pool.get("members") or []) if pool else []
+        member = next(
+            (m for m in members if m.get("ip") == member_ip or m.get("id") == member_ip),
+            None,
+        )
+
+        blocked: list[str] = []
+        prechecks: list[dict[str, Any]] = [
+            {"name": "device_not_protected", "status": "FAIL" if device.protected else "PASS"}
+        ]
+        if collect_error is not None:
+            blocked.append(f"device_unreachable: {collect_error.code.value}")
+        if device.protected:
+            blocked.append(
+                f"Device '{device.hostname}' is protected"
+                + (f" ({device.protected_reason})." if device.protected_reason else ".")
+            )
+        if collect_error is None:
+            if pool is None:
+                blocked.append(f"WAF server pool '{pool_name}' was not found.")
+                prechecks.append({"name": "pool_exists", "status": "FAIL"})
+            elif member is None:
+                blocked.append(f"Member '{member_ip}' was not found in pool '{pool_name}'.")
+                prechecks.append({"name": "member_exists", "status": "FAIL"})
+            else:
+                prechecks.append({"name": "member_exists", "status": "PASS"})
+                if member.get("status") == target_status:
+                    return [
+                        self._item(
+                            plan,
+                            task,
+                            device,
+                            action,
+                            "waf_pool_member",
+                            f"{pool_name}:{member_ip}",
+                            {"status": member.get("status"), "member_id": member.get("id")},
+                            params,
+                            ChangeItemStatus.NO_CHANGE.value,
+                            "WAF pool member already has the requested status.",
+                            prechecks,
+                        )
+                    ]
+                if target_status != "enable":
+                    other_healthy = sum(
+                        1
+                        for m in members
+                        if m.get("id") != member.get("id")
+                        and m.get("status") == "enable"
+                        and m.get("health") in {"up", "healthy", "ok", "enable"}
+                    )
+                    if other_healthy == 0:
+                        blocked.append(
+                            f"Cannot disable the only healthy active member in pool '{pool_name}'."
+                        )
+                        prechecks.append({"name": "last_active_member_guard", "status": "FAIL"})
+                    else:
+                        prechecks.append({"name": "last_active_member_guard", "status": "PASS"})
+
+        status = ChangeItemStatus.BLOCKED.value if blocked else ChangeItemStatus.PLANNED.value
+        rollback = (
+            {
+                "capability": capability,
+                "parameters": {
+                    "pool_name": pool_name,
+                    "member_ip": member_ip,
+                    "status": member.get("status"),
+                },
+            }
+            if not blocked and member is not None
+            else None
+        )
+        return [
+            self._item(
+                plan,
+                task,
+                device,
+                action,
+                "waf_pool_member",
+                f"{pool_name}:{member_ip}",
+                member,
+                params,
+                status,
+                " ".join(blocked) or (task.original_prompt or "Requested WAF pool member update"),
+                prechecks,
+                risk=self._risk(capability),
+                rollback_metadata=rollback,
+            )
+        ]
+
+    async def _plan_waf_ip_list(
+        self, plan: ChangePlan, task: Task, device: Device, action: TaskAction
+    ) -> list[ChangeItem]:
+        from app.devices.fortiweb.driver import FortiWebDriver
+
+        capability = action.capability_name
+        params = action.parameters_json
+        list_name = str(params.get("list_name", "default"))
+        ip = str(params.get("ip", ""))
+        entry_type = str(params.get("entry_type", "black-ip"))
+
+        entries: list[dict[str, Any]] = []
+        collect_error: NetcomplyError | None = None
+        try:
+            driver, _ = await open_device_driver(self.session, device)
+            try:
+                if isinstance(driver, FortiWebDriver):
+                    entries = await driver.get_waf_ip_list(list_name)
+            finally:
+                await driver.close()
+        except NetcomplyError as exc:
+            collect_error = exc
+
+        existing = next((e for e in entries if e.get("ip") == ip), None)
+        blocked: list[str] = []
+        prechecks: list[dict[str, Any]] = [
+            {"name": "device_not_protected", "status": "FAIL" if device.protected else "PASS"}
+        ]
+        if collect_error is not None:
+            blocked.append(f"device_unreachable: {collect_error.code.value}")
+        if device.protected:
+            blocked.append(
+                f"Device '{device.hostname}' is protected"
+                + (f" ({device.protected_reason})." if device.protected_reason else ".")
+            )
+        if (
+            capability == "waf.ip_list.add"
+            and entry_type == "black-ip"
+            and ip.split("/")[0] == str(device.management_ip)
+        ):
+            blocked.append("Refusing to blacklist the device's own management IP.")
+            prechecks.append({"name": "management_ip_untouched", "status": "FAIL"})
+
+        if collect_error is None:
+            if capability == "waf.ip_list.remove" and existing is None:
+                return [
+                    self._item(
+                        plan,
+                        task,
+                        device,
+                        action,
+                        "waf_ip_list",
+                        f"{list_name}:{ip}",
+                        None,
+                        {"absent": True},
+                        ChangeItemStatus.NO_CHANGE.value,
+                        "IP entry is not present in the WAF IP list.",
+                        prechecks,
+                    )
+                ]
+            if capability == "waf.ip_list.add" and existing is not None:
+                if existing.get("type") == entry_type:
+                    return [
+                        self._item(
+                            plan,
+                            task,
+                            device,
+                            action,
+                            "waf_ip_list",
+                            f"{list_name}:{ip}",
+                            existing,
+                            params,
+                            ChangeItemStatus.NO_CHANGE.value,
+                            "IP entry already exists in the WAF IP list.",
+                            prechecks,
+                        )
+                    ]
+                blocked.append(
+                    f"IP '{ip}' already exists in '{list_name}' as '{existing.get('type')}'."
+                )
+
+        status = ChangeItemStatus.BLOCKED.value if blocked else ChangeItemStatus.PLANNED.value
+        rollback: dict[str, Any] | None = None
+        if not blocked:
+            if capability == "waf.ip_list.add":
+                rollback = {
+                    "capability": "waf.ip_list.remove",
+                    "parameters": {"list_name": list_name, "ip": ip},
+                }
+            elif existing is not None:
+                rollback = {
+                    "capability": "waf.ip_list.add",
+                    "parameters": {
+                        "list_name": list_name,
+                        "ip": ip,
+                        "entry_type": existing.get("type", "black-ip"),
+                    },
+                }
+        return [
+            self._item(
+                plan,
+                task,
+                device,
+                action,
+                "waf_ip_list",
+                f"{list_name}:{ip}",
+                existing,
+                params if capability == "waf.ip_list.add" else {"absent": True, **params},
+                status,
+                " ".join(blocked) or (task.original_prompt or "Requested WAF IP list change"),
+                prechecks,
+                risk=self._risk(capability),
+                rollback_metadata=rollback,
+            )
+        ]
+
+    async def _plan_waf_policy_status(
+        self, plan: ChangePlan, task: Task, device: Device, action: TaskAction
+    ) -> list[ChangeItem]:
+        from app.devices.fortiweb.driver import FortiWebDriver
+
+        capability = action.capability_name
+        params = action.parameters_json
+        name = str(params.get("name", ""))
+        target_status = str(params.get("status", ""))
+
+        policies: list[dict[str, Any]] = []
+        collect_error: NetcomplyError | None = None
+        try:
+            driver, _ = await open_device_driver(self.session, device)
+            try:
+                if isinstance(driver, FortiWebDriver):
+                    policies = await driver.get_waf_policies()
+            finally:
+                await driver.close()
+        except NetcomplyError as exc:
+            collect_error = exc
+
+        existing = next((p for p in policies if p.get("name") == name), None)
+        blocked: list[str] = []
+        prechecks: list[dict[str, Any]] = [
+            {"name": "device_not_protected", "status": "FAIL" if device.protected else "PASS"}
+        ]
+        if collect_error is not None:
+            blocked.append(f"device_unreachable: {collect_error.code.value}")
+        if device.protected:
+            blocked.append(
+                f"Device '{device.hostname}' is protected"
+                + (f" ({device.protected_reason})." if device.protected_reason else ".")
+            )
+        if collect_error is None:
+            if existing is None:
+                blocked.append(f"WAF policy '{name}' was not found.")
+                prechecks.append({"name": "policy_exists", "status": "FAIL"})
+            else:
+                prechecks.append({"name": "policy_exists", "status": "PASS"})
+                if existing.get("status") == target_status:
+                    return [
+                        self._item(
+                            plan,
+                            task,
+                            device,
+                            action,
+                            "waf_policy",
+                            name,
+                            existing,
+                            params,
+                            ChangeItemStatus.NO_CHANGE.value,
+                            "WAF policy already has the requested status.",
+                            prechecks,
+                        )
+                    ]
+
+        status = ChangeItemStatus.BLOCKED.value if blocked else ChangeItemStatus.PLANNED.value
+        rollback = (
+            {
+                "capability": capability,
+                "parameters": {"name": name, "status": existing.get("status")},
+            }
+            if not blocked and existing is not None
+            else None
+        )
+        return [
+            self._item(
+                plan,
+                task,
+                device,
+                action,
+                "waf_policy",
+                name,
+                existing,
+                params,
+                status,
+                " ".join(blocked) or (task.original_prompt or "Requested WAF policy update"),
+                prechecks,
+                risk=self._risk(capability),
+                rollback_metadata=rollback,
+            )
+        ]
 
     async def _plan_service_set(
         self, plan: ChangePlan, task: Task, device: Device, action: TaskAction
@@ -591,6 +919,18 @@ class PlanningService:
 
         status = ChangeItemStatus.BLOCKED.value if blocked else ChangeItemStatus.PLANNED.value
         proposed = action.parameters_json if capability == "address.create" else {"absent": True}
+        addr_rollback: dict[str, Any] | None = None
+        if status == ChangeItemStatus.PLANNED.value:
+            if capability == "address.create" and existing is None:
+                addr_rollback = {"capability": "address.delete", "name": name}
+            elif capability == "address.delete" and existing is not None and existing.get("subnet"):
+                addr_rollback = {
+                    "capability": "address.create",
+                    "name": name,
+                    "subnet": str(existing["subnet"]),
+                }
+                if existing.get("comment"):
+                    addr_rollback["comment"] = str(existing["comment"])
         return [
             self._item(
                 plan,
@@ -610,6 +950,7 @@ class PlanningService:
                     }
                 ],
                 risk=self._risk(capability),
+                rollback_metadata=addr_rollback,
             )
         ]
 
@@ -737,6 +1078,58 @@ class PlanningService:
         status = ChangeItemStatus.BLOCKED.value if blocked else ChangeItemStatus.PLANNED.value
         before = existing[0] if existing else None
         proposed = params if capability != "firewall.policy.delete" else {"absent": True}
+        fw_rollback: dict[str, Any] | None = None
+        if status == ChangeItemStatus.PLANNED.value:
+            if capability == "firewall.policy.create" and not existing:
+                fw_rollback = {"capability": "firewall.policy.delete", "name": name}
+            elif capability == "firewall.policy.set_status" and existing:
+                prev = "enable" if existing[0].get("status") == "enable" else "disable"
+                fw_rollback = {
+                    "capability": "firewall.policy.set_status",
+                    "name": name,
+                    "status": prev,
+                }
+            elif capability == "firewall.policy.delete" and existing:
+                row = existing[0]
+                src_if = [
+                    str(x.get("name"))
+                    for x in (row.get("srcintf") or [])
+                    if isinstance(x, dict) and x.get("name")
+                ]
+                dst_if = [
+                    str(x.get("name"))
+                    for x in (row.get("dstintf") or [])
+                    if isinstance(x, dict) and x.get("name")
+                ]
+                src_ad = [
+                    str(x.get("name"))
+                    for x in (row.get("srcaddr") or [])
+                    if isinstance(x, dict) and x.get("name")
+                ]
+                dst_ad = [
+                    str(x.get("name"))
+                    for x in (row.get("dstaddr") or [])
+                    if isinstance(x, dict) and x.get("name")
+                ]
+                svcs = [
+                    str(x.get("name"))
+                    for x in (row.get("service") or [])
+                    if isinstance(x, dict) and x.get("name")
+                ]
+                act = str(row.get("action") or "deny").lower()
+                if src_if and dst_if and src_ad and dst_ad and svcs and act in {"accept", "deny"}:
+                    fw_rollback = {
+                        "capability": "firewall.policy.create",
+                        "name": name,
+                        "src_interfaces": src_if,
+                        "dst_interfaces": dst_if,
+                        "src_addresses": src_ad,
+                        "dst_addresses": dst_ad,
+                        "services": svcs,
+                        "action": act,
+                        "status": "enable" if row.get("status") == "enable" else "disable",
+                        "nat": str(row.get("nat") or "").lower() == "enable",
+                    }
         return [
             self._item(
                 plan,
@@ -751,6 +1144,7 @@ class PlanningService:
                 " ".join(blocked) or (task.original_prompt or "Requested change"),
                 prechecks,
                 risk=self._risk(capability),
+                rollback_metadata=fw_rollback,
             )
         ]
 
@@ -833,6 +1227,25 @@ class PlanningService:
         proposed = (
             action.parameters_json if capability == "address_group.create" else {"absent": True}
         )
+        prior_members = (
+            sorted(
+                str(m.get("name"))
+                for m in (existing.get("member") or [])
+                if isinstance(m, dict) and m.get("name")
+            )
+            if existing
+            else []
+        )
+        grp_rollback: dict[str, Any] | None = None
+        if status == ChangeItemStatus.PLANNED.value:
+            if capability == "address_group.create" and existing is None:
+                grp_rollback = {"capability": "address_group.delete", "name": name}
+            elif capability == "address_group.delete" and existing is not None and prior_members:
+                grp_rollback = {
+                    "capability": "address_group.create",
+                    "name": name,
+                    "members": prior_members,
+                }
         return [
             self._item(
                 plan,
@@ -841,17 +1254,7 @@ class PlanningService:
                 action,
                 "address_group",
                 name,
-                (
-                    {
-                        "members": sorted(
-                            m.get("name")
-                            for m in (existing.get("member") or [])
-                            if isinstance(m, dict)
-                        )
-                    }
-                    if existing
-                    else None
-                ),
+                ({"members": prior_members} if existing else None),
                 proposed,
                 status,
                 " ".join(blocked) or (task.original_prompt or "Requested change"),
@@ -868,6 +1271,7 @@ class PlanningService:
                     }
                 ],
                 risk=self._risk(capability),
+                rollback_metadata=grp_rollback,
             )
         ]
 
@@ -958,7 +1362,7 @@ class PlanningService:
             if interface
             else None
         )
-        rollback = None
+        rollback: dict[str, Any] | None = None
         if status == ChangeItemStatus.PLANNED.value and interface is not None:
             # Only generate rollback when a reliable inverse exists (RB-001/002/003).
             if capability == "interface.shutdown" and interface.admin_status == "up":
@@ -973,6 +1377,29 @@ class PlanningService:
                     "capability": "interface.set_description",
                     "interface": interface.short_name,
                     "description": interface.description or "",
+                }
+            elif capability == "interface.set_vlan" and interface.access_vlan is not None:
+                rollback = {
+                    "capability": "interface.set_vlan",
+                    "interface": interface.short_name,
+                    "vlan_id": interface.access_vlan,
+                }
+            elif capability == "interface.set_mode" and interface.mode in {"access", "trunk"}:
+                rollback = {
+                    "capability": "interface.set_mode",
+                    "interface": interface.short_name,
+                    "mode": interface.mode,
+                }
+            elif (
+                capability == "interface.set_speed_duplex"
+                and interface.speed_mbps in {10, 100, 1000}
+                and interface.duplex in {"full", "half"}
+            ):
+                rollback = {
+                    "capability": "interface.set_speed_duplex",
+                    "interface": interface.short_name,
+                    "speed": str(interface.speed_mbps),
+                    "duplex": interface.duplex,
                 }
 
         item = ChangeItem(

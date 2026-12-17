@@ -6,6 +6,7 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.enums import SecretProviderType
 from app.core.errors import ErrorCode, NetcomplyError, NotFoundError
 from app.core.security import REDACTED
 from app.credentials.crypto import encrypt
@@ -20,16 +21,42 @@ class CredentialProfileService:
         self,
         *,
         name: str,
-        username: str,
-        password: str,
+        provider: str = SecretProviderType.DATABASE_ENCRYPTED.value,
+        secret_reference: str | None = None,
+        username: str | None = None,
+        password: str | None = None,
         enable_secret: str | None = None,
     ) -> CredentialProfile:
-        profile = CredentialProfile(
-            name=name,
-            username_hint=username,
-            encrypted_secret_blob=encrypt(f"{username}\n{password}"),
-            encrypted_enable_secret=encrypt(enable_secret) if enable_secret else None,
-        )
+        if provider == SecretProviderType.VAULT.value:
+            ref = (secret_reference or "").strip()
+            if not ref:
+                raise NetcomplyError(
+                    "secret_reference is required for Vault credential profiles.",
+                    code=ErrorCode.VALIDATION_FAILED,
+                    http_status=422,
+                )
+            profile = CredentialProfile(
+                name=name,
+                provider_type=SecretProviderType.VAULT.value,
+                secret_reference=ref,
+                username_hint=(username or "").strip() or None,
+                encrypted_secret_blob=None,
+                encrypted_enable_secret=None,
+            )
+        else:
+            if not password:
+                raise NetcomplyError(
+                    "A password is required when creating a credential profile.",
+                    code=ErrorCode.VALIDATION_FAILED,
+                    http_status=422,
+                )
+            profile = CredentialProfile(
+                name=name,
+                provider_type=SecretProviderType.DATABASE_ENCRYPTED.value,
+                username_hint=username or "",
+                encrypted_secret_blob=encrypt(f"{username or ''}\n{password}"),
+                encrypted_enable_secret=encrypt(enable_secret) if enable_secret else None,
+            )
         self.session.add(profile)
         await self.session.commit()
         await self.session.refresh(profile)
@@ -52,12 +79,12 @@ class CredentialProfileService:
         profile_id,
         *,
         name: str | None = None,
+        secret_reference: str | None = None,
         username: str | None = None,
         password: str | None = None,
         enable_secret: str | None = None,
     ) -> CredentialProfile:
-        """Rename or rotate secrets. Supplying password re-encrypts the blob;
-        enable_secret=None leaves it untouched (pass "" to clear)."""
+        """Rename, update Vault reference, or rotate secrets."""
         profile = await self.get(profile_id)
         if name is not None:
             existing = (
@@ -74,12 +101,14 @@ class CredentialProfileService:
                     http_status=409,
                 )
             profile.name = name
+        if secret_reference is not None:
+            profile.secret_reference = secret_reference.strip() or None
         if username is not None:
             profile.username_hint = username
-        if password is not None:
+        if password is not None and profile.provider_type != SecretProviderType.VAULT.value:
             current_username = username or profile.username_hint or ""
             profile.encrypted_secret_blob = encrypt(f"{current_username}\n{password}")
-        if enable_secret is not None:
+        if enable_secret is not None and profile.provider_type != SecretProviderType.VAULT.value:
             profile.encrypted_enable_secret = encrypt(enable_secret) if enable_secret else None
         from datetime import UTC, datetime
 
@@ -124,9 +153,10 @@ def serialize_profile(profile: CredentialProfile) -> dict:
         "id": str(profile.id),
         "name": profile.name,
         "provider": profile.provider_type,
+        "secret_reference": profile.secret_reference,
         "username_hint": profile.username_hint,
         "has_enable_secret": profile.encrypted_enable_secret is not None,
-        "secret": REDACTED if profile.encrypted_secret_blob else None,
+        "secret": REDACTED if (profile.encrypted_secret_blob or profile.secret_reference) else None,
         "enabled": profile.enabled,
         "created_at": profile.created_at.isoformat() if profile.created_at else None,
     }

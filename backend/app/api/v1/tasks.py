@@ -58,7 +58,7 @@ class TaskCreateIn(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    type: Literal["OBSERVE", "CHANGE"]
+    type: Literal["OBSERVE", "PLAN", "CHANGE", "VERIFY"]
     targets: ExplicitTargetsIn
     actions: list[ExplicitActionIn] = Field(min_length=1)
 
@@ -149,11 +149,12 @@ async def get_task(
 @router.get("/{task_id}/results", response_model=dict)
 async def get_task_results(
     task_id: uuid.UUID,
+    include_followups: bool = Query(default=False),
     session: AsyncSession = Depends(get_db),
     current: CurrentUser = Depends(require("task.read")),
 ):
     service = TaskService(session, get_runner())
-    return await service.results(task_id)
+    return await service.results(task_id, include_followups=include_followups)
 
 
 @router.post("/{task_id}/save-as-runbook", status_code=201)

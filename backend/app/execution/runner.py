@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.ai.digests import digest_result_item as _digest_result_item
 from app.audit.service import AuditService
 from app.core.config import get_settings
 from app.core.enums import (
@@ -42,152 +43,6 @@ if TYPE_CHECKING:
     from app.policies.scheduler import PolicyScheduler
 
 log = get_logger(__name__)
-
-# Result types whose payloads are lists of normalized records; the summarizer
-# digest caps them and adds counts.
-_DIGEST_LIST_TYPES = {
-    "neighbors",
-    "vlans",
-    "mac_entries",
-    "arp_entries",
-    "spanning_tree",
-    "logs",
-    "inventory",
-    "stack",
-    "err_disabled",
-    "power",
-    "interfaces",
-    "routes",
-    "routing_neighbors",
-    "dhcp_bindings",
-    "redundancy",
-    "port_security",
-    "policies",
-    "span_sessions",
-    "dot1x_sessions",
-    "transceivers",
-    "bundles",
-    "acls",
-    "vrfs",
-    "firewall_policies",
-}
-
-
-def _digest_result_item(result_type: str, status: str, payload: dict) -> dict:
-    """Compact one task-result payload for the chat summarizer.
-
-    Aggregates are computed over the FULL result (answers "how many"/"which
-    lack X" precisely); lists are then capped so the summarizer's input budget
-    holds. Pure function — unit-tested in tests/unit/test_result_digest.py.
-    """
-    item: dict = {"result_type": result_type, "status": status}
-    if result_type == "interface_errors":
-        interfaces = payload.get("interfaces") or []
-        item["interfaces"] = {
-            "count": len(interfaces),
-            "with_errors": sum(1 for i in interfaces if (i.get("total_errors") or 0) > 0),
-            # Sorted desc by total_errors already; top offenders fit the budget.
-            "top": interfaces[:10],
-        }
-    elif result_type == "interfaces":
-        interfaces = payload.get("interfaces") or []
-        by_oper: dict[str, int] = {}
-        by_admin: dict[str, int] = {}
-        for i in interfaces:
-            if i.get("oper_status"):
-                by_oper[i["oper_status"]] = by_oper.get(i["oper_status"], 0) + 1
-            if i.get("admin_status"):
-                by_admin[i["admin_status"]] = by_admin.get(i["admin_status"], 0) + 1
-        item["interfaces"] = {
-            "count": len(interfaces),
-            "by_oper_status": by_oper,
-            "by_admin_status": by_admin,
-            "sample": [
-                {
-                    "short_name": i.get("short_name"),
-                    "admin_status": i.get("admin_status"),
-                    "oper_status": i.get("oper_status"),
-                    "access_vlan": i.get("access_vlan"),
-                    "description": i.get("description"),
-                }
-                for i in interfaces[:15]
-            ],
-        }
-    elif result_type == "firewall_policies":
-        policies = payload.get("firewall_policies") or []
-        by_utm: dict[str, int] = {}
-        by_av: dict[str, int] = {}
-        missing_av: list[int] = []
-        missing_av_rows: list[dict] = []
-        for p in policies:
-            utm = p.get("utm_status") or ""
-            if utm:
-                by_utm[utm] = by_utm.get(utm, 0) + 1
-            av = p.get("av_profile") or ""
-            if av:
-                by_av[av] = by_av.get(av, 0) + 1
-            else:
-                pid = p.get("policy_id")
-                if pid is not None:
-                    missing_av.append(pid)
-                if len(missing_av_rows) < 100:
-                    missing_av_rows.append(
-                        {
-                            "policy_id": pid,
-                            "name": p.get("name"),
-                            "action": p.get("action"),
-                            "status": p.get("status"),
-                            "utm_status": p.get("utm_status"),
-                        }
-                    )
-        # No unfiltered sample: aggregates + missing_av_policies answer both
-        # "how many" and "which", and duplicating 25 raw rows would blow the
-        # summarizer's input budget (real digests hit the char cap mid-JSON).
-        item["firewall_policies"] = {
-            "count": len(policies),
-            "by_utm_status": by_utm,
-            "by_av_profile": by_av,
-            # Exact: policies with NO Antivirus profile attached.
-            "missing_av_profile": len(missing_av),
-            "missing_av_policy_ids": missing_av,
-            # Full detail for exactly those policies (capped at 100) so
-            # "show them in a table" is built from filtered rows, never
-            # from an unfiltered sample.
-            "missing_av_policies": missing_av_rows,
-        }
-    elif result_type == "users":
-        item["users"] = payload.get("users") or []
-    elif result_type == "facts":
-        item["facts"] = payload.get("facts") or {}
-    elif result_type in {"cli_output", "config"}:
-        key = "output" if result_type == "cli_output" else "config"
-        item[key] = str(payload.get(key, ""))[:800]
-    elif result_type == "diagnostic_session":
-        # Keep the per-command transcript but bound each output block.
-        commands = payload.get("commands") or []
-        for c in commands:
-            if isinstance(c, dict) and isinstance(c.get("output"), str):
-                c["output"] = c["output"][:400]
-        item["commands"] = {
-            "command_count": payload.get("command_count", len(commands)),
-            "failed_commands": payload.get("failed_commands", 0),
-            "truncated": payload.get("truncated", False),
-            "list": commands[:10],
-        }
-    elif result_type == "backup":
-        item.update(payload)
-    elif result_type in _DIGEST_LIST_TYPES:
-        # Wave-1 reads: cap lists to 25 rows so the summarizer's input
-        # budget holds; counts always reflect the full result.
-        for key, value in payload.items():
-            if isinstance(value, list):
-                item[f"{key}_count"] = len(value)
-                item[key] = value[:25]
-            else:
-                item[key] = value
-    else:
-        item.update({k: v for k, v in payload.items() if k in {"error_code", "message"}})
-    return item
 
 
 class TaskRunner:
@@ -578,7 +433,7 @@ class TaskRunner:
                 return
             if task.status in TERMINAL_TASK_STATES:
                 return
-            if task.task_type == TaskType.OBSERVE.value:
+            if task.task_type in {TaskType.OBSERVE.value, TaskType.VERIFY.value}:
                 if any(
                     action.get("capability")
                     in {
@@ -602,7 +457,10 @@ class TaskRunner:
                 await self._run_observe_task(session, task)
                 return
             if task.task_type == TaskType.CHANGE.value:
-                await self._run_change_planning(session, task)
+                await self._run_change_planning(session, task, dry_run=False)
+                return
+            if task.task_type == TaskType.PLAN.value:
+                await self._run_change_planning(session, task, dry_run=True)
                 return
             # PLAN/VERIFY are filtered out by TaskService; defensive fallback.
             log.error("unsupported_task_submitted", task_id=str(task.id), task_type=task.task_type)
@@ -612,7 +470,10 @@ class TaskRunner:
             task.completed_at = datetime.now(UTC)
             await session.commit()
 
-    async def _run_observe_task(self, session: AsyncSession, task: Task) -> None:
+    async def _execute_observe_targets(
+        self, session: AsyncSession, task: Task
+    ) -> tuple[int, int, bool, Task]:
+        """Run all targets of an OBSERVE task through EXECUTING and return counts."""
         task_id = task.id
         audit = AuditService(session)
         await self._transition(session, task, TaskStatus.EXECUTING)
@@ -638,11 +499,11 @@ class TaskRunner:
 
         successes = 0
         failures = 0
+        sem = self._device_semaphore or asyncio.Semaphore(get_settings().max_global_concurrency)
         for target in targets:
             if await self._cancel_requested(session, task):
                 break
-            assert self._device_semaphore is not None
-            async with self._device_semaphore:
+            async with sem:
                 ok = await self._run_device(session, task, target, actions)
             if ok:
                 successes += 1
@@ -650,20 +511,26 @@ class TaskRunner:
                 failures += 1
             await session.commit()  # persist per-device progress immediately (REL-004)
 
-        # Scoped evidence lock conflicts roll back and expire the shared task.
-        # Reload it before cancellation/status validation can lazy-load fields.
         refreshed_task = await session.get(Task, task_id)
         if refreshed_task is not None:
             task = refreshed_task
         cancelled = await self._cancel_requested(session, task)
-        if cancelled:
-            await self._transition(session, task, TaskStatus.CANCELLED)
-        elif failures == 0:
-            await self._transition(session, task, TaskStatus.SUCCESS)
-        elif successes > 0:
-            await self._transition(session, task, TaskStatus.PARTIAL)
-        else:
-            await self._transition(session, task, TaskStatus.FAILED)
+        return successes, failures, cancelled, task
+
+    async def execute_observe_inline(self, session: AsyncSession, task: Task) -> None:
+        """Execute a READY OBSERVE task inline (used by agent_loop to avoid queue deadlock)."""
+        audit = AuditService(session)
+        successes, failures, cancelled, task = await self._execute_observe_targets(session, task)
+        final_status = (
+            TaskStatus.CANCELLED
+            if cancelled
+            else TaskStatus.SUCCESS
+            if failures == 0
+            else TaskStatus.PARTIAL
+            if successes > 0
+            else TaskStatus.FAILED
+        )
+        await self._transition(session, task, final_status)
         task.completed_at = datetime.now(UTC)
         await audit.record(
             AuditEventType.EXECUTION_COMPLETED,
@@ -678,36 +545,123 @@ class TaskRunner:
             succeeded=successes,
             failed=failures,
         )
-        await self._update_chat_summary(session, task)
 
-        # Agent loop (PRD §13a): bounded backend-owned follow-up reads.
-        # Best-effort — a loop failure must never fail the completed task.
-        try:
-            from app.ai.agent import run_followup_rounds
+    async def _run_observe_task(self, session: AsyncSession, task: Task) -> None:
+        task_id = task.id
+        audit = AuditService(session)
+        successes, failures, cancelled, task = await self._execute_observe_targets(session, task)
 
-            rounds = await run_followup_rounds(session, task, self)
-            if rounds:
+        final_status = (
+            TaskStatus.CANCELLED
+            if cancelled
+            else TaskStatus.SUCCESS
+            if failures == 0
+            else TaskStatus.PARTIAL
+            if successes > 0
+            else TaskStatus.FAILED
+        )
+
+        rounds = []
+        eligible_for_followup = (
+            getattr(task, "source", None) != "agent_loop"
+            and getattr(task, "chat_session_id", None) is not None
+            and not cancelled
+            and final_status in (TaskStatus.SUCCESS, TaskStatus.PARTIAL)
+            and not any(
+                action.get("capability")
+                in {
+                    "external.mcp.invoke",
+                    "netbox.inventory_import",
+                    "netbox.inventory_import_confirm",
+                }
+                for action in (getattr(task, "intent_json", None) or {}).get("actions", [])
+            )
+        )
+        if eligible_for_followup:
+            await self._transition(session, task, TaskStatus.VERIFYING)
+            await session.commit()
+            try:
+                from app.ai.agent import run_followup_rounds
+
+                rounds = await run_followup_rounds(session, task, self)
                 for r in rounds:
                     log.info(
                         "agent_loop_round_created",
                         task_id=str(r.task_id),
                         parent=str(task.id),
+                        round=r.round_number,
                         capabilities=r.capabilities,
                     )
-        except Exception as exc:
-            from app.core.security import redact_text
+            except Exception as exc:
+                from app.core.security import redact_text
 
-            log.warning(
-                "agent_loop_error",
-                task_id=str(task.id),
-                error=redact_text(str(exc))[:200],
+                log.warning(
+                    "agent_loop_error",
+                    task_id=str(task.id),
+                    error=redact_text(str(exc))[:200],
+                )
+            refreshed = await session.get(Task, task_id)
+            if refreshed is not None:
+                task = refreshed
+
+        if getattr(task, "source", None) != "agent_loop":
+            await self._update_chat_summary(
+                session,
+                task,
+                followup_rounds=rounds,
+                final_status_hint=final_status.value,
             )
 
-    async def _update_chat_summary(self, session: AsyncSession, task: Task) -> None:
+        await self._transition(session, task, final_status)
+        task.completed_at = datetime.now(UTC)
+        await audit.record(
+            AuditEventType.EXECUTION_COMPLETED,
+            task_id=task.id,
+            metadata={"succeeded": successes, "failed": failures},
+        )
+        await session.commit()
+        log.info(
+            "task_completed",
+            task_id=str(task.id),
+            status=task.status,
+            succeeded=successes,
+            failed=failures,
+        )
+
+    async def _digest_rows(self, session: AsyncSession, rows: Sequence[TaskResult]) -> list[dict]:
+        from app.models.inventory import Device
+
+        by_device: dict = {}
+        for row in rows:
+            device = await session.get(Device, row.device_id) if row.device_id else None
+            payload = row.result_json or {}
+            if (
+                device is None
+                and row.device_id is None
+                and payload.get("target_type") == "mcp_server"
+            ):
+                label = f"{payload.get('server_name', 'MCP')} / {payload.get('tool', 'tool')}"
+            else:
+                label = device.hostname if device else "unknown"
+            entry = by_device.setdefault(
+                row.device_id or label,
+                {"hostname": label, "results": []},
+            )
+            entry["results"].append(_digest_result_item(row.result_type, row.status, payload))
+        return list(by_device.values())
+
+    async def _update_chat_summary(
+        self,
+        session: AsyncSession,
+        task: Task,
+        *,
+        followup_rounds: list | None = None,
+        final_status_hint: str | None = None,
+    ) -> None:
         """After a read task completes, write an operator-facing summary into
         the assistant chat message (DEVICE_DRIVERS.md §9: the AI may summarize
         already-parsed results). Deterministic fallback always applies."""
-        if not task.chat_session_id:
+        if not getattr(task, "chat_session_id", None):
             return
         from sqlalchemy import select
 
@@ -715,7 +669,6 @@ class TaskRunner:
         from app.ai.service import AIService
         from app.core.security import redact_deep
         from app.models.chat import ChatMessage, TaskResult
-        from app.models.inventory import Device
 
         message = (
             await session.execute(
@@ -734,6 +687,7 @@ class TaskRunner:
             .scalars()
             .all()
         )
+        effective_status = final_status_hint or task.status
         is_netbox_import = any(
             action.get("capability")
             in {
@@ -746,7 +700,7 @@ class TaskRunner:
             from app.inventory.netbox_import import import_summary
 
             observation = (rows[0].result_json or {}) if rows else {}
-            if task.status == TaskStatus.FAILED.value:
+            if effective_status == TaskStatus.FAILED.value:
                 summary = (
                     "NetBox inventory import failed: "
                     + str(observation.get("message", task.error_message or "Unknown error"))[:1000]
@@ -756,7 +710,10 @@ class TaskRunner:
                     observation, confirmed=bool(observation.get("created_count") is not None)
                 )
             message.content = summary
-            message.metadata_json = {**(message.metadata_json or {}), "task_status": task.status}
+            message.metadata_json = {
+                **(message.metadata_json or {}),
+                "task_status": effective_status,
+            }
             await session.commit()
             return
         is_external = any(
@@ -779,31 +736,51 @@ class TaskRunner:
                 summary = "External MCP observation failed: " + str(detail)[:1000]
             summary += "\n\nUntrusted external evidence; not executed as device instructions."
             message.content = summary
-            message.metadata_json = {**(message.metadata_json or {}), "task_status": task.status}
+            message.metadata_json = {
+                **(message.metadata_json or {}),
+                "task_status": effective_status,
+            }
             await session.commit()
             return
 
-        digest: dict = {"devices": []}
-        by_device: dict = {}
-        for row in rows:
-            device = await session.get(Device, row.device_id) if row.device_id else None
-            payload = row.result_json or {}
-            if (
-                device is None
-                and row.device_id is None
-                and payload.get("target_type") == "mcp_server"
-            ):
-                label = f"{payload.get('server_name', 'MCP')} / {payload.get('tool', 'tool')}"
-            else:
-                label = device.hostname if device else "unknown"
-            entry = by_device.setdefault(
-                row.device_id or label,
-                {"hostname": label, "results": []},
-            )
-            payload = row.result_json or {}
-            item = _digest_result_item(row.result_type, row.status, payload)
-            entry["results"].append(item)
-            digest["devices"] = list(by_device.values())
+        if not rows and effective_status == TaskStatus.FAILED.value:
+            return
+
+        digest: dict = {"devices": await self._digest_rows(session, rows)}
+        followup_meta: list[dict] = []
+        if followup_rounds:
+            digest_rounds: list[dict] = []
+            for r in followup_rounds:
+                f_rows = (
+                    (
+                        await session.execute(
+                            select(TaskResult).where(TaskResult.task_id == r.task_id)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                if f_rows:
+                    digest_rounds.append(
+                        {
+                            "round": r.round_number,
+                            "reason": r.reason,
+                            "capabilities": r.capabilities,
+                            "devices": await self._digest_rows(session, f_rows),
+                        }
+                    )
+                followup_meta.append(
+                    {
+                        "task_id": str(r.task_id),
+                        "round": r.round_number,
+                        "reason": r.reason,
+                        "capabilities": r.capabilities,
+                        "status": r.status,
+                        "devices": r.devices,
+                    }
+                )
+            if digest_rounds:
+                digest["followup_rounds"] = digest_rounds
 
         question = task.original_prompt or "network request"
         try:
@@ -811,9 +788,11 @@ class TaskRunner:
         except Exception:  # chat display never depends on the LLM
             summary = await MockAIProvider().summarize(question, redact_deep(digest))
 
-        # External summaries returned above; this is the device-only fallback.
+        meta = {**(message.metadata_json or {}), "task_status": effective_status}
+        if followup_meta:
+            meta["followup_tasks"] = followup_meta
         message.content = summary
-        message.metadata_json = {**(message.metadata_json or {}), "task_status": task.status}
+        message.metadata_json = meta
         await session.commit()
 
     async def _run_device(
@@ -1026,6 +1005,26 @@ class TaskRunner:
             "vrf.list": "vrfs",
             "license.get": "license",
             "firewall.policy.list": "firewall_policies",
+            "vdom.list": "vdoms",
+            "ha.status": "ha_status",
+            "firewall.session.list": "firewall_sessions",
+            "firewall.policy.lookup": "policy_lookup",
+            "vpn.ipsec.list": "vpn_tunnels",
+            "firewall.vip.list": "vips",
+            "firewall.service.list": "firewall_services",
+            "fortimanager.adom.list": "fmg_adoms",
+            "fortimanager.device.list": "fmg_devices",
+            "fortimanager.package.list": "fmg_packages",
+            "fortimanager.install.preview": "fmg_install_preview",
+            "fortianalyzer.device.list": "faz_devices",
+            "fortianalyzer.logs.search": "faz_logs",
+            "waf.virtual_server.list": "waf_virtual_servers",
+            "waf.server_pool.list": "waf_server_pools",
+            "waf.policy.list": "waf_policies",
+            "waf.cert.list": "waf_certs",
+            "waf.logs.attack": "waf_attack_logs",
+            "waf.logs.traffic": "waf_traffic_logs",
+            "waf.ip_list.list": "waf_ip_lists",
         }.get(capability, "data")
 
     @staticmethod
@@ -1041,12 +1040,15 @@ class TaskRunner:
             )
         )
 
-    async def _run_change_planning(self, session: AsyncSession, task: Task) -> None:
-        """CHANGE tasks: PLANNING → READY → AWAITING_APPROVAL.
+    async def _run_change_planning(
+        self, session: AsyncSession, task: Task, *, dry_run: bool = False
+    ) -> None:
+        """CHANGE / PLAN tasks: PLANNING → READY → AWAITING_APPROVAL (or SUCCESS on dry-run).
 
         Planning collects fresh device state and builds a persisted, versioned
         plan. No mutation happens here. If every item is already in the
-        desired state, the task completes as SUCCESS (idempotency, PLAN-008).
+        desired state OR dry_run=True (`PLAN` mode), the task completes as
+        SUCCESS without queueing execution.
         """
         from app.planning.service import PlanningService
 
@@ -1063,11 +1065,35 @@ class TaskRunner:
         await self._transition(session, task, TaskStatus.READY)
         changes = plan.summary_json.get("changes", 0)
         all_no_change = bool(changes) and changes == plan.summary_json.get("no_change")
-        if all_no_change:
+        if dry_run or all_no_change:
             await self._transition(session, task, TaskStatus.EXECUTING)
             await self._transition(session, task, TaskStatus.VERIFYING)
             await self._transition(session, task, TaskStatus.SUCCESS)
             task.completed_at = datetime.now(UTC)
+            if dry_run and getattr(task, "chat_session_id", None):
+                from app.models.chat import ChatMessage
+
+                msg = (
+                    await session.execute(
+                        select(ChatMessage).where(
+                            ChatMessage.session_id == task.chat_session_id,
+                            ChatMessage.task_id == task.id,
+                            ChatMessage.role == "assistant",
+                        )
+                    )
+                ).scalar_one_or_none()
+                if msg is not None:
+                    s = plan.summary_json or {}
+                    msg.content = (
+                        f"Dry-run change plan v{plan.version} completed (risk: {plan.risk}): "
+                        f"{s.get('planned', 0)} planned, {s.get('no_change', 0)} no-change, "
+                        f"{s.get('blocked', 0)} blocked. No device changes were executed."
+                    )
+                    msg.metadata_json = {
+                        **(msg.metadata_json or {}),
+                        "task_status": TaskStatus.SUCCESS.value,
+                        "dry_run": True,
+                    }
         else:
             # Auto-approval policy (ADR-0008): deterministic, config-driven.
             # Only flips the plan to APPROVED when every rule in
@@ -1109,24 +1135,31 @@ class TaskRunner:
         )
 
     async def _notify_webhook(self, task, plan) -> None:
-        """Optional outbound webhook for approval waits (fire-and-forget)."""
-        url = get_settings().approval_webhook_url
+        """Optional outbound ChatOps webhook for approval waits."""
+        settings = get_settings()
+        url = settings.approval_webhook_url
         if not url:
             return
         try:
-            import httpx
+            from app.notifications.delivery import attempt_webhook, format_chatops_payload
 
-            async with httpx.AsyncClient(timeout=5) as client:
-                await client.post(
-                    url,
-                    json={
-                        "kind": "approval_waiting",
-                        "task_id": str(task.id),
-                        "plan_version": plan.version,
-                        "expires_at": plan.expires_at.isoformat(),
-                        "prompt": task.original_prompt,
-                    },
-                )
+            body_text = (
+                f"Plan v{plan.version} ({plan.risk} risk) expires "
+                f"at {plan.expires_at.isoformat()}. "
+                f"Prompt: {task.original_prompt or 'Explicit change'}"
+            )
+            payload = format_chatops_payload(
+                url=url,
+                kind="approval_waiting",
+                title="Approval needed",
+                body=body_text,
+                task_id=task.id,
+                webhook_format=settings.webhook_format,
+            )
+            payload["plan_version"] = plan.version
+            payload["expires_at"] = plan.expires_at.isoformat()
+            payload["prompt"] = task.original_prompt
+            await attempt_webhook(url=url, payload=payload)
         except Exception:
             log.warning("approval_webhook_failed", exc_info=True)
 

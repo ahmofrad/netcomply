@@ -93,3 +93,67 @@ def test_digest_list_types_still_cap_generic_lists():
     item = _digest_result_item("vlans", "SUCCESS", {"vlans": [{"id": i} for i in range(30)]})
     assert item["vlans_count"] == 30
     assert len(item["vlans"]) == 25
+
+
+def test_digest_mac_arp_routing_neighbors_and_redacts_logs():
+    mac = _digest_result_item(
+        "mac_entries",
+        "SUCCESS",
+        {"mac_entries": [{"mac_address": "84b8.02aa.bb01", "vlan_id": 100, "port": "Gi1/0/1"}]},
+    )
+    assert mac["mac_entries_count"] == 1
+    assert mac["vlans"] == [100]
+    assert mac["ports"] == ["Gi1/0/1"]
+
+    rn = _digest_result_item(
+        "routing_neighbors",
+        "SUCCESS",
+        {
+            "neighbors": [
+                {"protocol": "bgp", "neighbor_id": "10.0.0.1", "state": "Established"},
+                {"protocol": "bgp", "neighbor_id": "10.0.0.2", "state": "Active"},
+            ]
+        },
+    )
+    assert rn["neighbors_count"] == 2
+    assert len(rn["unhealthy_neighbors"]) == 1
+    assert rn["unhealthy_neighbors"][0]["neighbor_id"] == "10.0.0.2"
+
+    logs = _digest_result_item(
+        "logs",
+        "SUCCESS",
+        {"logs": [{"severity": "3", "message": "snmp-server community secret123"}]},
+    )
+    assert logs["logs_count"] == 1
+    assert "secret123" not in logs["logs"][0]["message"]
+
+
+def test_followup_evidence_and_session_results_digest():
+    import uuid as _uuid
+    from types import SimpleNamespace
+
+    from app.ai.digests import build_followup_evidence, build_session_results_digest
+
+    dev_id = _uuid.uuid4()
+    row = SimpleNamespace(
+        device_id=dev_id,
+        result_type="arp_entries",
+        status="SUCCESS",
+        result_json={
+            "arp_entries": [{"ip_address": "10.10.1.21", "mac_address": "84b8.02aa.bb01"}]
+        },
+    )
+    ev = build_followup_evidence([row], {dev_id: "SW-CORE-01"}, round_index=0)
+    assert ev["round"] == 0
+    assert ev["items"][0]["hostname"] == "SW-CORE-01"
+    assert ev["items"][0]["arp_entries"][0]["mac_address"] == "84b8.02aa.bb01"
+
+    task = SimpleNamespace(
+        id=_uuid.uuid4(),
+        task_type="OBSERVE",
+        status="SUCCESS",
+        original_prompt="Check ARP",
+    )
+    sess_digest = build_session_results_digest([(task, [row])], {dev_id: "SW-CORE-01"})
+    assert len(sess_digest) == 1
+    assert sess_digest[0]["devices"][0]["hostname"] == "SW-CORE-01"

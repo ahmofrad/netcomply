@@ -382,6 +382,9 @@ Request:
   site inline if it does not exist; `create: false` (default) requires an
   existing site and rejects unknown names with `422 VALIDATION_FAILED`.
   `site: null` leaves the device unassigned.
+- `vdom` is an optional string for multi-VDOM FortiGate targets (null = default/root).
+- `platform` supports `ios`, `iosxe`, `nxos`, `asa`, `fortios`, `fortiweb`, `fortimanager`, `fortianalyzer`, `ftd`, and `fake`.
+- `device_type` supports `switch`, `firewall`, `router`, `waf`, and `management`.
 
 Response:
 
@@ -448,6 +451,13 @@ POST /api/v1/devices/netbox-import/preview     → 202; queue a preview task
 POST /api/v1/devices/netbox-import/confirm     → 202; queue a confirm task
 ```
 
+Preview request body — optional `device_kind`, `switch` (default) or `firewall`;
+unknown fields are rejected. An empty body selects `switch`:
+
+```json
+{"device_kind": "firewall"}
+```
+
 Confirm request body — `preview_id` only; unknown fields are rejected:
 
 ```json
@@ -467,6 +477,7 @@ device candidates:
 {
   "preview_id": "019b0000-0000-7000-8000-000000000020",
   "source": {"server_id": "…", "server_name": "netbox", "tool": "netbox_device_by_role"},
+  "device_kind": "switch",
   "total_remote_devices": 12,
   "total_switches": 4,
   "new_count": 2,
@@ -799,7 +810,7 @@ Recommended response:
 }
 ```
 
-The natural-language interaction should produce a Task rather than directly executing network code inside the chat handler.
+The natural-language interaction produces a Task for live device or MCP operations, or a read-only `assistant_message` (`task: null`, `metadata.mode: "answer"`) when answering purely from prior session results, inventory metadata, or the capability catalog (emits `chat.answered`).
 
 ---
 
@@ -809,7 +820,14 @@ The natural-language interaction should produce a Task rather than directly exec
 GET /api/v1/chat/sessions/{session_id}/messages
 ```
 
-The API may include task references for assistant messages.
+The API includes `task_id` and `metadata` (such as `followup_tasks` and `mode`) for assistant messages.
+
+### 11.4a Chat Session Stream (SSE)
+
+`GET /api/v1/chat/sessions/{session_id}/stream` emits:
+- `task`: state updates on the primary task (`INTERPRETING` → `EXECUTING` → `VERIFYING` → terminal),
+- `followup`: `agent_loop` round progress (`parent_task_id`, `task_id`, `round`, `status`, `capabilities`),
+- `done`: emitted once after any follow-up rounds and chat summarization complete, carrying `results` and `followups`.
 
 ---
 
@@ -960,8 +978,10 @@ GET /api/v1/tasks/{task_id}/targets
 ## 12.5 Get Task Results
 
 ```http
-GET /api/v1/tasks/{task_id}/results
+GET /api/v1/tasks/{task_id}/results?include_followups=false
 ```
+
+When `include_followups=true`, the response includes a `followups` list grouping child `agent_loop` follow-up task results (`task_id`, `round`, `status`, `reason`, `capabilities`, `items`).
 
 Read-task example:
 
@@ -1838,6 +1858,29 @@ execution additionally requires mcp.use
 ```
 
 Backend authorization must inspect the task, not just endpoint name.
+
+---
+
+# 18b. Knowledge Base & RAG Context (migration 0023)
+
+- `GET /api/v1/knowledge` (`knowledge.read`) — list indexed knowledge documents (`source_type`, `tag`, `search` filters).
+- `GET /api/v1/knowledge/search?q=...&limit=5&source_type=...` (`knowledge.read`) — hybrid PostgreSQL full-text (`to_tsvector` + GIN) and identifier/tag ranking across indexed document chunks.
+- `GET /api/v1/knowledge/{id}` (`knowledge.read`) — retrieve full document body and chunk breakdown.
+- `POST /api/v1/knowledge` (`knowledge.manage`) — create and index a markdown/text document (`source_type`: `diagram | sop | ip_plan | vendor_note`).
+- `POST /api/v1/knowledge/upload` (`knowledge.manage`) — multipart upload (`.md`, `.txt`, `.json`, max 512 KB UTF-8).
+- `PATCH /api/v1/knowledge/{id}` (`knowledge.manage`) — update metadata or content (automatically re-chunks on content update).
+- `DELETE /api/v1/knowledge/{id}` (`knowledge.manage`) — remove document and cascade-delete chunks.
+
+---
+
+# 18c. Dry-Run Plans (`PLAN`), `VERIFY` Tasks, Vault Credentials, Multi-Vendor Policies & ChatOps
+
+- `POST /api/v1/tasks`: `type` accepts `"OBSERVE" | "PLAN" | "CHANGE" | "VERIFY"`.
+  - `PLAN` performs deterministic pre-checks and builds the versioned `ChangePlan` (with blast-radius risk and rollback metadata) and completes `SUCCESS` without queuing execution.
+  - `VERIFY` executes read-only verification checks through the task runner.
+- `POST /api/v1/credential-profiles`: accepts `provider: "database_encrypted" | "vault"` and `secret_reference` for HashiCorp Vault KV secret lookup via `VaultSecretProvider` (no plaintext secret persisted in PostgreSQL).
+- `POST /api/v1/policies`: supports multi-vendor compliance checks (`interface.unused_ports`, `waf.cert.list`, `waf.policy.list`, `firewall.policy.list`, `ntp.get`, `syslog.get_servers`, `ha.status`) and optional approval-gated remediation (`interface.*`, `firewall.policy.set_status`, `waf.policy.set_status`).
+- Notification webhooks format payloads for Slack Block Kit, MS Teams Adaptive Cards, Mattermost, or generic JSON (`NETCOMPLY_WEBHOOK_FORMAT`), with `NETCOMPLY_WEBHOOK_ALLOW_PRIVATE` opt-in for internal ChatOps deployments.
 
 ---
 

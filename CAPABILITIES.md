@@ -686,6 +686,14 @@ model does not carry those fields. Port-security writes verify via the verbose
 `show port-security interface <name>` read — the summary table omits quiet
 ports and cannot confirm their state.
 
+**Fortinet operational expansion (v0.11):**
+
+- FortiOS reads added: `vdom.list`, `ha.status`, `firewall.session.list`, `firewall.policy.lookup`, `vpn.ipsec.list`, `firewall.vip.list`, `firewall.service.list`, plus `fortios` support on `system.get_resources`, `system.get_inventory`, `system.get_clock`, `system.get_logs`, `arp.list`, `routing.get_routes`, `routing.get_neighbors`. Multi-VDOM via `device.vdom` or `vdom` param (including `vdom="*"` read fan-out).
+- FortiManager (`fortimanager`): `fortimanager.adom.list`, `fortimanager.device.list`, `fortimanager.package.list`, `firewall.policy.list`, `fortimanager.install.preview`.
+- FortiAnalyzer (`fortianalyzer`): `fortianalyzer.device.list`, `fortianalyzer.logs.search`, `system.get_logs`.
+- FortiWeb WAF (`fortiweb`): reads `waf.virtual_server.list`, `waf.server_pool.list`, `waf.policy.list`, `waf.cert.list`, `waf.logs.attack`, `waf.logs.traffic`, `waf.ip_list.list` plus `device.get_facts`, `interface.list`, `system.get_resources`, `system.get_inventory`, `system.get_clock`, `ha.status`, `config.backup`, `device.get_config`; writes `waf.server_pool.set_member_status`, `waf.ip_list.add`, `waf.ip_list.remove`, `waf.policy.set_status`.
+- Cisco Routers (`device_type=router`), NX-OS (`nxos`), & ASA (`asa`): full normalized reads and safe writes mapped onto `CiscoIOSDriver` (routers), `CiscoNXOSDriver`, and `CiscoASADriver` with platform-aware `cli.show` / `cli.diagnostic` allow-lists in `cli_policy.py`.
+
 ## 7a. External MCP invocation (implemented)
 
 `external.mcp.invoke` is the fixed internal capability for one governed
@@ -736,15 +744,16 @@ workflow capabilities for a deterministic inventory import. They are not
 generic MCP write capabilities and are not generally executable by the AI: the
 AI cannot select them as actions, supply rows, choose a server, or pick tools.
 The backend enters this workflow only from the explicit chat commands
-**Import devices from NetBox** and **Confirm NetBox import**, or from the two
-dedicated API endpoints (API.md §9.2c). Both are OBSERVE/read, LOW risk, no
+**Import devices from NetBox** (switches by default), **Import switches from
+NetBox**, **Import firewalls from NetBox**, and **Confirm NetBox import**, or
+from the two dedicated API endpoints (API.md §9.2c). Both are OBSERVE/read, LOW risk, no
 approval, no device driver, and an empty supported-platform set.
 
 | Field | `netbox.inventory_import` | `netbox.inventory_import_confirm` |
 |---|---|---|
 | Version | `1.0` | `1.0` |
 | Permission | `device.create` (plus `mcp.invoke` to queue; execution also requires `mcp.use`) | Same |
-| Input | `device_kind` — the only accepted value is `switch`; unknown fields are rejected | `preview_id` (UUID) only; unknown fields rejected |
+| Input | `device_kind` — `switch` (default) or `firewall`; unknown fields are rejected | `preview_id` (UUID) only; unknown fields rejected |
 | Effect | Reads NetBox and creates an owner-bound preview; changes no inventory | Creates only the preview's `new` rows; never updates existing rows |
 | Target | One non-device target, `target_type: "netbox_inventory_import"` | Same, carrying `preview_id` |
 
@@ -752,7 +761,8 @@ approval, no device driver, and an empty supported-platform set.
 named `netbox`, through the normal outbound MCP group grant, personal
 preference, TLS verification, exact-name allowlist, schema validation, and
 `mcp_tool.called` audit (SECURITY.md §15b). Only the two reviewed tools
-`netbox_device_by_role` (switch list) and `netbox_device_full` (completion of
+`netbox_device_by_role` (role list for the chosen device kind: `switch` or
+`firewall`) and `netbox_device_full` (completion of
 an incomplete record) are called; the arguments are backend-built from the
 tool's own schema. A missing required tool, unsupported argument schema, failed
 call, or unrecognized result shape fails the preview without adding devices.
@@ -846,17 +856,21 @@ A capability is only usable when the target driver declares support.
 
 | Capability | Cisco IOS/IOS-XE | FortiGate (FortiOS REST, v0.2) | Cisco FTD (FMC REST) | Junos |
 |---|---:|---:|---:|---:|
-| device.get_facts | ✅ | ✅ | ✅ | Later |
-| interface.list | ✅ | ✅ | ✅ | Later |
-| interface.get | ✅ | ✅ | ✅ | Later |
-| neighbor.list | ✅ | ✅ (LLDP) | ❌ | Later |
-| vlan.list | ✅ | ✅ | ❌ | Later |
-| interface.shutdown / no_shutdown | ✅ | ✅ | ✅ (FMC deploy + task wait) | Later |
-| interface.set_description | ✅ | ✅ | ✅ (FMC deploy + task wait) | Later |
-| address.create / address.delete | ❌ | ✅ (firewall address objects) | ❌ | Later |
-| firewall.policy.list | ❌ | ✅ | ❌ | Later |
-| firewall.policy.create / delete / set_status | ❌ | ✅ (bottom-of-list, disabled-by-default, no reordering) | ❌ | Later |
-| cli.show | ✅ | ❌ (no SSH transport) | ❌ (FMC API only) | Later |
+| `device.get_facts` | ✅ | ✅ | ✅ | Later |
+| `interface.list` | ✅ | ✅ | ✅ | Later |
+| `interface.get` | ✅ | ✅ | ✅ | Later |
+| `neighbor.list` | ✅ | ✅ (LLDP) | ❌ | Later |
+| `vlan.list` | ✅ | ✅ | ❌ | Later |
+| `arp.list` / `routing.get_routes` / `routing.get_neighbors` | ✅ | ✅ (VDOM-aware) | ❌ | Later |
+| `system.get_resources` / `inventory` / `clock` / `logs` | ✅ | ✅ | ❌ | Later |
+| `vdom.list` / `ha.status` / `vpn.ipsec.list` | ❌ | ✅ | ❌ | Later |
+| `firewall.session.list` / `policy.lookup` / `vip.list` / `service.list` | ❌ | ✅ | ❌ | Later |
+| `interface.shutdown` / `no_shutdown` | ✅ | ✅ | ✅ (FMC deploy + task wait) | Later |
+| `interface.set_description` | ✅ | ✅ | ✅ (FMC deploy + task wait) | Later |
+| `address.create` / `address.delete` | ❌ | ✅ (firewall address objects) | ❌ | Later |
+| `firewall.policy.list` | ❌ | ✅ | ❌ | Later |
+| `firewall.policy.create` / `delete` / `set_status` | ❌ | ✅ (bottom-of-list, disabled-by-default, no reordering) | ❌ | Later |
+| `cli.show` | ✅ | ❌ (no SSH transport) | ❌ (FMC API only) | Later |
 | all other capabilities | ✅ | ❌ | ❌ | Later |
 
 If unsupported, the canonical capability result status `UNSUPPORTED` (STATES.md §9, error code `UNSUPPORTED_CAPABILITY`) must be returned instead of falling back to guessed behavior.

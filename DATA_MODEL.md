@@ -208,6 +208,7 @@ device_type
 role            predefined vocabulary (see §9.2); NULL allowed
 site_id         nullable FK → sites.id (§9.2); NULL = unassigned
 location
+vdom            nullable default Virtual Domain (multi-VDOM FortiGate)
 transport_type
 transport_port
 credential_profile_id
@@ -468,6 +469,7 @@ task_type
 status
 requester_id
 chat_session_id nullable
+parent_task_id nullable
 original_prompt nullable
 intent_version nullable
 intent_json jsonb nullable
@@ -1532,3 +1534,30 @@ and on shutdown, then restored at startup.
 
 Audit retention (`NETCOMPLY_AUDIT_RETENTION_DAYS`, default 365, 0 = keep)
 deletes older `audit_events` rows in a scheduled job and logs the count.
+
+---
+
+# 44. Knowledge Base & RAG Index (migration 0023)
+
+`0023_knowledge_base` adds:
+
+```text
+knowledge_documents
+  id                  UUID PK
+  title               varchar(255)  unique (case-insensitive via service)
+  source_type         varchar(32)   diagram | sop | ip_plan | vendor_note (indexed)
+  tags_json           jsonb         normalized lowercase tags list
+  content             text          raw markdown or plain-text document body
+  created_by_user_id  UUID FK -> users.id, ON DELETE SET NULL, nullable
+  created_at / updated_at
+
+knowledge_chunks
+  id                  UUID PK
+  document_id         UUID FK -> knowledge_documents.id, ON DELETE CASCADE
+  chunk_index         integer
+  content             text          bounded chunk (~900 chars)
+  token_estimate      integer
+  embedding_json      jsonb         optional dense embedding vector
+  unique (document_id, chunk_index)
+  GIN index (PostgreSQL): ix_knowledge_chunks_tsv USING gin (to_tsvector('english', content))
+```

@@ -132,7 +132,7 @@ export default function DeviceDetailPage({ params }: { params: Promise<{ id: str
             </div>
             <div className="card metric">
               <div className="value">{device.transport.port}</div>
-              <div className="label">SSH Port</div>
+              <div className="label">{device.transport.type === "https" ? "HTTPS Port" : "Transport Port"}</div>
             </div>
           </div>
 
@@ -142,6 +142,12 @@ export default function DeviceDetailPage({ params }: { params: Promise<{ id: str
               <dl className="kv">
                 <dt>Management IP</dt>
                 <dd className="mono">{device.management_ip}</dd>
+                {device.vdom && (
+                  <>
+                    <dt>Default VDOM</dt>
+                    <dd className="mono">{device.vdom}</dd>
+                  </>
+                )}
                 <dt>Tags</dt>
                 <dd>
                   {device.tags.length

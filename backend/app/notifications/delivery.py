@@ -313,6 +313,93 @@ async def targets_for_users(
     return out
 
 
+def detect_webhook_format(url: str, configured: str = "auto") -> str:
+    fmt = (configured or "auto").lower()
+    if fmt != "auto":
+        return fmt
+    low = (url or "").lower()
+    if "hooks.slack.com" in low:
+        return "slack"
+    if "webhook.office.com" in low or "logic.azure.com" in low:
+        return "teams"
+    if "/hooks/" in low:
+        return "mattermost"
+    return "generic"
+
+
+def format_chatops_payload(
+    *,
+    url: str,
+    kind: str,
+    title: str,
+    body: str,
+    task_id: uuid.UUID | None,
+    webhook_format: str = "auto",
+) -> dict[str, Any]:
+    """Build webhook JSON tailored for Slack, MS Teams, Mattermost, or generic HTTP."""
+    tid = str(task_id) if task_id else None
+    base: dict[str, Any] = {
+        "kind": kind,
+        "title": title,
+        "body": body,
+        "task_id": tid,
+        "notification": {"title": title, "body": body, "kind": kind},
+    }
+    fmt = detect_webhook_format(url, webhook_format)
+    if fmt == "slack":
+        blocks: list[dict[str, Any]] = [
+            {"type": "header", "text": {"type": "plain_text", "text": title[:150]}},
+            {"type": "section", "text": {"type": "mrkdwn", "text": body[:2800]}},
+        ]
+        if tid:
+            blocks.append(
+                {
+                    "type": "context",
+                    "elements": [
+                        {"type": "mrkdwn", "text": f"*Event:* `{kind}` | *Task:* `{tid}`"}
+                    ],
+                }
+            )
+        return {**base, "text": f"*{title}*\n{body}", "blocks": blocks}
+    if fmt == "mattermost":
+        color = "#d97706" if "waiting" in kind or "expir" in kind else "#2563eb"
+        return {
+            **base,
+            "username": "Netcomply",
+            "text": f"### {title}\n{body}" + (f"\n- **Task ID:** `{tid}`" if tid else ""),
+            "attachments": [{"color": color, "title": title, "text": body}],
+        }
+    if fmt == "teams":
+        facts = [{"title": "Event", "value": kind}]
+        if tid:
+            facts.append({"title": "Task ID", "value": tid})
+        return {
+            **base,
+            "type": "message",
+            "attachments": [
+                {
+                    "contentType": "application/vnd.microsoft.card.adaptive",
+                    "content": {
+                        "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                        "type": "AdaptiveCard",
+                        "version": "1.4",
+                        "body": [
+                            {
+                                "type": "TextBlock",
+                                "size": "Medium",
+                                "weight": "Bolder",
+                                "text": title,
+                            },
+                            {"type": "TextBlock", "wrap": True, "text": body},
+                            {"type": "FactSet", "facts": facts},
+                        ],
+                    },
+                }
+            ],
+        }
+    return base
+
+
 def deliveries_for(
     *,
     kind: str,
@@ -324,6 +411,7 @@ def deliveries_for(
     """Build email and webhook payloads for one notification event."""
     out: list[Delivery] = []
     text = body or title
+    fmt = getattr(get_settings(), "webhook_format", "auto")
     for user, webhook in targets:
         if user.email and user.notify_email and email_enabled():
             out.append(
@@ -342,13 +430,14 @@ def deliveries_for(
                 Delivery(
                     channel="webhook",
                     destination=webhook,
-                    payload={
-                        "kind": kind,
-                        "title": title,
-                        "body": text,
-                        "task_id": str(task_id) if task_id else None,
-                        "notification": {"title": title, "body": text, "kind": kind},
-                    },
+                    payload=format_chatops_payload(
+                        url=webhook,
+                        kind=kind,
+                        title=title,
+                        body=text,
+                        task_id=task_id,
+                        webhook_format=fmt,
+                    ),
                 )
             )
     return out

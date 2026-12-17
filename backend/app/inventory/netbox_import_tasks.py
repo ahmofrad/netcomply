@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,9 +27,15 @@ from app.models.netbox_import import NetboxImportPreview
 from app.models.rbac import User
 from app.models.tasks import Task, TaskAction, TaskTarget
 
+DeviceKind = Literal["switch", "firewall"]
 
-def netbox_import_request(message: str) -> uuid.UUID | None | bool:
-    """Recognize explicit operator workflow commands without trusting AI to write inventory."""
+
+def netbox_import_request(message: str) -> str | None | bool:
+    """Recognize explicit operator workflow commands without trusting AI to write inventory.
+
+    Returns the selected device kind for a preview, False to confirm the latest
+    preview, and None when the message is not a NetBox import command.
+    """
     import re
 
     normalized = " ".join(message.lower().strip().split())
@@ -39,10 +45,11 @@ def netbox_import_request(message: str) -> uuid.UUID | None | bool:
         r"\b(confirm|confirmed|yes|proceed|apply)\b", normalized
     ):
         return False
-    if re.search(r"\b(import|add|synchroni[sz]e|sync)\b", normalized) and re.search(
-        r"\b(switch|switches|device|devices)\b", normalized
-    ):
-        return True
+    if re.search(r"\b(import|add|synchroni[sz]e|sync)\b", normalized):
+        if re.search(r"\b(firewall|firewalls|ftd|ftds)\b", normalized):
+            return "firewall"
+        if re.search(r"\b(switch|switches|device|devices)\b", normalized):
+            return "switch"
     return None
 
 
@@ -77,12 +84,15 @@ async def create_netbox_import_task(
     actor: CurrentUser,
     *,
     preview_id: uuid.UUID | bool | None = None,
+    device_kind: DeviceKind = "switch",
     chat_session_id: uuid.UUID | None = None,
     original_prompt: str | None = None,
 ) -> Task:
     """The API/chat boundary supplies no device fields, credentials, or tool aliases."""
     actor.require("device.create")
     actor.require("mcp.invoke")
+    if device_kind not in ("switch", "firewall"):
+        raise ValidationFailedError("Unsupported NetBox device kind.")
     confirmed_preview_id = preview_id if isinstance(preview_id, uuid.UUID) else None
     capability = (
         NETBOX_IMPORT_CONFIRM_CAPABILITY if confirmed_preview_id else NETBOX_IMPORT_CAPABILITY
@@ -90,7 +100,7 @@ async def create_netbox_import_task(
     parameters = (
         {"preview_id": str(confirmed_preview_id)}
         if confirmed_preview_id
-        else {"device_kind": "switch"}
+        else {"device_kind": device_kind}
     )
     task = Task(
         task_type="OBSERVE",
@@ -132,6 +142,7 @@ async def create_netbox_import_task(
         metadata={
             "workflow": capability,
             "preview_id": str(confirmed_preview_id) if confirmed_preview_id else None,
+            "device_kind": device_kind if not confirmed_preview_id else None,
         },
     )
     for status in (TaskStatus.RESOLVING_TARGETS, TaskStatus.PLANNING, TaskStatus.READY):
@@ -193,7 +204,10 @@ async def execute_netbox_import_task(session: AsyncSession, task: Task, runner) 
         actions = (task.intent_json or {}).get("actions", [])
         capability = actions[0].get("capability") if len(actions) == 1 else None
         if capability == NETBOX_IMPORT_CAPABILITY:
-            preview = await preview_inventory(session, actor)
+            device_kind = actions[0].get("parameters", {}).get("device_kind", "switch")
+            if device_kind not in ("switch", "firewall"):
+                raise ValidationFailedError("Unsupported NetBox device kind.")
+            preview = await preview_inventory(session, actor, device_kind=device_kind)
             preview.update({"preview_id": str(uuid.uuid4())})
             record = NetboxImportPreview(
                 id=uuid.UUID(preview["preview_id"]),

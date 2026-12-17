@@ -71,6 +71,13 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     subtitle: "Manage external server objects, group access, reviewed tools, and your personal availability.",
     permission: "mcp.read",
   },
+  {
+    href: "/settings/knowledge",
+    label: "Knowledge Base",
+    title: "Knowledge Base",
+    subtitle: "Network diagrams, SOPs, IP plans, and vendor notes indexed for AI Q&A and diagnostics.",
+    permission: "knowledge.read",
+  },
 ];
 
 /** Route tabs for the shared settings tab strip. */

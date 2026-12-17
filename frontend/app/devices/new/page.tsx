@@ -15,15 +15,32 @@ export default function AddDevicePage() {
     setBusy(true);
     setError(null);
     try {
-      const isFortios = values.platform === "fortios";
-      const isFirewall = isFortios || values.platform === "ftd";
+      const isFortinet =
+        values.platform === "fortios" ||
+        values.platform === "fortiweb" ||
+        values.platform === "fortimanager" ||
+        values.platform === "fortianalyzer";
+      const isMgmt =
+        values.platform === "fortimanager" || values.platform === "fortianalyzer";
+      const isWaf = values.platform === "fortiweb";
+      const isFirewall =
+        values.platform === "fortios" || values.platform === "ftd" || values.platform === "asa";
       const device = await api.createDevice({
         hostname: values.hostname,
         management_ip: values.management_ip,
-        vendor: values.platform === "fake" ? "fake" : isFortios ? "fortinet" : "cisco",
+        vendor: values.platform === "fake" ? "fake" : isFortinet ? "fortinet" : "cisco",
         platform: values.platform,
-        device_type: isFirewall ? "firewall" : "switch",
+        device_type: isMgmt
+          ? "management"
+          : isWaf
+            ? "waf"
+            : isFirewall
+              ? "firewall"
+              : values.device_type === "router"
+                ? "router"
+                : "switch",
         role: values.role || null,
+        vdom: values.vdom.trim() || null,
         site: values.site ? { name: values.site, create: values.site_create } : null,
         tags: values.tags ? values.tags.split(",").map((t) => t.trim()).filter(Boolean) : [],
         transport: { type: values.transport, port: values.ssh_port },

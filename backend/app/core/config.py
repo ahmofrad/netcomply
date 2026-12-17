@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -91,6 +92,17 @@ class Settings(BaseSettings):
     # adds an X-Netcomply-Signature HMAC header to each webhook POST.
     webhook_allowlist: str = ""
     webhook_signing_secret: str = ""  # never logged
+    webhook_allow_private: bool = False
+    webhook_format: Literal["auto", "generic", "slack", "teams", "mattermost"] = "auto"
+
+    # HashiCorp Vault KV secret provider.
+    vault_addr: str = ""
+    vault_token: str = ""  # never logged
+    vault_namespace: str = ""
+    vault_mount: str = "secret"
+    vault_verify_tls: bool = True
+    vault_ca_bundle: str = ""
+    vault_timeout_seconds: int = 10
     # The notification bell listens on a server-sent events stream that polls
     # the database this often.
     notification_stream_poll_seconds: int = 2
@@ -104,8 +116,37 @@ class Settings(BaseSettings):
     ftd_fmc_deploy_timeout_seconds: int = 1200
     ftd_fmc_deploy_poll_seconds: int = 10
 
+    # Fortinet FortiGate REST (FortiOS) TLS verification + timeouts.
+    # verify_tls stays False by default for self-signed TOFU labs (SHA-256 cert
+    # fingerprint is still pinned via DeviceHostKey); set True or supply a CA
+    # bundle path to enforce PKI verification.
+    fortios_verify_tls: bool = False
+    fortios_ca_bundle: str = ""
+    fortios_timeout_seconds: int = 30
+
+    # Fortinet FortiManager & FortiAnalyzer JSON-RPC management integrations.
+    # Optional base URL overrides; when empty, device management_ip:port is used.
+    fortimanager_url: str = ""
+    fortimanager_verify_tls: bool = True
+    fortimanager_ca_bundle: str = ""
+    fortimanager_timeout_seconds: int = 30
+
+    fortianalyzer_url: str = ""
+    fortianalyzer_verify_tls: bool = True
+    fortianalyzer_ca_bundle: str = ""
+    fortianalyzer_timeout_seconds: int = 30
+
+    # Fortinet FortiWeb WAF REST integration.
+    fortiweb_verify_tls: bool = False
+    fortiweb_ca_bundle: str = ""
+    fortiweb_timeout_seconds: int = 30
+
     ssh_connect_timeout_seconds: int = 15
     ssh_command_timeout_seconds: int = 60
+
+    # Optional vector embeddings for Knowledge Base RAG (when ai_provider=openai).
+    knowledge_embeddings_enabled: bool = False
+    knowledge_embedding_model: str = "text-embedding-3-small"
 
     @property
     def auto_approve_capabilities(self) -> frozenset[str]:

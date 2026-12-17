@@ -11,12 +11,21 @@ import { api, type CredentialProfile } from "@/lib/api";
 
 interface FormState {
   name: string;
+  provider: "database_encrypted" | "vault";
+  secret_reference: string;
   username: string;
   password: string;
   enable_secret: string;
 }
 
-const EMPTY_FORM: FormState = { name: "", username: "", password: "", enable_secret: "" };
+const EMPTY_FORM: FormState = {
+  name: "",
+  provider: "database_encrypted",
+  secret_reference: "",
+  username: "",
+  password: "",
+  enable_secret: "",
+};
 
 export default function CredentialsSettingsPage() {
   const { push } = useToast();
@@ -58,6 +67,8 @@ export default function CredentialsSettingsPage() {
     setEditing(profile);
     setForm({
       name: profile.name,
+      provider: profile.provider === "vault" ? "vault" : "database_encrypted",
+      secret_reference: profile.secret_reference ?? "",
       username: profile.username_hint ?? "",
       password: "",
       enable_secret: "",
@@ -76,16 +87,31 @@ export default function CredentialsSettingsPage() {
       if (editing) {
         await api.updateCredentialProfile(editing.id, {
           name: form.name !== editing.name ? form.name : undefined,
-          secret: {
-            username: form.username || editing.username_hint || "",
-            password: form.password || null,
-            enable_secret: form.enable_secret || null,
-          },
+          secret_reference:
+            form.provider === "vault" ? form.secret_reference.trim() || null : undefined,
+          username_hint: form.username || null,
+          secret:
+            form.provider === "vault"
+              ? undefined
+              : {
+                  username: form.username || editing.username_hint || "",
+                  password: form.password || null,
+                  enable_secret: form.enable_secret || null,
+                },
         });
-        setNotice(`Updated "${form.name}". Secrets you left blank were kept unchanged.`);
+        setNotice(`Updated "${form.name}".`);
+      } else if (form.provider === "vault") {
+        await api.createCredentialProfile({
+          name: form.name,
+          provider: "vault",
+          secret_reference: form.secret_reference.trim(),
+          username_hint: form.username || null,
+        });
+        setNotice(`Created Vault reference "${form.name}".`);
       } else {
         await api.createCredentialProfile({
           name: form.name,
+          provider: "database_encrypted",
           secret: {
             username: form.username,
             password: form.password,
@@ -156,40 +182,74 @@ export default function CredentialsSettingsPage() {
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
               />
             </label>
+            {!editing && (
+              <label className="field">
+                Provider
+                <select
+                  className="input"
+                  value={form.provider}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      provider: e.target.value === "vault" ? "vault" : "database_encrypted",
+                    })
+                  }
+                >
+                  <option value="database_encrypted">Database Encrypted (Fernet)</option>
+                  <option value="vault">HashiCorp Vault (KV secret path)</option>
+                </select>
+              </label>
+            )}
+            {form.provider === "vault" && (
+              <label className="field">
+                Vault secret path{" "}
+                <span className="hint">(e.g. network/fortigate-hq)</span>
+                <input
+                  className="input"
+                  required
+                  value={form.secret_reference}
+                  onChange={(e) => setForm({ ...form, secret_reference: e.target.value })}
+                />
+              </label>
+            )}
             <label className="field">
-              Username
+              Username {form.provider === "vault" && <span className="hint">(optional hint)</span>}
               <input
                 className="input"
-                required
+                required={form.provider !== "vault"}
                 value={form.username}
                 autoComplete="off"
                 onChange={(e) => setForm({ ...form, username: e.target.value })}
               />
             </label>
-            <label className="field">
-              Password {editing && <span className="hint">(leave blank to keep current)</span>}
-              <input
-                className="input"
-                type="password"
-                required={!editing}
-                value={form.password}
-                onChange={(e) => setForm({ ...form, password: e.target.value })}
-                autoComplete="new-password"
-              />
-            </label>
-            <label className="field">
-              Enable secret{" "}
-              <span className="hint">
-                (optional — Cisco privilege escalation; blank keeps current when editing)
-              </span>
-              <input
-                className="input"
-                type="password"
-                value={form.enable_secret}
-                onChange={(e) => setForm({ ...form, enable_secret: e.target.value })}
-                autoComplete="new-password"
-              />
-            </label>
+            {form.provider !== "vault" && (
+              <>
+                <label className="field">
+                  Password {editing && <span className="hint">(leave blank to keep current)</span>}
+                  <input
+                    className="input"
+                    type="password"
+                    required={!editing}
+                    value={form.password}
+                    onChange={(e) => setForm({ ...form, password: e.target.value })}
+                    autoComplete="new-password"
+                  />
+                </label>
+                <label className="field">
+                  Enable secret{" "}
+                  <span className="hint">
+                    (optional — Cisco privilege escalation; blank keeps current when editing)
+                  </span>
+                  <input
+                    className="input"
+                    type="password"
+                    value={form.enable_secret}
+                    onChange={(e) => setForm({ ...form, enable_secret: e.target.value })}
+                    autoComplete="new-password"
+                  />
+                </label>
+              </>
+            )}
             <div className="approval-actions">
               <button
                 className="btn btn-secondary"
@@ -220,8 +280,9 @@ export default function CredentialsSettingsPage() {
               <thead>
                 <tr>
                   <th>Name</th>
+                  <th>Provider</th>
                   <th>Username</th>
-                  <th>Enable secret</th>
+                  <th>Reference / Secret</th>
                   <th>Status</th>
                   {canCreate && <th aria-label="Actions"></th>}
                 </tr>
@@ -232,8 +293,17 @@ export default function CredentialsSettingsPage() {
                     <td>
                       <b>{p.name}</b>
                     </td>
+                    <td>
+                      <span className="badge">{p.provider}</span>
+                    </td>
                     <td className="mono">{p.username_hint ?? "—"}</td>
-                    <td>{p.has_enable_secret ? "set" : "—"}</td>
+                    <td className="mono small">
+                      {p.provider === "vault"
+                        ? p.secret_reference ?? "—"
+                        : p.has_enable_secret
+                          ? "encrypted + enable"
+                          : "encrypted"}
+                    </td>
                     <td>
                       <span className={p.enabled ? "status green" : "status grey"}>
                         {p.enabled ? "Active" : "Disabled"}

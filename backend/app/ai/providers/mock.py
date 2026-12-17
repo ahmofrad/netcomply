@@ -23,10 +23,190 @@ _MAC_RE = re.compile(
     r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}([:-])[0-9A-Fa-f]{2}(?:\1[0-9A-Fa-f]{2}){4}"
     r"|(?:[0-9A-Fa-f]{4}\.){2}[0-9A-Fa-f]{4})(?![0-9A-Fa-f])"
 )
+_IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 
 
 class MockAIProvider:
     name = "mock"
+
+    async def interpret_chat_turn(
+        self,
+        message: str,
+        *,
+        context: list[dict[str, Any]],
+        inventory_digest: list[dict[str, Any]],
+        session_results: list[dict[str, Any]] | None = None,
+        knowledge_context: list[dict[str, Any]] | None = None,
+        repair_hint: str | None = None,
+    ) -> dict[str, Any]:
+        """Deterministic Q&A detection for prior session results, knowledge base, or catalog."""
+        lower = message.strip().lower()
+        qa_triggers = (
+            "explain",
+            "what did",
+            "summarize",
+            "summary",
+            "which of those",
+            "mean",
+            "why did that",
+            "what capabilities",
+            "what can you do",
+            "which devices",
+            "how many devices",
+            "according to",
+            "knowledge base",
+            "sop",
+            "ip plan",
+            "architecture",
+            "diagram",
+            "what subnet",
+            "which subnet",
+            "what vlan",
+            "which vlan",
+            "how do we",
+        )
+        has_device_action_verb = any(
+            verb in lower
+            for verb in (
+                "shutdown",
+                "no shutdown",
+                "run show",
+                "execute show",
+                "check ",
+                "show me ",
+            )
+        )
+        if any(t in lower for t in qa_triggers) and not has_device_action_verb:
+            if "capabilit" in lower or "what can you do" in lower:
+                from app.capabilities import registry as capability_registry
+
+                caps = capability_registry.all_capabilities()
+                reads = sum(1 for c in caps if c.access == "read")
+                writes = sum(1 for c in caps if c.access == "write")
+                platforms = sorted({p for c in caps for p in c.supported_platforms})
+                return {
+                    "intent_version": "1.0",
+                    "operation": "answer",
+                    "answer": (
+                        f"Netcomply currently has {len(caps)} registered capabilities "
+                        f"({reads} read-only, {writes} approval-gated writes) across platforms: "
+                        f"{', '.join(platforms)}."
+                    ),
+                    "referenced_task_ids": [],
+                    "reason": "Answered from capability catalog.",
+                }
+            if "devices" in lower and inventory_digest:
+                names = [d["hostname"] for d in inventory_digest[:10]]
+                more = len(inventory_digest) - len(names)
+                suffix = f" (+{more} more)" if more > 0 else ""
+                return {
+                    "intent_version": "1.0",
+                    "operation": "answer",
+                    "answer": (
+                        f"There are {len(inventory_digest)} managed device(s) in inventory: "
+                        f"{', '.join(names)}{suffix}."
+                    ),
+                    "referenced_task_ids": [],
+                    "reason": "Answered from inventory digest.",
+                }
+            if knowledge_context:
+                lines = []
+                for item in knowledge_context[:3]:
+                    if item.get("snippet"):
+                        title = item.get("title", "Knowledge Base")
+                        stype = item.get("source_type", "note")
+                        snippet = str(item.get("snippet", "")).strip()
+                        lines.append(f"From **{title}** ({stype}): {snippet}")
+                if lines:
+                    return {
+                        "intent_version": "1.0",
+                        "operation": "answer",
+                        "answer": "\n\n".join(lines),
+                        "referenced_task_ids": [],
+                        "reason": "Answered from Knowledge Base excerpts.",
+                    }
+            if session_results:
+                latest = session_results[0]
+                summary = await self.summarize(message, {"devices": latest.get("devices", [])})
+                return {
+                    "intent_version": "1.0",
+                    "operation": "answer",
+                    "answer": summary,
+                    "referenced_task_ids": [latest["task_id"]],
+                    "reason": "Answered from prior session task results.",
+                }
+        return await self.interpret(message, context=context, inventory_digest=inventory_digest)
+
+    async def interpret_followup(
+        self,
+        original_prompt: str,
+        *,
+        evidence_rounds: list[dict[str, Any]],
+        inventory_digest: list[dict[str, Any]],
+        executed_steps: list[dict[str, Any]],
+        repair_hint: str | None = None,
+    ) -> dict[str, Any]:
+        """Deterministic multi-step troubleshooting for mock/dev mode."""
+        lower = original_prompt.lower()
+        ran_caps = {s.get("capability") for s in executed_steps}
+        all_items = [
+            item
+            for r in evidence_rounds
+            for item in (r.get("items") or [])
+            if isinstance(item, dict)
+        ]
+
+        # Pattern 1: Trace/locate an IP -> ARP found MAC -> search MAC table on access switches.
+        if (
+            "where" in lower or "locate" in lower or "trace" in lower
+        ) and "mac.list" not in ran_caps:
+            discovered_mac: str | None = None
+            for item in all_items:
+                if item.get("result_type") == "arp_entries":
+                    entries = item.get("arp_entries") or []
+                    for entry in entries:
+                        if isinstance(entry, dict) and entry.get("mac_address"):
+                            if (
+                                entry.get("ip_address")
+                                and str(entry["ip_address"]) in original_prompt
+                            ):
+                                discovered_mac = str(entry["mac_address"])
+                                break
+                            if discovered_mac is None:
+                                discovered_mac = str(entry["mac_address"])
+            if discovered_mac:
+                switch_targets = [
+                    d["hostname"]
+                    for d in inventory_digest
+                    if d.get("enabled", True)
+                    and d.get("platform") in {"ios", "iosxe", "fake", "nxos"}
+                ][:5]
+                if switch_targets:
+                    return _observe(
+                        "mac.list",
+                        {"mac_address": discovered_mac},
+                        {"devices": switch_targets},
+                        f"Locate discovered MAC {discovered_mac} across switches",
+                    )
+
+        # Pattern 2: Locate MAC -> found on switch + port -> check interface health.
+        if (
+            ("where" in lower or "locate" in lower or "trace" in lower or "troubleshoot" in lower)
+            and "mac.list" in ran_caps
+            and "interface.summary" not in ran_caps
+        ):
+            for item in all_items:
+                if item.get("result_type") == "mac_entries" and (item.get("mac_entries") or []):
+                    host = item.get("hostname")
+                    if host and host != "unknown":
+                        return _observe(
+                            "interface.summary",
+                            {},
+                            {"devices": [host]},
+                            f"Inspect interface health on {host} where MAC was found",
+                        )
+
+        return {"done": True, "reason": "Existing results are sufficient for this request."}
 
     async def interpret(
         self,
@@ -34,6 +214,31 @@ class MockAIProvider:
         *,
         context: list[dict[str, Any]],
         inventory_digest: list[dict[str, Any]],
+        knowledge_context: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        result = await self._interpret_impl(
+            message,
+            context=context,
+            inventory_digest=inventory_digest,
+            knowledge_context=knowledge_context,
+        )
+        lower = message.strip().lower()
+        op = result.get("operation")
+        if op == "change" and any(
+            kw in lower for kw in ("dry run", "dry-run", "plan only", "preview change")
+        ):
+            result["operation"] = "plan"
+        elif op == "observe" and (lower.startswith("verify ") or " verify " in lower):
+            result["operation"] = "verify"
+        return result
+
+    async def _interpret_impl(
+        self,
+        message: str,
+        *,
+        context: list[dict[str, Any]],
+        inventory_digest: list[dict[str, Any]],
+        knowledge_context: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         text = message.strip()
         lower = text.lower()
@@ -173,6 +378,81 @@ class MockAIProvider:
             return _observe("vrf.list", {}, targets, reason)
         if "license" in lower or "licence" in lower or "smart licensing" in lower:
             return _observe("license.get", {}, targets, reason)
+        cmd_lower = lower
+        for dev_name in targets.get("devices", []):
+            cmd_lower = cmd_lower.replace(dev_name.lower(), " ")
+        if "ipsec" in cmd_lower or re.search(r"\bvpn\b", cmd_lower):
+            return _observe("vpn.ipsec.list", {}, targets, reason)
+        if re.search(r"\bvdoms?\b", cmd_lower):
+            return _observe("vdom.list", {}, targets, reason)
+        if (
+            re.search(r"\bha\b", cmd_lower)
+            or "high availability" in cmd_lower
+            or "ha status" in cmd_lower
+        ):
+            return _observe("ha.status", {}, targets, reason)
+        if "vip" in cmd_lower or "virtual ip" in cmd_lower or "dnat" in cmd_lower:
+            return _observe("firewall.vip.list", {}, targets, reason)
+        if "firewall service" in cmd_lower or "service object" in cmd_lower:
+            return _observe("firewall.service.list", {}, targets, reason)
+        if (
+            "policy lookup" in cmd_lower
+            or "policy-lookup" in cmd_lower
+            or "would traffic" in cmd_lower
+        ):
+            ips = _IP_RE.findall(text)
+            if len(ips) >= 2:
+                port_m = re.search(r"\b(?:port|tcp|udp)[/:\s]+(\d{1,5})\b", cmd_lower)
+                lookup_params: dict[str, Any] = {
+                    "src_ip": ips[0],
+                    "dst_ip": ips[1],
+                    "protocol": "udp" if "udp" in cmd_lower else "tcp",
+                }
+                if port_m:
+                    lookup_params["dst_port"] = int(port_m.group(1))
+                return _observe("firewall.policy.lookup", lookup_params, targets, reason)
+        if "session" in cmd_lower or "conntrack" in cmd_lower:
+            return _observe("firewall.session.list", {}, targets, reason)
+        if "install preview" in cmd_lower:
+            return _observe(
+                "fortimanager.install.preview", {"adom": "root", "device": "FW-01"}, targets, reason
+            )
+        if "adom" in cmd_lower:
+            return _observe("fortimanager.adom.list", {}, targets, reason)
+        if "policy package" in cmd_lower or "packages" in cmd_lower:
+            return _observe("fortimanager.package.list", {}, targets, reason)
+        if "managed device" in cmd_lower:
+            return _observe("fortimanager.device.list", {}, targets, reason)
+        if "fortianalyzer" in lower or "attack log" in cmd_lower or "traffic log" in cmd_lower:
+            if (
+                "waf" in cmd_lower
+                or "fortiweb" in cmd_lower
+                or any(
+                    "waf" in d.get("hostname", "").lower() or d.get("platform") == "fortiweb"
+                    for d in inventory_digest
+                    if d.get("hostname") in targets.get("devices", [])
+                )
+            ):
+                cap = "waf.logs.attack" if "attack" in cmd_lower else "waf.logs.traffic"
+                return _observe(cap, {}, targets, reason)
+            ltype = (
+                "attack"
+                if "attack" in cmd_lower
+                else ("event" if "event" in cmd_lower else "traffic")
+            )
+            return _observe("fortianalyzer.logs.search", {"logtype": ltype}, targets, reason)
+        if ("waf" in cmd_lower or "fortiweb" in cmd_lower) and (
+            "policy" in cmd_lower or "policies" in cmd_lower
+        ):
+            return _observe("waf.policy.list", {}, targets, reason)
+        if "virtual server" in cmd_lower or "vserver" in cmd_lower:
+            return _observe("waf.virtual_server.list", {}, targets, reason)
+        if "server pool" in cmd_lower or "pool member" in cmd_lower:
+            return _observe("waf.server_pool.list", {}, targets, reason)
+        if "cert" in cmd_lower or "ssl" in cmd_lower or "expir" in cmd_lower:
+            return _observe("waf.cert.list", {}, targets, reason)
+        if "ip list" in cmd_lower or "blacklist" in cmd_lower or "trust list" in cmd_lower:
+            return _observe("waf.ip_list.list", {}, targets, reason)
         if "firewall" in lower and ("polic" in lower or "rule" in lower):
             return _observe("firewall.policy.list", {}, targets, reason)
 
@@ -200,7 +480,22 @@ class MockAIProvider:
                 reason,
             )
         if "arp" in lower:
-            return _observe("arp.list", {}, targets, reason)
+            ip_match = _IP_RE.search(text)
+            return _observe(
+                "arp.list",
+                {"ip_address": ip_match.group(0)} if ip_match else {},
+                targets,
+                reason,
+            )
+        if "where" in lower or "locate" in lower or "trace" in lower:
+            ip_match = _IP_RE.search(text)
+            if ip_match:
+                return _observe(
+                    "arp.list",
+                    {"ip_address": ip_match.group(0)},
+                    targets,
+                    reason,
+                )
         if "spanning" in lower or "stp" in lower or "blocking" in lower:
             return _observe("spanningtree.list", {}, targets, reason)
         if "cpu" in lower or "memory" in lower or "resources" in lower or "overload" in lower:
@@ -426,8 +721,141 @@ class MockAIProvider:
                         parts.append(
                             f"Diagnostic session on {hostname}: {count} commands ran clean"
                         )
+                elif rtype == "mac_entries":
+                    count = item.get("mac_entries_count", len(item.get("mac_entries") or []))
+                    entries = item.get("mac_entries") or []
+                    if entries and isinstance(entries[0], dict):
+                        sample = ", ".join(
+                            f"{e.get('mac_address')} on {e.get('port') or '?'} "
+                            f"(VLAN {e.get('vlan_id') or '?'})"
+                            for e in entries[:3]
+                        )
+                        parts.append(f"{count} MAC entry/entries on {hostname} ({sample})")
+                    else:
+                        parts.append(f"{count} MAC entry/entries on {hostname}")
+                elif rtype == "arp_entries":
+                    count = item.get("arp_entries_count", len(item.get("arp_entries") or []))
+                    parts.append(f"{count} ARP entry/entries on {hostname}")
+                elif rtype == "neighbors":
+                    count = item.get("neighbors_count", len(item.get("neighbors") or []))
+                    names = [str(n) for n in (item.get("neighbor_hostnames") or [])[:4]]
+                    extra = f" ({', '.join(names)})" if names else ""
+                    parts.append(f"{count} neighbor(s) on {hostname}{extra}")
+                elif rtype == "vlans":
+                    count = item.get("vlans_count", len(item.get("vlans") or []))
+                    parts.append(f"{count} VLAN(s) on {hostname}")
+                elif rtype == "routes":
+                    count = item.get("routes_count", len(item.get("routes") or []))
+                    parts.append(f"{count} route(s) on {hostname}")
+                elif rtype == "routing_neighbors":
+                    count = item.get("neighbors_count", len(item.get("neighbors") or []))
+                    unhealthy = item.get("unhealthy_neighbors") or []
+                    if unhealthy:
+                        parts.append(
+                            f"{count} routing neighbor(s) on {hostname} "
+                            f"({len(unhealthy)} not full/established)"
+                        )
+                    else:
+                        parts.append(f"{count} routing neighbor(s) on {hostname}")
+                elif rtype == "err_disabled":
+                    count = item.get("interfaces_count", len(item.get("interfaces") or []))
+                    parts.append(f"{count} err-disabled port(s) on {hostname}")
+                elif rtype == "resources":
+                    res = item.get("resources") or {}
+                    cpu = res.get("cpu_1_min_pct") or res.get("cpu_5_sec_pct")
+                    mem = res.get("memory_used_pct")
+                    parts.append(
+                        f"{hostname} resources: CPU {cpu if cpu is not None else '?'}%"
+                        + (f", memory {mem}% used" if mem is not None else "")
+                    )
+                elif rtype == "logs":
+                    count = item.get("logs_count", len(item.get("logs") or []))
+                    parts.append(f"{count} log entry/entries on {hostname}")
+                elif rtype == "vdoms":
+                    vdoms = item.get("vdoms") or []
+                    count = item.get("vdoms_count", len(vdoms))
+                    parts.append(f"{count} VDOM(s) on {hostname}")
+                elif rtype == "ha_status":
+                    ha = item.get("ha_status") or {}
+                    parts.append(
+                        f"HA on {hostname}: mode={ha.get('mode', '?')}, "
+                        f"sync={ha.get('sync_status', '?')}"
+                    )
+                elif rtype == "firewall_sessions":
+                    count = item.get(
+                        "firewall_sessions_count", len(item.get("firewall_sessions") or [])
+                    )
+                    parts.append(f"{count} active firewall session(s) on {hostname}")
+                elif rtype == "policy_lookup":
+                    lk = item.get("policy_lookup") or {}
+                    if lk.get("matched"):
+                        parts.append(
+                            f"Policy lookup on {hostname}: matched policy {lk.get('policy_id')} "
+                            f"({lk.get('action')})"
+                        )
+                    else:
+                        parts.append(f"Policy lookup on {hostname}: implicit deny / no match")
+                elif rtype == "vpn_tunnels":
+                    rows = item.get("vpn_tunnels") or []
+                    count = item.get("vpn_tunnels_count", len(rows))
+                    down = sum(1 for r in rows if isinstance(r, dict) and r.get("status") != "up")
+                    parts.append(
+                        f"{count} IPsec tunnel(s) on {hostname}"
+                        + (f" ({down} down)" if down else "")
+                    )
+                elif rtype in {
+                    "vips",
+                    "firewall_services",
+                    "fmg_adoms",
+                    "fmg_devices",
+                    "fmg_packages",
+                    "faz_devices",
+                    "faz_logs",
+                }:
+                    val = item.get(rtype) or []
+                    count = item.get(f"{rtype}_count", len(val))
+                    parts.append(f"{count} {rtype.replace('_', ' ')} entry/entries on {hostname}")
+                elif rtype == "fmg_install_preview":
+                    pv = item.get("fmg_install_preview") or {}
+                    dev = pv.get("device", "?")
+                    st = pv.get("status", "?")
+                    parts.append(f"Install preview on {hostname} for {dev} ({st})")
+                elif rtype == "waf_certs":
+                    certs = item.get("waf_certs") or []
+                    count = item.get("waf_certs_count", len(certs))
+                    exp_soon = item.get("expiring_soon_count", 0)
+                    expired = item.get("expired_count", 0)
+                    parts.append(
+                        f"{count} SSL certificate(s) on {hostname} "
+                        f"({expired} expired, {exp_soon} expiring soon)"
+                    )
+                elif rtype == "waf_server_pools":
+                    pools = item.get("waf_server_pools") or []
+                    count = item.get("waf_server_pools_count", len(pools))
+                    unhealthy = item.get("unhealthy_pools_count", 0)
+                    parts.append(
+                        f"{count} WAF server pool(s) on {hostname}"
+                        + (f" ({unhealthy} degraded)" if unhealthy else "")
+                    )
+                elif rtype in {
+                    "waf_virtual_servers",
+                    "waf_policies",
+                    "waf_attack_logs",
+                    "waf_traffic_logs",
+                    "waf_ip_lists",
+                }:
+                    val = item.get(rtype) or []
+                    count = item.get(f"{rtype}_count", len(val))
+                    parts.append(f"{count} {rtype.replace('_', ' ')} entry/entries on {hostname}")
                 elif rtype == "error":
                     parts.append(f"{hostname}: {item.get('message', 'failed')}")
+        followup_rounds = results_summary.get("followup_rounds") or []
+        for fr in followup_rounds:
+            f_devices = fr.get("devices") or []
+            if f_devices:
+                sub = await self.summarize(question, {"devices": f_devices})
+                if sub and sub != "The task completed with no results.":
+                    parts.append(f"Follow-up round {fr.get('round', '?')}: {sub.rstrip('.')}")
         if not parts:
             return "The task completed with no results."
         # Sentence parts join inline; a markdown table part stands alone.

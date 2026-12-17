@@ -25,6 +25,8 @@ class CredentialProfileUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, min_length=1, max_length=128)
+    secret_reference: str | None = Field(default=None, max_length=512)
+    username_hint: str | None = Field(default=None, max_length=128)
     secret: SecretPayload | None = None
 
 
@@ -39,7 +41,9 @@ async def create_credential_profile(
     replay = await idempotency_lookup(session, current, "credentials.create", idempotency_key, body)
     if replay is not None:
         return replay
-    if not payload.secret.password:
+    if payload.provider == "database_encrypted" and (
+        not payload.secret or not payload.secret.password
+    ):
         raise NetcomplyError(
             "A password is required when creating a credential profile.",
             code=ErrorCode.VALIDATION_FAILED,
@@ -48,9 +52,11 @@ async def create_credential_profile(
     service = CredentialProfileService(session)
     profile = await service.create(
         name=payload.name,
-        username=payload.secret.username,
-        password=payload.secret.password,
-        enable_secret=payload.secret.enable_secret,
+        provider=payload.provider,
+        secret_reference=payload.secret_reference,
+        username=payload.secret.username if payload.secret else payload.username_hint,
+        password=payload.secret.password if payload.secret else None,
+        enable_secret=payload.secret.enable_secret if payload.secret else None,
     )
     out = serialize_profile(profile)
     await idempotency_store(session, current, "credentials.create", idempotency_key, body, out)
@@ -79,7 +85,8 @@ async def update_credential_profile(
     profile = await service.update(
         profile_id,
         name=payload.name,
-        username=payload.secret.username if payload.secret else None,
+        secret_reference=payload.secret_reference,
+        username=payload.secret.username if payload.secret else payload.username_hint,
         password=payload.secret.password if payload.secret else None,
         enable_secret=payload.secret.enable_secret if payload.secret else None,
     )

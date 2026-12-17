@@ -14,6 +14,7 @@ _PREFIXES = {
     "fa": "FastEthernet",
     "fastethernet": "FastEthernet",
     "et": "Ethernet",
+    "eth": "Ethernet",
     "ethernet": "Ethernet",
     "po": "Port-channel",
     "port-channel": "Port-channel",

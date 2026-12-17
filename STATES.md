@@ -273,6 +273,9 @@ The audit event type string is extensible, but the following must exist in v0.1:
 user.login
 user.logout
 user.created
+chat.archived
+chat.restored
+chat.answered
 system.admin_seeded
 capability.updated
 capability.defaults_restored
@@ -331,6 +334,9 @@ rollback.completed
 rollback.failed
 collection.started
 collection.completed
+knowledge.created
+knowledge.updated
+knowledge.deleted
 ```
 
 New event types may be added, but existing types must not change meaning.

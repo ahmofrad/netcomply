@@ -65,7 +65,18 @@ def _host_matches_allowlist(host: str, entries: list[str]) -> bool:
     return False
 
 
-def validate_webhook_url(url: str, *, allowlist: str | None = None) -> str | None:
+def _ip_is_metadata_or_unspecified(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return bool(ip.is_link_local or ip.is_unspecified or ip.is_multicast)
+
+
+def validate_webhook_url(
+    url: str,
+    *,
+    allowlist: str | None = None,
+    allow_private: bool | None = None,
+) -> str | None:
     """Check format, HTTPS, host name, literal IP, and allowlist.
 
     Returns an error message, or ``None`` when the URL looks safe.
@@ -89,15 +100,24 @@ def validate_webhook_url(url: str, *, allowlist: str | None = None) -> str | Non
         return "Webhook URL has an invalid port."
     if port == 0:
         return "Webhook URL has an invalid port."
-    if host in _BLOCKED_HOSTS or host.endswith(_BLOCKED_SUFFIXES):
+    private_allowed = (
+        get_settings().webhook_allow_private if allow_private is None else allow_private
+    )
+    if host in _BLOCKED_HOSTS:
+        return "Webhook URL must not point to a private host."
+    if not private_allowed and host.endswith(_BLOCKED_SUFFIXES):
         return "Webhook URL must not point to a private host."
     try:
         literal = ipaddress.ip_address(host)
     except ValueError:
         literal = None
-    if literal is not None and not _ip_is_public(literal):
-        return "Webhook URL must not point to a private or reserved address."
-    if literal is None and "." not in host:
+    if literal is not None:
+        if private_allowed:
+            if _ip_is_metadata_or_unspecified(literal):
+                return "Webhook URL must not point to a link-local or unspecified address."
+        elif not _ip_is_public(literal):
+            return "Webhook URL must not point to a private or reserved address."
+    if literal is None and not private_allowed and "." not in host:
         return "Webhook URL must use a full host name."
     raw_allow = get_settings().webhook_allowlist if allowlist is None else allowlist
     if not _host_matches_allowlist(host, _parse_allowlist(raw_allow)):
@@ -107,13 +127,16 @@ def validate_webhook_url(url: str, *, allowlist: str | None = None) -> str | Non
 
 async def resolve_webhook_target(
     url: str,
+    *,
+    allow_private: bool | None = None,
 ) -> tuple[str | None, str]:
     """Resolve the host and return (error, pinned_ip).
 
-    Every resolved address must be public. The caller can connect to the
-    returned IP and send the real host name in the Host header and TLS SNI.
+    By default every resolved address must be public. When
+    ``NETCOMPLY_WEBHOOK_ALLOW_PRIVATE=true`` (internal ChatOps opt-in), RFC1918
+    and internal DNS hosts are allowed while link-local/IMDS remain blocked.
     """
-    error = validate_webhook_url(url)
+    error = validate_webhook_url(url, allow_private=allow_private)
     if error:
         return error, ""
     parts = urlsplit(url)
@@ -131,13 +154,19 @@ async def resolve_webhook_target(
         return "Webhook host could not be resolved.", ""
     if not infos:
         return "Webhook host could not be resolved.", ""
+    private_allowed = (
+        get_settings().webhook_allow_private if allow_private is None else allow_private
+    )
     for info in infos:
         address = str(info[4][0])
         try:
             ip = ipaddress.ip_address(address)
         except ValueError:
             return "Webhook host resolved to an invalid address.", ""
-        if not _ip_is_public(ip):
+        if private_allowed:
+            if _ip_is_metadata_or_unspecified(ip):
+                return "Webhook host resolves to a link-local or unspecified address.", ""
+        elif not _ip_is_public(ip):
             return "Webhook host resolves to a private or reserved address.", ""
     return None, str(infos[0][4][0])
 

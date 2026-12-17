@@ -12,6 +12,7 @@ import {
   api,
   type ChatMessage,
   type ChatSession,
+  type ChatStreamFollowupEvent,
   type Device,
   type TaskResultsResponse,
   type Task,
@@ -24,6 +25,7 @@ interface DisplayMessage extends ChatMessage {
   taskStatus?: string;
   taskError?: string | null;
   taskResults?: TaskResultsResponse | null;
+  followupSteps?: ChatStreamFollowupEvent[];
   expanded?: boolean;
 }
 
@@ -36,7 +38,7 @@ const STAGE_TEXT: Record<string, string> = {
   PLANNING: "Planning…",
   READY: "Ready…",
   EXECUTING: "Working on devices…",
-  VERIFYING: "Verifying results…",
+  VERIFYING: "Investigating follow-up checks…",
   AWAITING_APPROVAL: "Waiting for approval",
 };
 
@@ -164,7 +166,7 @@ function ChatPageInner() {
           try {
             const [task, results] = await Promise.all([
               api.getTask(m.task_id),
-              api.getTaskResults(m.task_id).catch(() => null),
+              api.getTaskResults(m.task_id, { includeFollowups: true }).catch(() => null),
             ]);
             return { ...m, taskStatus: task.status, taskResults: results, expanded: false };
           } catch {
@@ -277,7 +279,7 @@ function ChatPageInner() {
         if (TERMINAL.includes(task.status)) {
           let results: TaskResultsResponse | null = null;
           try {
-            results = await api.getTaskResults(taskId);
+            results = await api.getTaskResults(taskId, { includeFollowups: true });
           } catch {
             results = null;
           }
@@ -340,7 +342,7 @@ function ChatPageInner() {
       let results: TaskResultsResponse | null = streamedResults;
       if (!results) {
         try {
-          results = await api.getTaskResults(taskId);
+          results = await api.getTaskResults(taskId, { includeFollowups: true });
         } catch {
           results = null;
         }
@@ -424,11 +426,38 @@ function ChatPageInner() {
               prev.map((m) => (m.id === messageId ? { ...m, taskStatus: ev.status } : m))
             );
           },
+          onFollowup: (ev) => {
+            sawEvent = true;
+            armWatchdog();
+            if (ev.parent_task_id !== taskId) return;
+            setMessages((prev) =>
+              prev.map((m) => {
+                if (m.id !== messageId) return m;
+                const existing = m.followupSteps ?? [];
+                const idx = existing.findIndex((s) => s.task_id === ev.task_id);
+                const next =
+                  idx >= 0
+                    ? existing.map((s, i) => (i === idx ? ev : s))
+                    : [...existing, ev];
+                return { ...m, followupSteps: next };
+              })
+            );
+          },
           onDone: async (ev) => {
             dispose();
             if (watchdog) clearTimeout(watchdog);
             if (ev.task_id !== taskId) return;
-            await finalizeTask(taskId, messageId, ev.results as never);
+            const bundledResults: TaskResultsResponse = {
+              task_id: taskId,
+              summary: {
+                results: ev.results.length,
+                succeeded: ev.results.filter((r) => r.status === "SUCCESS").length,
+                failed: ev.results.filter((r) => r.status === "FAILED").length,
+              },
+              items: ev.results,
+              followups: ev.followups ?? [],
+            };
+            await finalizeTask(taskId, messageId, bundledResults);
             loadSessions(0, false);
             setTimeout(() => loadSessions(0, false), 4000);
           },
@@ -765,7 +794,16 @@ function ChatPageInner() {
                     ) : null}
                   </p>
                 )}
-                {m.taskResults && m.taskResults.items.length > 0 && (
+                {m.followupSteps && m.followupSteps.length > 0 && m.taskStatus && !TERMINAL.includes(m.taskStatus) && (
+                  <div className="small muted mt-1">
+                    {m.followupSteps.map((step) => (
+                      <div key={step.task_id}>
+                        Round {step.round}: {step.capabilities.join(", ")} ({statusLabel(step.status)})
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {m.taskResults && (m.taskResults.items.length > 0 || (m.taskResults.followups?.length ?? 0) > 0) && (
                   <div className="mt-15">
                     <button
                       className="small link link-btn"
@@ -778,7 +816,12 @@ function ChatPageInner() {
                         )
                       }
                     >
-                      {(m.expanded ?? false) ? "Hide results ▾" : `${m.taskResults.items.length} result(s) ▸`}
+                      {(m.expanded ?? false)
+                        ? "Hide results ▾"
+                        : `${m.taskResults.items.length} result(s)` +
+                          ((m.taskResults.followups?.length ?? 0) > 0
+                            ? ` + ${m.taskResults.followups?.length} follow-up(s) ▸`
+                            : " ▸")}
                     </button>{" "}
                     <button
                       type="button"
@@ -794,8 +837,25 @@ function ChatPageInner() {
                     >
                       Download CSV
                     </button>
-                    {(m.expanded ?? false) &&
-                      m.taskResults.items.map((item) => <TaskResultView key={item.id} item={item} />)}
+                    {(m.expanded ?? false) && (
+                      <>
+                        {m.taskResults.items.map((item) => (
+                          <TaskResultView key={item.id} item={item} />
+                        ))}
+                        {(m.taskResults.followups ?? []).map((fg) => (
+                          <div key={fg.task_id} className="mt-3">
+                            <div className="small muted mb-1">
+                              Follow-up round {fg.round} &middot;{" "}
+                              <span className="mono">{fg.capabilities.join(", ")}</span>
+                              {fg.reason ? ` — ${fg.reason}` : ""}
+                            </div>
+                            {fg.items.map((item) => (
+                              <TaskResultView key={item.id} item={item} />
+                            ))}
+                          </div>
+                        ))}
+                      </>
+                    )}
                   </div>
                 )}
               </div>

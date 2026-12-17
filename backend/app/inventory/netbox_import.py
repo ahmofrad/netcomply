@@ -38,7 +38,7 @@ class NetboxImportParams(BaseModel):
     """Only a device-kind filter is accepted from interpreted intent."""
 
     model_config = ConfigDict(extra="forbid")
-    device_kind: Literal["switch"] = "switch"
+    device_kind: Literal["switch", "firewall"] = "switch"
 
 
 class NetboxImportConfirmParams(BaseModel):
@@ -165,12 +165,20 @@ def _switch_record(row: dict[str, Any]) -> bool:
 
 
 def _firewall_record(row: dict[str, Any]) -> bool:
-    """Require affirmative firewall evidence; never infer it from a hostname."""
+    """Require affirmative firewall or WAF evidence; never infer it from a hostname."""
     kind = (_text(_pick(row, "device_kind", "kind")) or "").lower()
-    if kind == "firewall":
+    if kind in {"firewall", "waf"}:
         return True
     role = (_text(_pick(row, "role", "device_role")) or "").lower().replace("-", "_")
-    return "firewall" in role
+    return "firewall" in role or "waf" in role
+
+
+def _router_record(row: dict[str, Any]) -> bool:
+    kind = (_text(_pick(row, "device_kind", "kind")) or "").lower()
+    if kind == "router":
+        return True
+    role = (_text(_pick(row, "role", "device_role")) or "").lower().replace("-", "_")
+    return "router" in role
 
 
 def _mapping(row: dict[str, Any]) -> DeviceCreate:
@@ -189,6 +197,7 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
     platform = (_text(row.get("platform")) or "").lower().replace(" ", "").replace("-", "")
     search = " ".join((manufacturer, platform, device_type.lower(), (model or "").lower()))
     is_firewall = _firewall_record(row)
+    is_router = _router_record(row)
     vendor: Literal["cisco", "fortinet", "fake"]
     if any(term in search for term in ("secure firewall", "threat defense")) or platform in {
         "ftd",
@@ -198,13 +207,19 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
         # Cisco Secure Firewall Threat Defense runs FTD software, not IOS-XE;
         # never map it to the cisco/iosxe driver.
         vendor, normalized_platform = "cisco", "ftd"
+    elif "fortiweb" in search:
+        vendor, normalized_platform = "fortinet", "fortiweb"
     elif any(term in search for term in ("fortinet", "fortigate", "fortios")):
         vendor, normalized_platform = "fortinet", "fortios"
-    elif any(term in search for term in ("cisco", "iosxe", "ios_xe", "catalyst")):
+    elif "asa" in platform.split() or platform in {"ciscoasa", "asa"} or "asa " in search:
+        vendor, normalized_platform = "cisco", "asa"
+    elif any(term in search for term in ("nxos", "nexus")):
+        vendor, normalized_platform = "cisco", "nxos"
+    elif any(term in search for term in ("cisco", "iosxe", "ios_xe", "catalyst", "isr", "asr")):
         if is_firewall:
             raise ValueError(
-                "Only supported Cisco IOS/IOS-XE switches, Cisco Secure Firewall (FTD), "
-                "and Fortinet FortiOS firewalls can be imported."
+                "Only supported Cisco IOS/IOS-XE, NX-OS, ASA, FTD, FortiOS, and FortiWeb "
+                "devices can be imported."
             )
         vendor = "cisco"
         normalized_platform = (
@@ -212,17 +227,35 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
         )
     else:
         raise ValueError(
-            "Only supported Cisco IOS/IOS-XE switches, Cisco Secure Firewall (FTD), "
-            "and Fortinet FortiOS firewalls can be imported."
+            "Only supported Cisco IOS/IOS-XE, NX-OS, ASA, FTD, FortiOS, and FortiWeb "
+            "devices can be imported."
         )
-    device_type_out: Literal["switch", "firewall"] = (
-        "firewall" if is_firewall or normalized_platform in {"fortios", "ftd"} else "switch"
+    device_type_out: Literal["switch", "firewall", "router", "waf"] = (
+        "waf"
+        if normalized_platform == "fortiweb"
+        else (
+            "firewall"
+            if is_firewall or normalized_platform in {"fortios", "ftd", "asa"}
+            else ("router" if is_router else "switch")
+        )
     )
     source_role = _text(_pick(row, "role", "device_role"), limit=32)
     normalized_role = (source_role or "").lower().replace("-", "_").replace(" ", "_")
-    role_aliases = {"dist": "distribution", "distribution_switch": "distribution"}
+    role_aliases = {
+        "dist": "distribution",
+        "distribution_switch": "distribution",
+        "waf": "firewall",
+    }
     role: str | None = role_aliases.get(normalized_role, normalized_role)
-    if role not in {"access", "core", "distribution", "edge", "firewall", "out_of_band"}:
+    if role not in {
+        "access",
+        "core",
+        "distribution",
+        "edge",
+        "firewall",
+        "load_balancer",
+        "out_of_band",
+    }:
         role = None
     site = _text(row.get("site"), limit=64)
     return DeviceCreate(
@@ -236,7 +269,7 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
         location=_text(_pick(row, "location", "rack"), limit=256),
         tags=["netbox-import"],
         transport=TransportSpec(type="https", port=443)
-        if normalized_platform in {"fortios", "ftd"}
+        if normalized_platform in {"fortios", "fortiweb", "ftd"}
         else TransportSpec(type="ssh", port=22),
         credential_profile_id=None,
         enabled=True,
@@ -253,12 +286,16 @@ def normalize_candidates(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     strict mapping."""
     selected: list[dict[str, Any]] = []
     for row in rows:
-        if (_switch_record(row) or _firewall_record(row)) and _text(_pick(row, "name", "hostname")):
+        if (_switch_record(row) or _firewall_record(row) or _router_record(row)) and _text(
+            _pick(row, "name", "hostname")
+        ):
             selected.append(row)
     return selected
 
 
-async def preview_inventory(session: AsyncSession, actor) -> dict[str, Any]:
+async def preview_inventory(
+    session: AsyncSession, actor, *, device_kind: Literal["switch", "firewall"] = "switch"
+) -> dict[str, Any]:
     """Fetch reviewed NetBox reads, classify every candidate, but change no inventory."""
     actor.require("mcp.invoke")
     actor.require("device.create")
@@ -280,7 +317,7 @@ async def preview_inventory(session: AsyncSession, actor) -> dict[str, Any]:
         raise ValidationFailedError(
             "The reviewed netbox_device_by_role tool is required for inventory import."
         )
-    arguments = _tool_arguments(list_tool, "switch")
+    arguments = _tool_arguments(list_tool, device_kind)
     result = await invoke_tool(server, list_tool, arguments)
     await _audit_mcp_read(session, actor, server.id, list_tool.name, result["success"])
     if not result["success"]:
@@ -382,6 +419,7 @@ async def preview_inventory(session: AsyncSession, actor) -> dict[str, Any]:
     new_count = sum(row["status"] == "new" for row in candidates_out)
     return {
         "source": {"server_id": str(server.id), "server_name": server.name, "tool": list_tool.name},
+        "device_kind": device_kind,
         "total_remote_devices": len(rows),
         "total_switches": len(candidates_out),
         "new_count": new_count,

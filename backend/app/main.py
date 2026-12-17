@@ -22,6 +22,7 @@ from app.api.v1 import (
     devices,
     executions,
     identity,
+    knowledge,
     mcp_servers,
     notifications,
     policies,
@@ -139,6 +140,7 @@ def create_app() -> FastAPI:
     app.include_router(notifications.router, prefix="/api/v1")
     app.include_router(delegations.router, prefix="/api/v1")
     app.include_router(identity.router, prefix="/api/v1")
+    app.include_router(knowledge.router, prefix="/api/v1")
 
     from app.mcp.server import mount_mcp
 

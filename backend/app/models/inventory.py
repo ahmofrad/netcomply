@@ -50,6 +50,7 @@ class Device(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     device_type: Mapped[str] = mapped_column(String(32), nullable=False, default="switch")
     role: Mapped[str | None] = mapped_column(String(32), nullable=True)
     location: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    vdom: Mapped[str | None] = mapped_column(String(64), nullable=True)
     site_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("sites.id", ondelete="SET NULL"), nullable=True
     )

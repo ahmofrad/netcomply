@@ -9,6 +9,7 @@ import { mcpEndpointHost } from "@/components/McpNavMenu";
 import {
   api,
   type McpAccessGroup,
+  type McpConnectorTemplate,
   type McpServer,
   type McpTool,
   type UserRecord,
@@ -655,6 +656,7 @@ export default function McpSettingsPage() {
   const [me, setMe] = useState<Me | null>(null);
   const [groups, setGroups] = useState<McpAccessGroup[]>([]);
   const [users, setUsers] = useState<UserRecord[]>([]);
+  const [templates, setTemplates] = useState<McpConnectorTemplate[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [settingsTab, setSettingsTab] = useState<McpSettingsTab>("servers");
   const [error, setError] = useState<string | null>(null);
@@ -688,8 +690,15 @@ export default function McpSettingsPage() {
       const adminRequest = manage
         ? Promise.all([api.listMcpGroups(), api.listUsers()])
         : Promise.resolve(null);
-      const [registry, access] = await Promise.allSettled([api.listMcpServers(), adminRequest]);
+      const [registry, access, tpl] = await Promise.allSettled([
+        api.listMcpServers(),
+        adminRequest,
+        api.listMcpTemplates(),
+      ]);
       if (sequence !== loadSequence.current) return;
+      if (tpl.status === "fulfilled") {
+        setTemplates(tpl.value.items);
+      }
       if (registry.status === "fulfilled") {
         setServers(registry.value.items);
         setSelectedId((current) => registry.value.items.some((item) => item.id === current) ? current : registry.value.items[0]?.id ?? "");
@@ -859,6 +868,27 @@ export default function McpSettingsPage() {
       {canManage && <div className="mcp-settings-panel" id="mcp-settings-panel-create" role="tabpanel" aria-labelledby="mcp-settings-tab-create" hidden={settingsTab !== "create"}>
         <section className="card panel mcp-create-connection" aria-labelledby="mcp-create-title">
           <div className="mcp-section-heading"><div><span className="mcp-eyebrow">New MCP object</span><h2 className="card-title" id="mcp-create-title">Add connection</h2><p className="small muted">Register an external server and choose its authorized groups. New servers start with no allowed tools.</p></div><span className="status violet">Admin only</span></div>
+          {templates.length > 0 && (
+            <div className="infobox mb-3">
+              <div className="small mb-2"><strong>Multi-vendor (&ldquo;etc.&rdquo;) connector blueprints:</strong> pre-fill an external MCP bridge for LibreNMS, Zabbix, NetBox, or Ansible/Nornir (MikroTik, Junos, Arista).</div>
+              <div className="flex wrap gap-2">
+                {templates.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => {
+                      setName(tpl.name);
+                      setUrl(tpl.default_url);
+                      setNotice(`Prefilled ${tpl.title}. Update URL/token and save, then discover & allow tools.`);
+                    }}
+                  >
+                    {tpl.title}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <form onSubmit={create}>
             <div className="form-row">
               <label className="field">Name<input className="input mono" value={name} onChange={(event) => setName(event.target.value)} pattern="[a-z][a-z0-9_\-]*" maxLength={64} placeholder="netbox" required disabled={creating} /><span className="hint">Lowercase letters, numbers, underscores, and hyphens.</span></label>

@@ -877,6 +877,186 @@ class ExecutionEngine:
                         "SPAN session state does not match the requested change.",
                     )
                     return "failed"
+            elif capability == "waf.server_pool.set_member_status":
+                pool_name = str(params.get("pool_name", ""))
+                member_ip = str(params.get("member_ip", ""))
+                target_status = str(params.get("status", ""))
+                pools = await driver.list_waf_server_pools(pool_name=pool_name)
+                pool = next((p for p in pools if p.get("name") == pool_name), None)
+                members = (pool.get("members") or []) if pool else []
+                member = next(
+                    (m for m in members if m.get("ip") == member_ip or m.get("id") == member_ip),
+                    None,
+                )
+                if pool is None or member is None:
+                    await self._fail_item(
+                        task,
+                        execution,
+                        item,
+                        "TARGET_NOT_FOUND",
+                        f"WAF member '{member_ip}' in pool '{pool_name}' was not found.",
+                    )
+                    return "failed"
+                if member.get("status") == target_status:
+                    item.status = ChangeItemStatus.NO_CHANGE.value
+                    await self.session.flush()
+                    return "verified"
+                if target_status != "enable":
+                    other_healthy = sum(
+                        1
+                        for m in members
+                        if m.get("id") != member.get("id")
+                        and m.get("status") == "enable"
+                        and m.get("health") in {"up", "healthy", "ok", "enable"}
+                    )
+                    if other_healthy == 0:
+                        await self._fail_item(
+                            task,
+                            execution,
+                            item,
+                            "SAFETY_BLOCKED",
+                            f"Cannot disable the only healthy member in pool '{pool_name}'.",
+                        )
+                        return "failed"
+                await self._snapshot(
+                    task, execution, device, item, "PRE_CHANGE", {"existing": member}
+                )
+                await driver.set_waf_pool_member_status(pool_name, str(member["id"]), target_status)
+                await self._step(
+                    execution,
+                    device.id,
+                    item.id,
+                    ExecutionStepStage.EXECUTION,
+                    ExecutionStepStatus.SUCCESS,
+                )
+                after_pools = await driver.list_waf_server_pools(pool_name=pool_name)
+                after_pool = next((p for p in after_pools if p.get("name") == pool_name), None)
+                after_member = next(
+                    (
+                        m
+                        for m in ((after_pool or {}).get("members") or [])
+                        if m.get("id") == member.get("id")
+                    ),
+                    None,
+                )
+                if not after_member or after_member.get("status") != target_status:
+                    await self._fail_item(
+                        task,
+                        execution,
+                        item,
+                        "VERIFICATION_FAILED",
+                        "WAF pool member status does not match requested change.",
+                    )
+                    return "failed"
+            elif capability in {"waf.ip_list.add", "waf.ip_list.remove"}:
+                list_name = str(params.get("list_name", "default"))
+                ip = str(params.get("ip", ""))
+                entry_type = str(params.get("entry_type", "black-ip"))
+                entries = await driver.get_waf_ip_list(list_name)
+                existing = next((e for e in entries if e.get("ip") == ip), None)
+                if capability == "waf.ip_list.remove" and existing is None:
+                    item.status = ChangeItemStatus.NO_CHANGE.value
+                    await self.session.flush()
+                    return "verified"
+                if capability == "waf.ip_list.add" and existing is not None:
+                    if existing.get("type") == entry_type:
+                        item.status = ChangeItemStatus.NO_CHANGE.value
+                        await self.session.flush()
+                        return "verified"
+                    await self._fail_item(
+                        task,
+                        execution,
+                        item,
+                        "SAFETY_BLOCKED",
+                        f"IP '{ip}' already exists in '{list_name}' as '{existing.get('type')}'.",
+                    )
+                    return "failed"
+                if (
+                    capability == "waf.ip_list.add"
+                    and entry_type == "black-ip"
+                    and ip.split("/")[0] == str(device.management_ip)
+                ):
+                    await self._fail_item(
+                        task,
+                        execution,
+                        item,
+                        "SAFETY_BLOCKED",
+                        "Refusing to blacklist device management IP.",
+                    )
+                    return "failed"
+                await self._snapshot(
+                    task, execution, device, item, "PRE_CHANGE", {"existing": existing}
+                )
+                if capability == "waf.ip_list.add":
+                    await driver.add_waf_ip_list_entry(list_name, ip, entry_type)
+                else:
+                    assert existing is not None
+                    await driver.remove_waf_ip_list_entry(
+                        list_name, str(existing.get("id") or existing["ip"])
+                    )
+                await self._step(
+                    execution,
+                    device.id,
+                    item.id,
+                    ExecutionStepStage.EXECUTION,
+                    ExecutionStepStatus.SUCCESS,
+                )
+                after_entries = await driver.get_waf_ip_list(list_name)
+                after_match = next((e for e in after_entries if e.get("ip") == ip), None)
+                ok = (
+                    (after_match is not None and after_match.get("type") == entry_type)
+                    if capability == "waf.ip_list.add"
+                    else after_match is None
+                )
+                if not ok:
+                    await self._fail_item(
+                        task,
+                        execution,
+                        item,
+                        "VERIFICATION_FAILED",
+                        "WAF IP list entry does not match requested state.",
+                    )
+                    return "failed"
+            elif capability == "waf.policy.set_status":
+                name = str(params.get("name", item.resource_id))
+                target_status = str(params.get("status", "enable"))
+                policies = await driver.get_waf_policies()
+                existing = next((p for p in policies if p.get("name") == name), None)
+                if existing is None:
+                    await self._fail_item(
+                        task,
+                        execution,
+                        item,
+                        "TARGET_NOT_FOUND",
+                        f"WAF policy '{name}' not found.",
+                    )
+                    return "failed"
+                if existing.get("status") == target_status:
+                    item.status = ChangeItemStatus.NO_CHANGE.value
+                    await self.session.flush()
+                    return "verified"
+                await self._snapshot(
+                    task, execution, device, item, "PRE_CHANGE", {"existing": existing}
+                )
+                await driver.set_waf_policy_status(name, target_status == "enable")
+                await self._step(
+                    execution,
+                    device.id,
+                    item.id,
+                    ExecutionStepStage.EXECUTION,
+                    ExecutionStepStatus.SUCCESS,
+                )
+                after_policies = await driver.get_waf_policies()
+                after_match = next((p for p in after_policies if p.get("name") == name), None)
+                if not after_match or after_match.get("status") != target_status:
+                    await self._fail_item(
+                        task,
+                        execution,
+                        item,
+                        "VERIFICATION_FAILED",
+                        "WAF policy status does not match requested change.",
+                    )
+                    return "failed"
             else:
                 await self._fail_item(
                     task,

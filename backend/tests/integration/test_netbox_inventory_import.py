@@ -159,6 +159,109 @@ async def test_chat_preview_confirm_imports_without_credentials_or_device_access
     assert (await client.get("/api/v1/devices?search=NB-SW")).json()["page"]["total"] == 2
 
 
+async def test_firewall_only_preview_reads_firewall_role_and_imports_ftd(client, monkeypatch):
+    rows = [
+        {
+            "id": 10686,
+            "name": "NB-FTD-01",
+            "primary_ip4": {"address": "10.250.3.10/32"},
+            "device_type": {
+                "model": "Cisco Secure Firewall 3110 Threat Defense",
+                "display": "Cisco Secure Firewall 3110 Threat Defense",
+                "manufacturer": {"name": "Cisco"},
+            },
+            "platform": None,
+            "role": {"slug": "firewall", "name": "Firewall"},
+            "site": {"name": "NetBox Lab"},
+        },
+        {
+            "id": 10687,
+            "name": "NB-SRV-01",
+            "primary_ip4": {"address": "10.250.3.11/32"},
+            "device_type": {"model": "HPE DL380 G10", "manufacturer": {"name": "HPE"}},
+            "platform": None,
+            "role": {"slug": "server", "name": "Server"},
+            "site": {"name": "NetBox Lab"},
+        },
+    ]
+    calls = await _netbox(client, monkeypatch, rows)
+    queued = await client.post(
+        "/api/v1/devices/netbox-import/preview", json={"device_kind": "firewall"}
+    )
+    assert queued.status_code == 202, queued.text
+    task = await _wait(client, queued.json()["id"])
+    assert task["status"] == "SUCCESS", task
+    preview = (await client.get(f"/api/v1/tasks/{task['id']}/results")).json()["items"][0]["data"]
+    assert calls == [("netbox_device_by_role", {"role": "firewall"})]
+    assert preview["device_kind"] == "firewall"
+    assert preview["new_count"] == 1
+    assert [item["hostname"] for item in preview["candidates"]] == ["NB-FTD-01"]
+    candidate = preview["candidates"][0]
+    assert candidate["platform"] == "ftd"
+    assert candidate["device_type"] == "firewall"
+    assert (await client.get("/api/v1/devices?search=NB-FTD")).json()["page"]["total"] == 0
+
+    confirmed = await client.post(
+        "/api/v1/devices/netbox-import/confirm", json={"preview_id": preview["preview_id"]}
+    )
+    confirm_task = await _wait(client, confirmed.json()["id"])
+    assert confirm_task["status"] == "SUCCESS", confirm_task
+    devices = (await client.get("/api/v1/devices?search=NB-FTD-01")).json()
+    assert devices["page"]["total"] == 1
+    device = devices["items"][0]
+    assert device["vendor"] == "cisco"
+    assert device["platform"] == "ftd"
+    assert device["device_type"] == "firewall"
+    assert device["transport"] == {"type": "https", "port": 443}
+    assert device["credential_profile_id"] is None
+
+
+async def test_preview_accepts_100_candidates_and_rejects_101(client, monkeypatch):
+    allowed = [
+        {
+            "id": 1000 + index,
+            "name": f"NB-LIMIT-100-{index:03d}",
+            "primary_ip4": f"10.250.8.{index + 10}/24",
+            "manufacturer": "Cisco",
+            "platform": "iosxe",
+            "role": "access",
+        }
+        for index in range(100)
+    ]
+    await _netbox(client, monkeypatch, allowed)
+    queued = await client.post("/api/v1/devices/netbox-import/preview")
+    task = await _wait(client, queued.json()["id"])
+    assert task["status"] == "SUCCESS", task
+    preview = (await client.get(f"/api/v1/tasks/{task['id']}/results")).json()["items"][0]["data"]
+    assert preview["new_count"] == 100
+
+    rejected = [
+        {
+            "id": 2000 + index,
+            "name": f"NB-LIMIT-101-{index:03d}",
+            "primary_ip4": f"10.250.9.{index + 10}/24",
+            "manufacturer": "Cisco",
+            "platform": "iosxe",
+            "role": "access",
+        }
+        for index in range(101)
+    ]
+    await _netbox(client, monkeypatch, rejected)
+    queued = await client.post("/api/v1/devices/netbox-import/preview")
+    task = await _wait(client, queued.json()["id"])
+    assert task["status"] == "FAILED", task
+    assert task["error_message"] is not None
+    assert "more than 100 devices" in task["error_message"]
+    assert (await client.get("/api/v1/devices?search=NB-LIMIT-101")).json()["page"]["total"] == 0
+
+
+async def test_preview_rejects_unknown_device_kind(client):
+    response = await client.post(
+        "/api/v1/devices/netbox-import/preview", json={"device_kind": "router"}
+    )
+    assert response.status_code == 422
+
+
 async def test_preview_conflicts_and_expiry_never_overwrite_inventory(client, monkeypatch):
     existing = await client.post(
         "/api/v1/devices",

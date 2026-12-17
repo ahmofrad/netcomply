@@ -106,19 +106,62 @@ def test_firewall_role_is_a_candidate_but_server_is_not():
     ]
 
 
-def test_cisco_firewall_without_ftd_model_is_not_guessed_as_iosxe():
+def test_cisco_asa_firewall_maps_to_asa():
+    payload = _mapping(
+        {
+            "name": "FW-ASA-01",
+            "primary_ip4": "10.20.30.41/24",
+            "device_type": {
+                "model": "ASA 5525-X",
+                "manufacturer": {"name": "Cisco"},
+            },
+            "role": {"slug": "firewall"},
+        }
+    )
+    assert payload.vendor == "cisco"
+    assert payload.platform == "asa"
+    assert payload.device_type == "firewall"
+
+
+def test_unknown_cisco_firewall_model_is_not_guessed_as_iosxe():
     with pytest.raises(ValueError, match="Only supported"):
         _mapping(
             {
-                "name": "OLD-ASA-01",
-                "primary_ip4": "10.20.30.41/24",
+                "name": "OLD-PIX-01",
+                "primary_ip4": "10.20.30.42/24",
                 "device_type": {
-                    "model": "ASA 5525-X",
+                    "model": "PIX 515E",
                     "manufacturer": {"name": "Cisco"},
                 },
                 "role": {"slug": "firewall"},
             }
         )
+
+
+def test_cisco_nxos_and_router_netbox_mapping():
+    nx = _mapping(
+        {
+            "name": "SPINE-01",
+            "primary_ip4": "10.20.30.50/24",
+            "device_type": {"model": "Nexus 93180YC-FX", "manufacturer": {"name": "Cisco"}},
+            "platform": {"slug": "nxos"},
+            "role": {"slug": "core"},
+        }
+    )
+    assert nx.platform == "nxos"
+    assert nx.device_type == "switch"
+
+    rtr = _mapping(
+        {
+            "name": "RTR-WAN-01",
+            "primary_ip4": "10.20.30.51/24",
+            "device_type": {"model": "ISR4431", "manufacturer": {"name": "Cisco"}},
+            "platform": {"slug": "iosxe"},
+            "role": {"slug": "router"},
+        }
+    )
+    assert rtr.platform == "iosxe"
+    assert rtr.device_type == "router"
 
 
 def test_unknown_role_does_not_create_a_risk_classification():
@@ -180,12 +223,23 @@ def test_intent_params_forbid_arbitrary_records_and_credentials():
         )
 
 
+def test_intent_params_accept_switch_or_firewall_only():
+    assert NetboxImportParams.model_validate({}).device_kind == "switch"
+    assert NetboxImportParams.model_validate({"device_kind": "switch"}).device_kind == "switch"
+    assert NetboxImportParams.model_validate({"device_kind": "firewall"}).device_kind == "firewall"
+    with pytest.raises(ValidationError):
+        NetboxImportParams.model_validate({"device_kind": "router"})
+
+
 @pytest.mark.parametrize(
     "message,expected",
     [
-        ("Import devices from NetBox", True),
-        ("Import switches from NetBox", True),
-        ("Add NetBox switches to devices", True),
+        ("Import devices from NetBox", "switch"),
+        ("Import switches from NetBox", "switch"),
+        ("Add NetBox switches to devices", "switch"),
+        ("Import firewalls from NetBox", "firewall"),
+        ("Import firewall devices from NetBox", "firewall"),
+        ("Add NetBox FTDs to devices", "firewall"),
         ("Confirm NetBox import", False),
         ("List devices from NetBox", None),
         ("Import switches from another CMDB", None),

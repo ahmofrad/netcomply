@@ -42,6 +42,27 @@ class Intent(BaseModel):
     reason: str = Field(default="", max_length=1024)
 
 
+class ChatAnswer(BaseModel):
+    """Read-only conversational answer over existing session context/capabilities."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    intent_version: str = Field(pattern=r"^\d+\.\d+$")
+    operation: Literal["answer"]
+    answer: str = Field(min_length=1, max_length=8000)
+    referenced_task_ids: list[str] = Field(default_factory=list, max_length=10)
+    reason: str = Field(default="", max_length=1024)
+
+
+class FollowupDone(BaseModel):
+    """Explicit signal from agent_loop that collected evidence is sufficient."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    done: Literal[True]
+    reason: str = Field(default="", max_length=1024)
+
+
 def parse_intent(payload: dict) -> Intent:
     from app.core.errors import ErrorCode, NetcomplyError
 
@@ -60,3 +81,38 @@ def parse_intent(payload: dict) -> Intent:
             http_status=422,
         )
     return intent
+
+
+def parse_chat_answer(payload: dict) -> ChatAnswer:
+    from app.core.errors import ErrorCode, NetcomplyError
+
+    try:
+        answer = ChatAnswer.model_validate(payload)
+    except Exception as exc:
+        raise NetcomplyError(
+            "AI returned a malformed answer payload.",
+            code=ErrorCode.INTENT_SCHEMA_INVALID,
+            http_status=422,
+        ) from exc
+    if answer.intent_version != INTENT_VERSION:
+        raise NetcomplyError(
+            f"Unsupported intent version: {answer.intent_version}",
+            code=ErrorCode.INTENT_SCHEMA_INVALID,
+            http_status=422,
+        )
+    return answer
+
+
+def parse_followup_decision(payload: dict) -> Intent | FollowupDone:
+    from app.core.errors import ErrorCode, NetcomplyError
+
+    if isinstance(payload, dict) and payload.get("done") is True:
+        try:
+            return FollowupDone.model_validate(payload)
+        except Exception as exc:
+            raise NetcomplyError(
+                "AI returned a malformed follow-up stop payload.",
+                code=ErrorCode.INTENT_SCHEMA_INVALID,
+                http_status=422,
+            ) from exc
+    return parse_intent(payload)

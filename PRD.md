@@ -668,24 +668,26 @@ When a chat session references earlier results (for example "only show HQ" or "s
 4. Context size is capped; older turns are truncated deterministically.
 5. For write operations, conversational references must still resolve to an explicit persisted target list and plan before execution.
 
-## AI-009 — Backend-owned agent loop (v0.10, delivered)
+## AI-009 — Backend-owned agent loop (v0.10+)
 
-After an OBSERVE task completes, the backend may run bounded follow-up read
-rounds when refinement would answer the operator's request better
-(`backend/app/ai/agent.py`). Rules:
+During an OBSERVE task's `VERIFYING` phase (before finalizing the assistant message), the backend may run up to `MAX_ROUNDS = 3` bounded follow-up read rounds when cross-device or deeper diagnostic evidence answers the operator's request better (`backend/app/ai/agent.py`). Rules:
 
 1. The loop is owned and driven by the backend. The LLM only proposes
-   follow-up intents; it never executes anything.
-2. Every follow-up round is a first-class OBSERVE task through the identical
+   follow-up intents or `{"done": true}`; it never executes anything.
+2. Every follow-up round is a first-class OBSERVE task (`source="agent_loop"`,
+   `parent_task_id` linked to the primary task) through the identical
    pipeline: strict schema validation, capability allow-list, parameter
-   validation, target resolution, per-capability RBAC.3. Follow-up intents must be pure observe with read-only capabilities. Any
-   write, plan, or verify intent ends the loop.
-4. Follow-up targets must resolve within the original task's resolved device
-   set. Any attempt to name devices outside that scope ends the loop.
-5. Exactly one round per user-initiated task: follow-up tasks carry
-   `source="agent_loop"` and the runner hook refuses to chain off them —
-   recursion is structurally impossible.
-6. Loop failures are best-effort: they never fail the completed first task.
+   validation, target resolution, and per-capability RBAC against the
+   originating requester's permissions.
+3. Follow-up intents must be pure `observe` with read-only capabilities (excluding
+   external MCP / NetBox import). Any write, plan, or verify intent ends the loop.
+4. Follow-up targets may hop across enabled managed devices in inventory up to
+   `MAX_FOLLOWUP_TARGETS = 10`, with blind wildcard widening and duplicate
+   steps rejected deterministically.
+5. `source="agent_loop"` tasks never spawn further follow-up rounds — recursion is
+   structurally impossible.
+6. Loop failures are best-effort: they never fail the completed first task, and
+   completed rounds are synthesized into the primary assistant summary.
 
 ---
 

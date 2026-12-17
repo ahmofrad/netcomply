@@ -7,14 +7,23 @@ approval, permissions, or capability existence.
 
 from __future__ import annotations
 
+import inspect
 from typing import Any
 
 from app.ai.providers.base import AIProvider
 from app.ai.providers.mock import MockAIProvider
-from app.ai.schemas import Intent, parse_intent
+from app.ai.schemas import (
+    ChatAnswer,
+    FollowupDone,
+    Intent,
+    parse_chat_answer,
+    parse_followup_decision,
+    parse_intent,
+)
 from app.capabilities import registry as capability_registry
 from app.core.config import get_settings
 from app.core.enums import TaskType
+from app.core.security import redact_text
 
 _NAME_RE_CACHE: dict[str, Any] = {}
 
@@ -61,7 +70,10 @@ class AIService:
         *,
         context: list[dict[str, Any]],
         inventory_digest: list[dict[str, Any]],
-    ) -> Intent:
+        knowledge_context: list[dict[str, Any]] | None = None,
+        allow_done: bool = False,
+        followup_payload: dict[str, Any] | None = None,
+    ) -> Any:
         """Interpret with one automatic schema-repair retry (Item 7).
 
         If the first provider reply is malformed JSON or fails strict intent
@@ -73,16 +85,25 @@ class AIService:
         repair_hint: str | None = None
         for attempt in (1, 2):
             try:
-                if repair_hint:
-                    raw = await self._interpret_with_repair(
+                if (
+                    allow_done
+                    and followup_payload is not None
+                    and hasattr(self.provider, "interpret_followup")
+                ):
+                    raw = await self.provider.interpret_followup(  # type: ignore[attr-defined]
                         message,
-                        context=context,
+                        evidence_rounds=followup_payload.get("evidence_rounds", []),
                         inventory_digest=inventory_digest,
+                        executed_steps=followup_payload.get("executed_steps", []),
                         repair_hint=repair_hint,
                     )
                 else:
-                    raw = await self.provider.interpret(
-                        message, context=context, inventory_digest=inventory_digest
+                    raw = await self._call_interpret(
+                        message,
+                        context=context,
+                        inventory_digest=inventory_digest,
+                        knowledge_context=knowledge_context,
+                        repair_hint=repair_hint,
                     )
             except NetcomplyError as exc:
                 if attempt == 1 and not repair_hint:
@@ -90,6 +111,75 @@ class AIService:
                     continue
                 raise
             try:
+                if allow_done and isinstance(raw, dict) and raw.get("done") is True:
+                    decision = parse_followup_decision(raw)
+                    assert isinstance(decision, FollowupDone)
+                    return decision
+                return await self._finish_interpret(
+                    raw,
+                    message=message,
+                    inventory_digest=inventory_digest,
+                    prune_targets=not allow_done,
+                )
+            except NetcomplyError as exc:
+                if attempt == 1:
+                    repair_hint = f"{exc.code.value}: {exc.message}"
+                    continue
+                raise
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    async def interpret_chat_turn(
+        self,
+        message: str,
+        *,
+        context: list[dict[str, Any]],
+        inventory_digest: list[dict[str, Any]],
+        session_results: list[dict[str, Any]] | None = None,
+        knowledge_context: list[dict[str, Any]] | None = None,
+    ) -> Intent | ChatAnswer:
+        """Interpret a user chat message into either a validated Intent or a
+        read-only conversational ChatAnswer over existing session context."""
+        from app.core.errors import NetcomplyError
+
+        if not hasattr(self.provider, "interpret_chat_turn"):
+            return await self.interpret(
+                message,
+                context=context,
+                inventory_digest=inventory_digest,
+                knowledge_context=knowledge_context,
+            )
+
+        repair_hint: str | None = None
+        for attempt in (1, 2):
+            try:
+                fn = self.provider.interpret_chat_turn  # type: ignore[attr-defined]
+                params = inspect.signature(fn).parameters
+                accepts_var = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+                kwargs: dict[str, Any] = {
+                    "context": context,
+                    "inventory_digest": inventory_digest,
+                    "session_results": session_results,
+                }
+                if accepts_var or "knowledge_context" in params:
+                    kwargs["knowledge_context"] = knowledge_context
+                if accepts_var or "repair_hint" in params:
+                    kwargs["repair_hint"] = repair_hint
+                raw = await fn(message, **kwargs)
+            except NetcomplyError as exc:
+                if attempt == 1 and not repair_hint:
+                    repair_hint = f"{exc.code.value}: {exc.message}"
+                    continue
+                raise
+            try:
+                if isinstance(raw, dict) and raw.get("operation") == "answer":
+                    answer = parse_chat_answer(raw)
+                    return ChatAnswer(
+                        intent_version=answer.intent_version,
+                        operation=answer.operation,
+                        answer=redact_text(answer.answer),
+                        referenced_task_ids=answer.referenced_task_ids,
+                        reason=answer.reason,
+                    )
                 return await self._finish_interpret(
                     raw, message=message, inventory_digest=inventory_digest
                 )
@@ -100,17 +190,31 @@ class AIService:
                 raise
         raise AssertionError("unreachable")  # pragma: no cover
 
-    async def _interpret_with_repair(self, message, *, context, inventory_digest, repair_hint):
-        method = getattr(self.provider, "interpret", None)
-        try:
-            return await method(  # type: ignore[operator]
-                message, context=context, inventory_digest=inventory_digest, repair_hint=repair_hint
-            )
-        except TypeError:
-            # Providers without a repair parameter just retry plainly.
-            return await method(message, context=context, inventory_digest=inventory_digest)  # type: ignore[operator]
+    async def _call_interpret(
+        self,
+        message: str,
+        *,
+        context: list[dict[str, Any]],
+        inventory_digest: list[dict[str, Any]],
+        knowledge_context: list[dict[str, Any]] | None = None,
+        repair_hint: str | None = None,
+    ):
+        method = self.provider.interpret
+        params = inspect.signature(method).parameters
+        accepts_var = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        kwargs: dict[str, Any] = {
+            "context": context,
+            "inventory_digest": inventory_digest,
+        }
+        if (accepts_var or "knowledge_context" in params) and knowledge_context is not None:
+            kwargs["knowledge_context"] = knowledge_context
+        if (accepts_var or "repair_hint" in params) and repair_hint is not None:
+            kwargs["repair_hint"] = repair_hint
+        return await method(message, **kwargs)  # type: ignore[call-arg]
 
-    async def _finish_interpret(self, raw, *, message, inventory_digest) -> Intent:
+    async def _finish_interpret(
+        self, raw, *, message, inventory_digest, prune_targets: bool = True
+    ) -> Intent:
         actions = raw.get("actions") if isinstance(raw, dict) else None
         if actions and actions[0].get("capability", "").startswith("mcp:"):
             resolver = getattr(self.provider, "_resolve", None)
@@ -126,7 +230,8 @@ class AIService:
         intent = parse_intent(raw)  # raises INTENT_SCHEMA_INVALID on bad shape
         self.validate_capabilities(intent)  # AI-003: allow-list + parameters
         self._normalize(intent)  # canonical enums after validation
-        self._prune_unnamed_targets(intent, message, inventory_digest)
+        if prune_targets:
+            self._prune_unnamed_targets(intent, message, inventory_digest)
         return intent
 
     @staticmethod

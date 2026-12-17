@@ -26,7 +26,7 @@ from app.core.errors import (
     ValidationFailedError,
 )
 from app.core.logging import get_logger
-from app.credentials.provider import LocalEncryptedSecretProvider
+from app.credentials.provider import get_secret_provider
 from app.devices import registry
 from app.devices.base.driver import ConnectionTarget
 from app.devices.base.hostkeys import HostKeyPolicy
@@ -61,6 +61,7 @@ class InventoryService:
             role=data.get("role"),
             site_id=site_id,
             location=data.get("location"),
+            vdom=data.get("vdom"),
             transport_type=data.get("transport", {}).get("type", "ssh"),
             transport_port=data.get("transport", {}).get("port", 22),
             credential_profile_id=data.get("credential_profile_id"),
@@ -171,6 +172,7 @@ class InventoryService:
             "device_type",
             "role",
             "location",
+            "vdom",
             "enabled",
             "protected",
             "protected_reason",
@@ -340,7 +342,7 @@ class InventoryService:
         if profile is None or not profile.enabled:
             raise ValidationFailedError("Credential profile is missing or disabled.")
 
-        secret = await LocalEncryptedSecretProvider().get_device_secret(profile)
+        secret = await get_secret_provider(profile.provider_type).get_device_secret(profile)
         driver = registry.create(device)
         target = ConnectionTarget(
             host=str(device.management_ip),
@@ -348,6 +350,7 @@ class InventoryService:
             platform=device.platform,
             device_id=str(device.id),
             hostname=device.hostname,
+            vdom=getattr(device, "vdom", None),
         )
         await driver.open(target, secret)
         try:

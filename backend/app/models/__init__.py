@@ -14,6 +14,7 @@ from app.models.history import (
 )
 from app.models.idempotency import IdempotencyKey
 from app.models.inventory import CredentialProfile, Device, DeviceHostKey, DeviceTag, Tag
+from app.models.knowledge import KnowledgeChunk, KnowledgeDocument
 from app.models.ldap import LdapConfig, LdapGroupMapping
 from app.models.mcp import (
     McpGroup,
@@ -55,6 +56,8 @@ __all__ = [
     "IdempotencyKey",
     "InterfaceStateCurrent",
     "InterfaceStateHistory",
+    "KnowledgeChunk",
+    "KnowledgeDocument",
     "LdapConfig",
     "LdapGroupMapping",
     "McpGroup",

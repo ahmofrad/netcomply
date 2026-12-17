@@ -250,6 +250,54 @@ async def test_openai_summary_http_error_raises(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_mock_summary_synthesizes_followup_rounds_and_mac_entries():
+    summary = await MockAIProvider().summarize(
+        "Where is IP 10.10.1.21?",
+        {
+            "devices": [
+                {
+                    "hostname": "SW-CORE-01",
+                    "results": [
+                        {
+                            "result_type": "arp_entries",
+                            "status": "SUCCESS",
+                            "arp_entries_count": 1,
+                        }
+                    ],
+                }
+            ],
+            "followup_rounds": [
+                {
+                    "round": 1,
+                    "devices": [
+                        {
+                            "hostname": "SW-ACCESS-01",
+                            "results": [
+                                {
+                                    "result_type": "mac_entries",
+                                    "status": "SUCCESS",
+                                    "mac_entries_count": 1,
+                                    "mac_entries": [
+                                        {
+                                            "mac_address": "84b8.02aa.bb01",
+                                            "vlan_id": 100,
+                                            "port": "Gi1/0/1",
+                                        }
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ],
+        },
+    )
+    assert "1 ARP entry/entries on SW-CORE-01" in summary
+    assert "Follow-up round 1:" in summary
+    assert "84b8.02aa.bb01 on Gi1/0/1" in summary
+
+
+@pytest.mark.asyncio
 async def test_service_summarize_passes_through(monkeypatch):
     service = AIService(provider=MockAIProvider())
     out = await service.summarize("q", {"devices": []})

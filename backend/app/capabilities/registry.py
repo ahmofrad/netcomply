@@ -6,6 +6,7 @@ may only request registered capabilities; unknown names are rejected.
 
 from __future__ import annotations
 
+import ipaddress
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -364,6 +365,122 @@ class AddressGroupDeleteParams(BaseModel):
     name: str = Field(min_length=1, max_length=79)
 
 
+class OptionalVdomParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    vdom: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_\-\*]+$")
+
+
+class FirewallPolicyListParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    vdom: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_\-\*]+$")
+    adom: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_\-]+$")
+    package: str | None = Field(default=None, max_length=128)
+
+
+class FirewallSessionListParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    src_ip: str | None = Field(default=None, max_length=45)
+    dst_ip: str | None = Field(default=None, max_length=45)
+    dst_port: int | None = Field(default=None, ge=1, le=65535)
+    protocol: Literal["tcp", "udp", "icmp", "icmpv6", "gre", "esp"] | None = None
+    limit: int = Field(default=50, ge=1, le=200)
+    vdom: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_\-\*]+$")
+
+
+class FirewallPolicyLookupParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    src_ip: str = Field(min_length=1, max_length=45)
+    dst_ip: str = Field(min_length=1, max_length=45)
+    dst_port: int | None = Field(default=None, ge=1, le=65535)
+    protocol: Literal["tcp", "udp", "icmp"] = "tcp"
+    src_interface: str = Field(default="", max_length=64)
+    vdom: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_\-\*]+$")
+
+
+class FortiAdomParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    adom: str = Field(default="root", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_\-]+$")
+
+
+class FortiManagerInstallPreviewParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    adom: str = Field(default="root", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_\-]+$")
+    device: str = Field(min_length=1, max_length=128)
+    vdom: str = Field(default="root", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_\-]+$")
+
+
+class FortiAnalyzerLogSearchParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    adom: str = Field(default="root", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_\-]+$")
+    logtype: Literal["traffic", "event", "utm", "attack"] = "traffic"
+    filter: str | None = Field(default=None, max_length=256)
+    limit: int = Field(default=50, ge=1, le=200)
+
+
+class WafServerPoolListParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    pool_name: str | None = Field(default=None, max_length=64)
+
+
+class WafLogParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    count: int = Field(default=50, ge=1, le=200)
+    src_ip: str | None = Field(default=None, max_length=45)
+    policy: str | None = Field(default=None, max_length=79)
+    action: str | None = Field(default=None, max_length=32)
+
+
+class WafIpListParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    list_name: str = Field(default="default", min_length=1, max_length=64)
+
+
+class WafPoolMemberStatusParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    pool_name: str = Field(min_length=1, max_length=64)
+    member_ip: str = Field(min_length=1, max_length=64)
+    status: Literal["enable", "disable", "maintain"]
+
+
+class WafIpListAddParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    list_name: str = Field(default="default", min_length=1, max_length=64)
+    ip: str = Field(min_length=1, max_length=64)
+    entry_type: Literal["black-ip", "trust-ip"] = "black-ip"
+
+    @field_validator("ip")
+    @classmethod
+    def validate_ip_or_cidr(cls, value: str) -> str:
+        ipaddress.ip_network(value.strip(), strict=False)
+        return value.strip()
+
+
+class WafIpListRemoveParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    list_name: str = Field(default="default", min_length=1, max_length=64)
+    ip: str = Field(min_length=1, max_length=64)
+
+
+class WafPolicySetStatusParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=79)
+    status: Literal["enable", "disable"]
+
+
 @dataclass(frozen=True)
 class Capability:
     name: str
@@ -442,7 +559,9 @@ register(
         permission="device.get_facts",
         parameters_model=GetFactsParams,
         approval_required=False,
-        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios", "ftd"}),
+        supported_platforms=frozenset(
+            {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortiweb", "ftd"}
+        ),
     )
 )
 
@@ -461,7 +580,9 @@ register(
         permission="interface.list",
         parameters_model=InterfaceListParams,
         approval_required=False,
-        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios", "ftd"}),
+        supported_platforms=frozenset(
+            {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortiweb", "ftd"}
+        ),
     )
 )
 
@@ -476,7 +597,9 @@ register(
         permission="interface.get",
         parameters_model=InterfaceGetParams,
         approval_required=False,
-        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios", "ftd"}),
+        supported_platforms=frozenset(
+            {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortiweb", "ftd"}
+        ),
     )
 )
 
@@ -509,7 +632,9 @@ register(
         permission="device.get_config",
         parameters_model=GetConfigParams,
         approval_required=False,
-        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios"}),
+        supported_platforms=frozenset(
+            {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortiweb"}
+        ),
     )
 )
 
@@ -524,7 +649,9 @@ register(
         permission="config.backup",
         parameters_model=ConfigBackupParams,
         approval_required=False,
-        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios"}),
+        supported_platforms=frozenset(
+            {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortiweb"}
+        ),
     )
 )
 
@@ -543,18 +670,33 @@ register(
         permission="interface.errors",
         parameters_model=InterfaceErrorsParams,
         approval_required=False,
-        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+        supported_platforms=frozenset({"iosxe", "ios", "nxos", "asa", "fake"}),
     )
 )
 
 # ---------------------------------------------------------------------------
-# Wave 1 read capabilities (v0.5): normalized operational reads for Cisco
-# switches. All parse via ntc-templates or hand-rolled fixture-tested parsers.
+# Wave 1 read capabilities (v0.5): normalized operational reads across Cisco
+# IOS/IOS-XE, NX-OS, ASA, FortiOS, FortiWeb, and FortiAnalyzer.
 _READ_PLATFORMS = frozenset({"iosxe", "ios", "fake"})
-# neighbor.list and vlan.list are also implemented by the FortiOS driver.
 _READ_PLATFORM_OVERRIDES: dict[str, frozenset[str]] = {
-    "neighbor.list": frozenset({"iosxe", "ios", "fake", "fortios"}),
-    "vlan.list": frozenset({"iosxe", "ios", "fake", "fortios"}),
+    "neighbor.list": frozenset({"iosxe", "ios", "nxos", "fake", "fortios"}),
+    "vlan.list": frozenset({"iosxe", "ios", "nxos", "fake", "fortios"}),
+    "mac.list": frozenset({"iosxe", "ios", "nxos", "fake"}),
+    "arp.list": frozenset({"iosxe", "ios", "nxos", "asa", "fake", "fortios"}),
+    "system.get_resources": frozenset(
+        {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortiweb"}
+    ),
+    "system.get_environment": frozenset({"iosxe", "ios", "nxos", "fake"}),
+    "system.get_logs": frozenset(
+        {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortianalyzer"}
+    ),
+    "system.get_inventory": frozenset(
+        {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortiweb"}
+    ),
+    "routing.get_routes": frozenset({"iosxe", "ios", "nxos", "asa", "fake", "fortios"}),
+    "routing.get_neighbors": frozenset({"iosxe", "ios", "nxos", "asa", "fake", "fortios"}),
+    "redundancy.list": frozenset({"iosxe", "ios", "nxos", "fake"}),
+    "config.diff": frozenset({"iosxe", "ios", "nxos", "fake"}),
 }
 
 _READ_SPECS: list[tuple[str, str, str, type[BaseModel]]] = [
@@ -655,7 +797,7 @@ register(
         permission="cli.show",  # explicit permission, off by default (SECURITY.md §11)
         parameters_model=CliShowParams,
         approval_required=False,
-        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+        supported_platforms=frozenset({"iosxe", "ios", "nxos", "asa", "fake"}),
     )
 )
 
@@ -674,7 +816,7 @@ register(
         permission="interface.summary",
         parameters_model=InterfaceSummaryParams,
         approval_required=False,
-        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+        supported_platforms=frozenset({"iosxe", "ios", "nxos", "fake"}),
     )
 )
 
@@ -692,7 +834,7 @@ register(
         permission="system.get_clock",
         parameters_model=SystemClockParams,
         approval_required=False,
-        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+        supported_platforms=frozenset({"iosxe", "ios", "nxos", "fake", "fortios", "fortiweb"}),
     )
 )
 
@@ -712,7 +854,7 @@ register(
         permission="cli.diagnostic",  # explicit permission, off by default (SECURITY.md §11)
         parameters_model=CliDiagnosticParams,
         approval_required=False,
-        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+        supported_platforms=frozenset({"iosxe", "ios", "nxos", "asa", "fake"}),
     )
 )
 
@@ -731,7 +873,7 @@ register(
         permission="interface.shutdown",
         parameters_model=InterfaceShutdownParams,
         approval_required=True,
-        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios", "ftd"}),
+        supported_platforms=frozenset({"iosxe", "ios", "nxos", "asa", "fake", "fortios", "ftd"}),
     )
 )
 
@@ -746,7 +888,7 @@ register(
         permission="interface.no_shutdown",
         parameters_model=InterfaceNoShutdownParams,
         approval_required=True,
-        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios", "ftd"}),
+        supported_platforms=frozenset({"iosxe", "ios", "nxos", "asa", "fake", "fortios", "ftd"}),
     )
 )
 
@@ -761,7 +903,7 @@ register(
         permission="interface.set_description",
         parameters_model=InterfaceSetDescriptionParams,
         approval_required=True,
-        supported_platforms=frozenset({"iosxe", "ios", "fake", "fortios", "ftd"}),
+        supported_platforms=frozenset({"iosxe", "ios", "nxos", "asa", "fake", "fortios", "ftd"}),
     )
 )
 
@@ -777,7 +919,7 @@ register(
         permission="vlan.create",
         parameters_model=InterfaceSetVlanParams,
         approval_required=True,
-        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+        supported_platforms=frozenset({"iosxe", "ios", "nxos", "fake"}),
     )
 )
 register(
@@ -791,7 +933,7 @@ register(
         permission="vlan.create",
         parameters_model=VlanCreateParams,
         approval_required=True,
-        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+        supported_platforms=frozenset({"iosxe", "ios", "nxos", "fake"}),
     )
 )
 register(
@@ -805,7 +947,7 @@ register(
         permission="vlan.delete",
         parameters_model=VlanDeleteParams,
         approval_required=True,
-        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+        supported_platforms=frozenset({"iosxe", "ios", "nxos", "fake"}),
     )
 )
 register(
@@ -819,7 +961,7 @@ register(
         permission="config.save",
         parameters_model=ConfigSaveParams,
         approval_required=True,
-        supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+        supported_platforms=frozenset({"iosxe", "ios", "nxos", "asa", "fake"}),
     )
 )
 register(
@@ -1003,6 +1145,10 @@ _WAVE4_SPECS: list[_CapSpec] = [
     ),
 ]
 
+_WAVE4_PLATFORM_OVERRIDES: dict[str, frozenset[str]] = {
+    "interface.get_transceiver": frozenset({"iosxe", "ios", "nxos", "fake"}),
+}
+
 for _name, _desc, _access, _risk, _perm, _params in _WAVE4_SPECS:
     register(
         Capability(
@@ -1015,7 +1161,9 @@ for _name, _desc, _access, _risk, _perm, _params in _WAVE4_SPECS:
             permission=_perm,
             parameters_model=_params,
             approval_required=_access == "write",
-            supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+            supported_platforms=_WAVE4_PLATFORM_OVERRIDES.get(
+                _name, frozenset({"iosxe", "ios", "fake"})
+            ),
         )
     )
 
@@ -1072,6 +1220,10 @@ _WAVE5_SPECS: list[_CapSpec] = [
     ),
 ]
 
+_WAVE5_PLATFORM_OVERRIDES: dict[str, frozenset[str]] = {
+    "etherchannel.list": frozenset({"iosxe", "ios", "nxos", "fake"}),
+}
+
 for _name, _desc, _access, _risk, _perm, _params in _WAVE5_SPECS:
     register(
         Capability(
@@ -1084,7 +1236,9 @@ for _name, _desc, _access, _risk, _perm, _params in _WAVE5_SPECS:
             permission=_perm,
             parameters_model=_params,
             approval_required=_access == "write",
-            supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+            supported_platforms=_WAVE5_PLATFORM_OVERRIDES.get(
+                _name, frozenset({"iosxe", "ios", "fake"})
+            ),
         )
     )
 
@@ -1126,6 +1280,11 @@ _WAVE6_SPECS: list[_CapSpec] = [
     ),
 ]
 
+_WAVE6_PLATFORM_OVERRIDES: dict[str, frozenset[str]] = {
+    "acl.list": frozenset({"iosxe", "ios", "nxos", "asa", "fake"}),
+    "vrf.list": frozenset({"iosxe", "ios", "nxos", "fake"}),
+}
+
 for _name, _desc, _access, _risk, _perm, _params in _WAVE6_SPECS:
     register(
         Capability(
@@ -1138,11 +1297,13 @@ for _name, _desc, _access, _risk, _perm, _params in _WAVE6_SPECS:
             permission=_perm,
             parameters_model=_params,
             approval_required=_access == "write",
-            supported_platforms=frozenset({"iosxe", "ios", "fake"}),
+            supported_platforms=_WAVE6_PLATFORM_OVERRIDES.get(
+                _name, frozenset({"iosxe", "ios", "fake"})
+            ),
         )
     )
 
-# v0.2 FortiOS writes (FortiGate REST CMDB) — firewall address objects.
+# v0.2 FortiOS writes (FortiGate REST CMDB) — firewall policies & reads.
 register(
     Capability(
         name="firewall.policy.list",
@@ -1155,11 +1316,107 @@ register(
         access="read",
         risk=RiskLevel.LOW,
         permission="firewall.policy.list",
-        parameters_model=NoParams,
+        parameters_model=FirewallPolicyListParams,
         approval_required=False,
-        supported_platforms=frozenset({"fortios"}),
+        supported_platforms=frozenset({"fortios", "fortimanager"}),
     )
 )
+_FORTI_READ_SPECS: list[tuple[str, str, type[BaseModel], frozenset[str]]] = [
+    (
+        "vdom.list",
+        "Configured FortiGate VDOMs and operation modes.",
+        NoParams,
+        frozenset({"fortios"}),
+    ),
+    (
+        "ha.status",
+        "Firewall high-availability cluster mode, sync status, and members.",
+        NoParams,
+        frozenset({"fortios", "fortiweb", "asa"}),
+    ),
+    (
+        "firewall.session.list",
+        "Active firewall session table (source, destination, port, policy ID, bytes).",
+        FirewallSessionListParams,
+        frozenset({"fortios"}),
+    ),
+    (
+        "firewall.policy.lookup",
+        "Simulate which firewall policy matches a 5-tuple traffic flow.",
+        FirewallPolicyLookupParams,
+        frozenset({"fortios"}),
+    ),
+    (
+        "vpn.ipsec.list",
+        "IPsec VPN Phase-1 / Phase-2 tunnel state and byte counters.",
+        OptionalVdomParams,
+        frozenset({"fortios", "asa"}),
+    ),
+    (
+        "firewall.vip.list",
+        "Firewall Virtual IPs / DNAT port-forwarding mappings.",
+        OptionalVdomParams,
+        frozenset({"fortios"}),
+    ),
+    (
+        "firewall.service.list",
+        "Custom firewall service definitions and port ranges.",
+        OptionalVdomParams,
+        frozenset({"fortios"}),
+    ),
+    (
+        "fortimanager.adom.list",
+        "List FortiManager Administrative Domains (ADOMs).",
+        NoParams,
+        frozenset({"fortimanager"}),
+    ),
+    (
+        "fortimanager.device.list",
+        "List FortiGate devices managed by FortiManager and their config sync state.",
+        FortiAdomParams,
+        frozenset({"fortimanager"}),
+    ),
+    (
+        "fortimanager.package.list",
+        "List policy packages and installation targets in a FortiManager ADOM.",
+        FortiAdomParams,
+        frozenset({"fortimanager"}),
+    ),
+    (
+        "fortimanager.install.preview",
+        "Preview pending FortiManager policy package CLI changes for a target without installing.",
+        FortiManagerInstallPreviewParams,
+        frozenset({"fortimanager"}),
+    ),
+    (
+        "fortianalyzer.device.list",
+        "List FortiGate devices sending logs to FortiAnalyzer.",
+        FortiAdomParams,
+        frozenset({"fortianalyzer"}),
+    ),
+    (
+        "fortianalyzer.logs.search",
+        "Search bounded traffic, event, or UTM/attack logs on FortiAnalyzer.",
+        FortiAnalyzerLogSearchParams,
+        frozenset({"fortianalyzer"}),
+    ),
+]
+
+for _name, _desc, _params, _platforms in _FORTI_READ_SPECS:
+    register(
+        Capability(
+            name=_name,
+            version="1.0",
+            description=_desc,
+            operation_type="observe",
+            access="read",
+            risk=RiskLevel.LOW,
+            permission=_name,
+            parameters_model=_params,
+            approval_required=False,
+            supported_platforms=_platforms,
+        )
+    )
 register(
     Capability(
         name="address.create",
@@ -1260,5 +1517,103 @@ for _name, _desc, _risk, _params in _FW_POLICY_SPECS:
             parameters_model=_params,
             approval_required=True,
             supported_platforms=frozenset({"fortios"}),
+        )
+    )
+
+# FortiWeb WAF read & write capabilities (REST API /api/v2.0/...).
+_WAF_READ_SPECS: list[tuple[str, str, type[BaseModel]]] = [
+    (
+        "waf.virtual_server.list",
+        "List FortiWeb virtual servers, IPs, interfaces, and SSL state.",
+        NoParams,
+    ),
+    (
+        "waf.server_pool.list",
+        "List FortiWeb server pools and per-member health status.",
+        WafServerPoolListParams,
+    ),
+    (
+        "waf.policy.list",
+        "List FortiWeb server policies, protection profiles, and monitor mode.",
+        NoParams,
+    ),
+    (
+        "waf.cert.list",
+        "List FortiWeb local SSL/TLS certificates and days until expiration.",
+        NoParams,
+    ),
+    (
+        "waf.logs.attack",
+        "Retrieve recent FortiWeb attack logs filtered by IP, policy, or action.",
+        WafLogParams,
+    ),
+    (
+        "waf.logs.traffic",
+        "Retrieve recent FortiWeb HTTP traffic logs filtered by IP, policy, or action.",
+        WafLogParams,
+    ),
+    (
+        "waf.ip_list.list",
+        "List FortiWeb trusted and blocked IP list entries.",
+        WafIpListParams,
+    ),
+]
+
+for _name, _desc, _params in _WAF_READ_SPECS:
+    register(
+        Capability(
+            name=_name,
+            version="1.0",
+            description=_desc,
+            operation_type="observe",
+            access="read",
+            risk=RiskLevel.LOW,
+            permission=_name,
+            parameters_model=_params,
+            approval_required=False,
+            supported_platforms=frozenset({"fortiweb"}),
+        )
+    )
+
+_WAF_WRITE_SPECS: list[tuple[str, str, RiskLevel, type[BaseModel]]] = [
+    (
+        "waf.server_pool.set_member_status",
+        "Enable, disable, or place a FortiWeb server-pool backend member in maintenance mode.",
+        RiskLevel.MEDIUM,
+        WafPoolMemberStatusParams,
+    ),
+    (
+        "waf.ip_list.add",
+        "Add a blacklisted or trusted IP/CIDR entry to a FortiWeb IP list.",
+        RiskLevel.MEDIUM,
+        WafIpListAddParams,
+    ),
+    (
+        "waf.ip_list.remove",
+        "Remove an IP/CIDR entry from a FortiWeb IP list.",
+        RiskLevel.LOW,
+        WafIpListRemoveParams,
+    ),
+    (
+        "waf.policy.set_status",
+        "Enable or disable a FortiWeb server policy by name.",
+        RiskLevel.HIGH,
+        WafPolicySetStatusParams,
+    ),
+]
+
+for _name, _desc, _risk, _params in _WAF_WRITE_SPECS:
+    register(
+        Capability(
+            name=_name,
+            version="1.0",
+            description=_desc,
+            operation_type="change",
+            access="write",
+            risk=_risk,
+            permission=_name,
+            parameters_model=_params,
+            approval_required=True,
+            supported_platforms=frozenset({"fortiweb"}),
         )
     )

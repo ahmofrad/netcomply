@@ -45,6 +45,7 @@ export interface Device {
   os_version: string | null;
   device_type: string;
   role: string | null;
+  vdom?: string | null;
   site: Site | null;
   tags: string[];
   transport: { type: string; port: number };
@@ -80,6 +81,16 @@ export interface McpServer {
   group_ids: string[];
   user_enabled: boolean;
   accessible: boolean;
+}
+
+export interface McpConnectorTemplate {
+  id: string;
+  name: string;
+  title: string;
+  category: string;
+  description: string;
+  default_url: string;
+  suggested_allowed_tools: string[];
 }
 
 export interface McpAccessGroup {
@@ -146,10 +157,20 @@ export interface TaskResultItem {
   created_at: string | null;
 }
 
+export interface TaskFollowupResultGroup {
+  task_id: string;
+  round: number;
+  status: string;
+  reason: string;
+  capabilities: string[];
+  items: TaskResultItem[];
+}
+
 export interface TaskResultsResponse {
   task_id: string;
   summary: { results: number; succeeded: number; failed: number };
   items: TaskResultItem[];
+  followups?: TaskFollowupResultGroup[];
 }
 
 export interface ChatSession {
@@ -163,6 +184,7 @@ export interface ChatMessage {
   role: "user" | "assistant" | "system_internal";
   content: string;
   task_id: string | null;
+  metadata?: Record<string, unknown> | null;
   created_at: string | null;
 }
 
@@ -437,6 +459,15 @@ export interface ChatStreamTaskEvent {
   task_type: string;
 }
 
+export interface ChatStreamFollowupEvent {
+  parent_task_id: string;
+  task_id: string;
+  round: number;
+  status: string;
+  reason: string;
+  capabilities: string[];
+}
+
 export interface ChatStreamDoneEvent extends ChatStreamTaskEvent {
   results: Array<{
     id: string;
@@ -446,15 +477,17 @@ export interface ChatStreamDoneEvent extends ChatStreamTaskEvent {
     data: Record<string, unknown>;
     created_at: string | null;
   }>;
+  followups?: TaskFollowupResultGroup[];
 }
 
 /**
  * Subscribe to a chat session's task stream (SSE, API.md §11a).
  *
  * Returns a disposer. `onTask` fires on every state change of the session's
- * latest task; `onDone` fires once when it reaches a terminal state and
- * carries the final results. Errors (including auth) surface via onError;
- * callers should fall back to polling when the stream fails.
+ * latest task; `onFollowup` fires on agent_loop investigation rounds; `onDone`
+ * fires once when it reaches a terminal state and carries the final results.
+ * Errors (including auth) surface via onError; callers should fall back to
+ * polling when the stream fails.
  *
  * The stream endpoint requires the Bearer token; EventSource cannot set
  * headers, so the token rides in the query string — the backend accepts
@@ -464,6 +497,7 @@ export function streamChatSession(
   sessionId: string,
   handlers: {
     onTask: (event: ChatStreamTaskEvent) => void;
+    onFollowup?: (event: ChatStreamFollowupEvent) => void;
     onDone: (event: ChatStreamDoneEvent) => void;
     onError?: (err: unknown) => void;
   }
@@ -474,6 +508,13 @@ export function streamChatSession(
   es.addEventListener("task", (ev) => {
     try {
       handlers.onTask(JSON.parse((ev as MessageEvent).data));
+    } catch (err) {
+      handlers.onError?.(err);
+    }
+  });
+  es.addEventListener("followup", (ev) => {
+    try {
+      handlers.onFollowup?.(JSON.parse((ev as MessageEvent).data));
     } catch (err) {
       handlers.onError?.(err);
     }
@@ -510,8 +551,9 @@ export interface DeviceCreatePayload {
   management_ip: string;
   vendor: "cisco" | "fortinet" | "fake";
   platform: string;
-  device_type: "switch" | "firewall";
+  device_type: "switch" | "firewall" | "router" | "waf" | "management";
   role: string | null;
+  vdom?: string | null;
   /** Site reference resolved server-side; create=true provisions inline. */
   site: { name: string; create: boolean } | null;
   tags: string[];
@@ -526,6 +568,7 @@ export interface CredentialProfile {
   id: string;
   name: string;
   provider: string;
+  secret_reference?: string | null;
   username_hint: string | null;
   has_enable_secret: boolean;
   enabled: boolean;
@@ -571,6 +614,39 @@ export interface LdapImportPayload {
   username: string;
   display_name: string;
   role: string;
+}
+
+export type KnowledgeSourceType = "diagram" | "sop" | "ip_plan" | "vendor_note";
+
+export interface KnowledgeChunk {
+  id: string;
+  chunk_index: number;
+  token_estimate: number;
+  content: string;
+}
+
+export interface KnowledgeDocument {
+  id: string;
+  title: string;
+  source_type: KnowledgeSourceType;
+  tags: string[];
+  chunk_count: number;
+  preview: string;
+  content?: string;
+  chunks?: KnowledgeChunk[];
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface KnowledgeSearchHit {
+  document_id: string;
+  chunk_id: string;
+  title: string;
+  source_type: KnowledgeSourceType;
+  tags: string[];
+  chunk_index: number;
+  score: number;
+  snippet: string;
 }
 
 export const api = {
@@ -629,8 +705,11 @@ export const api = {
       body: JSON.stringify(payload),
       idempotent: true,
     }),
-  previewNetboxImport: () =>
-    request<Task>("/api/v1/devices/netbox-import/preview", { method: "POST" }),
+  previewNetboxImport: (device_kind: "switch" | "firewall" = "switch") =>
+    request<Task>("/api/v1/devices/netbox-import/preview", {
+      method: "POST",
+      body: JSON.stringify({ device_kind }),
+    }),
   confirmNetboxImport: (preview_id: string) =>
     request<Task>("/api/v1/devices/netbox-import/confirm", {
       method: "POST", body: JSON.stringify({ preview_id }),
@@ -674,7 +753,10 @@ export const api = {
     ),
   createCredentialProfile: (payload: {
     name: string;
-    secret: { username: string; password: string; enable_secret: string | null };
+    provider?: "database_encrypted" | "vault";
+    secret_reference?: string | null;
+    username_hint?: string | null;
+    secret?: { username: string; password: string; enable_secret: string | null };
   }) =>
     request<CredentialProfile>(`/api/v1/credential-profiles`, {
       method: "POST",
@@ -685,6 +767,8 @@ export const api = {
     id: string,
     payload: {
       name?: string;
+      secret_reference?: string | null;
+      username_hint?: string | null;
       secret?: { username: string; password: string | null; enable_secret: string | null };
     }
   ) =>
@@ -699,8 +783,10 @@ export const api = {
     return request<TaskListResponse>(`/api/v1/tasks${qs}`);
   },
   getTask: (id: string) => request<TaskDetail>(`/api/v1/tasks/${id}`),
-  getTaskResults: (id: string) =>
-    request<TaskResultsResponse>(`/api/v1/tasks/${id}/results`),
+  getTaskResults: (id: string, opts?: { includeFollowups?: boolean }) => {
+    const qs = opts?.includeFollowups ? "?include_followups=true" : "";
+    return request<TaskResultsResponse>(`/api/v1/tasks/${id}/results${qs}`);
+  },
   createChatSession: () =>
     request<ChatSession>(`/api/v1/chat/sessions`, { method: "POST" }),
   listChatSessions: (params?: { limit: string; offset: string; archived?: string }) =>
@@ -723,7 +809,7 @@ export const api = {
       idempotent: true,
     }),
   createTask: (payload: {
-    type: "OBSERVE" | "CHANGE";
+    type: "OBSERVE" | "PLAN" | "CHANGE" | "VERIFY";
     targets: { device_ids: string[] };
     actions: { capability: string; parameters: Record<string, unknown> }[];
   }) =>
@@ -952,6 +1038,7 @@ export const api = {
   listApprovals: () => request<{ items: ApprovalRecord[] }>(`/api/v1/approvals`),
   collectionStatus: () => request<CollectionStatus>(`/api/v1/collection/status`),
   listCapabilities: () => request<{ items: CapabilityRecord[] }>(`/api/v1/capabilities`),
+  listMcpTemplates: () => request<{ items: McpConnectorTemplate[] }>(`/api/v1/mcp-servers/templates`),
   updateCapability: (name: string, payload: CapabilityUpdatePayload) =>
     request<CapabilityRecord>(`/api/v1/capabilities/${encodeURIComponent(name)}`, {
       method: "PATCH",
@@ -959,6 +1046,66 @@ export const api = {
     }),
   restoreCapabilityDefaults: () =>
     request<{ items: CapabilityRecord[] }>(`/api/v1/capabilities/restore-defaults`, { method: "POST" }),
+  listKnowledge: (params?: { source_type?: string; tag?: string; search?: string }) => {
+    const clean = Object.fromEntries(
+      Object.entries(params ?? {}).filter(([, v]) => Boolean(v && v.trim()))
+    ) as Record<string, string>;
+    const qs = new URLSearchParams(clean).toString();
+    return request<{ items: KnowledgeDocument[] }>(`/api/v1/knowledge${qs ? `?${qs}` : ""}`);
+  },
+  getKnowledge: (id: string) => request<KnowledgeDocument>(`/api/v1/knowledge/${id}`),
+  searchKnowledge: (q: string, sourceType?: string, limit = 8) => {
+    const qs = new URLSearchParams({
+      q,
+      limit: String(limit),
+      ...(sourceType ? { source_type: sourceType } : {}),
+    }).toString();
+    return request<{ items: KnowledgeSearchHit[]; query: string }>(`/api/v1/knowledge/search?${qs}`);
+  },
+  createKnowledge: (payload: {
+    title: string;
+    source_type: KnowledgeSourceType;
+    tags: string[];
+    content: string;
+  }) =>
+    request<KnowledgeDocument>(`/api/v1/knowledge`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  uploadKnowledge: async (formData: FormData): Promise<KnowledgeDocument> => {
+    const token = getToken();
+    const res = await fetch(`/api/v1/knowledge/upload`, {
+      method: "POST",
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    });
+    if (!res.ok) {
+      let msg = "Knowledge upload failed";
+      try {
+        const err = (await res.json()) as { error?: { message?: string } };
+        if (err?.error?.message) msg = err.error.message;
+      } catch {
+        // Ignore non-JSON error bodies
+      }
+      throw new Error(msg);
+    }
+    return (await res.json()) as KnowledgeDocument;
+  },
+  updateKnowledge: (
+    id: string,
+    payload: {
+      title?: string;
+      source_type?: KnowledgeSourceType;
+      tags?: string[];
+      content?: string;
+    }
+  ) =>
+    request<KnowledgeDocument>(`/api/v1/knowledge/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteKnowledge: (id: string) =>
+    request<void>(`/api/v1/knowledge/${id}`, { method: "DELETE" }),
   listAuditEvents: (params?: Record<string, string>) => {
     const qs = params ? "?" + new URLSearchParams(params).toString() : "";
     return request<{ items: AuditEvent[]; page: Page }>(`/api/v1/audit-events${qs}`);

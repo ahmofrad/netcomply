@@ -9,7 +9,7 @@ from __future__ import annotations
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ValidationFailedError
-from app.credentials.provider import LocalEncryptedSecretProvider
+from app.credentials.provider import get_secret_provider
 from app.devices import registry
 from app.devices.base.driver import ConnectionTarget, DeviceDriver
 from app.devices.base.hostkeys import HostKeyPolicy
@@ -26,7 +26,7 @@ async def open_device_driver(
     if profile is None or not profile.enabled:
         raise ValidationFailedError("Credential profile is missing or disabled.")
 
-    secret = await LocalEncryptedSecretProvider().get_device_secret(profile)
+    secret = await get_secret_provider(profile.provider_type).get_device_secret(profile)
     driver = registry.create(device)
     target = ConnectionTarget(
         host=str(device.management_ip),
@@ -34,6 +34,7 @@ async def open_device_driver(
         platform=device.platform,
         device_id=str(device.id),
         hostname=device.hostname,
+        vdom=getattr(device, "vdom", None),
     )
     await driver.open(target, secret)
     try:

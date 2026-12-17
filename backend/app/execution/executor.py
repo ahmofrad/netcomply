@@ -112,7 +112,7 @@ async def execute_read_capability(
 
     if capability_name == "cli.show":
         assert isinstance(params, capability_registry.CliShowParams)
-        command = validate_show_command(params.command)
+        command = validate_show_command(params.command, platform=device.platform.lower())
         output = await driver.run_show(command)
         return CapabilityResult(
             capability=capability_name,
@@ -134,7 +134,10 @@ async def execute_read_capability(
                 http_status=403,
                 details={"device_id": str(device.id)},
             )
-        commands = [validate_diagnostic_command(c) for c in params.commands]
+        commands = [
+            validate_diagnostic_command(c, platform=device.platform.lower())
+            for c in params.commands
+        ]
         transcript: list[dict[str, str]] = []
         truncated_any = False
         for command in commands:
@@ -288,6 +291,26 @@ _WAVE1_DISPATCH: dict[str, str] = {
     "vrf.list": "list_vrfs",
     "license.get": "get_license_status",
     "firewall.policy.list": "get_firewall_policies",
+    "vdom.list": "list_vdoms",
+    "ha.status": "get_ha_status",
+    "firewall.session.list": "get_firewall_sessions",
+    "firewall.policy.lookup": "lookup_firewall_policy",
+    "vpn.ipsec.list": "get_ipsec_tunnels",
+    "firewall.vip.list": "get_vips",
+    "firewall.service.list": "get_firewall_services",
+    "fortimanager.adom.list": "list_adoms",
+    "fortimanager.device.list": "list_managed_devices",
+    "fortimanager.package.list": "list_packages",
+    "fortimanager.install.preview": "install_preview",
+    "fortianalyzer.device.list": "list_logging_devices",
+    "fortianalyzer.logs.search": "search_logs",
+    "waf.virtual_server.list": "list_waf_virtual_servers",
+    "waf.server_pool.list": "list_waf_server_pools",
+    "waf.policy.list": "get_waf_policies",
+    "waf.cert.list": "list_waf_certs",
+    "waf.logs.attack": "get_waf_attack_logs",
+    "waf.logs.traffic": "get_waf_traffic_logs",
+    "waf.ip_list.list": "get_waf_ip_list",
 }
 
 _RESULT_KEYS: dict[str, str] = {
@@ -325,6 +348,26 @@ _RESULT_KEYS: dict[str, str] = {
     "vrf.list": "vrfs",
     "license.get": "license",
     "firewall.policy.list": "firewall_policies",
+    "vdom.list": "vdoms",
+    "ha.status": "ha_status",
+    "firewall.session.list": "firewall_sessions",
+    "firewall.policy.lookup": "policy_lookup",
+    "vpn.ipsec.list": "vpn_tunnels",
+    "firewall.vip.list": "vips",
+    "firewall.service.list": "firewall_services",
+    "fortimanager.adom.list": "fmg_adoms",
+    "fortimanager.device.list": "fmg_devices",
+    "fortimanager.package.list": "fmg_packages",
+    "fortimanager.install.preview": "fmg_install_preview",
+    "fortianalyzer.device.list": "faz_devices",
+    "fortianalyzer.logs.search": "faz_logs",
+    "waf.virtual_server.list": "waf_virtual_servers",
+    "waf.server_pool.list": "waf_server_pools",
+    "waf.policy.list": "waf_policies",
+    "waf.cert.list": "waf_certs",
+    "waf.logs.attack": "waf_attack_logs",
+    "waf.logs.traffic": "waf_traffic_logs",
+    "waf.ip_list.list": "waf_ip_lists",
 }
 
 
@@ -375,9 +418,19 @@ def _call_kwargs(capability_name: str, params: BaseModel) -> dict:
     from app.capabilities.registry import (
         AclListParams,
         ArpListParams,
+        FirewallPolicyListParams,
+        FirewallPolicyLookupParams,
+        FirewallSessionListParams,
+        FortiAdomParams,
+        FortiAnalyzerLogSearchParams,
+        FortiManagerInstallPreviewParams,
         LogsParams,
         MacListParams,
+        OptionalVdomParams,
         RoutingNeighborsParams,
+        WafIpListParams,
+        WafLogParams,
+        WafServerPoolListParams,
     )
 
     if isinstance(params, MacListParams):
@@ -394,6 +447,31 @@ def _call_kwargs(capability_name: str, params: BaseModel) -> dict:
         return {"count": params.count, "severity": params.severity}
     if isinstance(params, AclListParams):
         return {"name": params.name}
+    if isinstance(params, OptionalVdomParams):
+        return {"vdom": params.vdom} if params.vdom is not None else {}
+    if isinstance(params, FirewallPolicyListParams):
+        return params.model_dump(exclude_none=True)
+    if isinstance(params, FirewallSessionListParams):
+        return params.model_dump(exclude_none=True)
+    if isinstance(params, FirewallPolicyLookupParams):
+        return params.model_dump(exclude_none=True)
+    if isinstance(params, FortiAdomParams):
+        return {"adom": params.adom}
+    if isinstance(params, FortiManagerInstallPreviewParams):
+        return params.model_dump(exclude_none=True)
+    if isinstance(params, FortiAnalyzerLogSearchParams):
+        return {
+            "adom": params.adom,
+            "logtype": params.logtype,
+            "filter_expr": params.filter,
+            "limit": params.limit,
+        }
+    if isinstance(params, WafServerPoolListParams):
+        return {"pool_name": params.pool_name} if params.pool_name else {}
+    if isinstance(params, WafLogParams):
+        return params.model_dump(exclude_none=True)
+    if isinstance(params, WafIpListParams):
+        return {"list_name": params.list_name}
     return {}
 
 

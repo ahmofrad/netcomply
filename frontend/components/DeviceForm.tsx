@@ -20,8 +20,10 @@ export interface DeviceFormValues {
   hostname: string;
   management_ip: string;
   platform: string;
+  device_type: "switch" | "firewall" | "router" | "waf" | "management";
   transport: "ssh" | "https" | "netconf" | "restconf";
   role: string;
+  vdom: string;
   site: string;
   site_create: boolean;
   tags: string;
@@ -35,8 +37,10 @@ export const EMPTY_DEVICE_FORM: DeviceFormValues = {
   hostname: "",
   management_ip: "",
   platform: "iosxe",
+  device_type: "switch",
   transport: "ssh",
   role: "access",
+  vdom: "",
   site: "",
   site_create: false,
   tags: "",
@@ -120,12 +124,31 @@ export default function DeviceForm({
             value={form.platform}
             onChange={(e) => {
               const platform = e.target.value;
+              const isHttps =
+                platform === "fortios" ||
+                platform === "fortiweb" ||
+                platform === "ftd" ||
+                platform === "fortimanager" ||
+                platform === "fortianalyzer";
+              const nextDeviceType: DeviceFormValues["device_type"] =
+                platform === "fortimanager" || platform === "fortianalyzer"
+                  ? "management"
+                  : platform === "fortiweb"
+                    ? "waf"
+                    : platform === "fortios" || platform === "ftd" || platform === "asa"
+                      ? "firewall"
+                      : platform === "nxos"
+                        ? "switch"
+                        : form.device_type === "router"
+                          ? "router"
+                          : "switch";
               setForm({
                 ...form,
                 platform,
-                transport: platform === "fortios" || platform === "ftd" ? "https" : form.transport === "https" ? "ssh" : form.transport,
+                device_type: nextDeviceType,
+                transport: isHttps ? "https" : form.transport === "https" ? "ssh" : form.transport,
                 ssh_port:
-                  platform === "fortios" || platform === "ftd"
+                  isHttps
                     ? 443
                     : form.ssh_port === 443
                       ? form.transport === "netconf"
@@ -135,15 +158,35 @@ export default function DeviceForm({
               });
             }}
           >
-            <option value="iosxe">Cisco IOS-XE</option>
-            <option value="ios">Cisco IOS</option>
+            <option value="iosxe">Cisco IOS-XE (Switch / Router)</option>
+            <option value="ios">Cisco IOS (Switch / Router)</option>
+            <option value="nxos">Cisco NX-OS (Nexus Switch)</option>
+            <option value="asa">Cisco ASA (Firewall)</option>
             <option value="fortios">FortiGate (FortiOS, REST)</option>
+            <option value="fortiweb">FortiWeb (WAF, REST)</option>
+            <option value="fortimanager">FortiManager (JSON-RPC)</option>
+            <option value="fortianalyzer">FortiAnalyzer (JSON-RPC)</option>
             <option value="ftd">Cisco Secure Firewall (FTD, FMC REST)</option>
             <option value="fake">Fake (development)</option>
           </select>
         </label>
+        {(form.platform === "iosxe" || form.platform === "ios") && (
+          <label className="field">
+            Device type
+            <select
+              className="select"
+              value={form.device_type}
+              onChange={(e) =>
+                setForm({ ...form, device_type: e.target.value as "switch" | "router" })
+              }
+            >
+              <option value="switch">Switch</option>
+              <option value="router">Router</option>
+            </select>
+          </label>
+        )}
         <label className="field">
-          {form.platform === "fortios" || form.platform === "ftd" ? "HTTPS port" : form.transport === "netconf" ? "NETCONF port" : form.transport === "restconf" ? "RESTCONF port" : "SSH port"}
+          {form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "ftd" || form.platform === "fortimanager" || form.platform === "fortianalyzer" ? "HTTPS port" : form.transport === "netconf" ? "NETCONF port" : form.transport === "restconf" ? "RESTCONF port" : "SSH port"}
           <input
             className="input"
             type="number"
@@ -159,8 +202,8 @@ export default function DeviceForm({
           Transport
           <select
             className="select"
-            value={form.platform === "fortios" || form.platform === "ftd" ? "https" : form.transport}
-            disabled={form.platform === "fortios" || form.platform === "ftd"}
+            value={form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "ftd" || form.platform === "fortimanager" || form.platform === "fortianalyzer" ? "https" : form.transport}
+            disabled={form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "ftd" || form.platform === "fortimanager" || form.platform === "fortianalyzer"}
             onChange={(e) => {
               const transport = e.target.value as "ssh" | "https" | "netconf" | "restconf";
               setForm({
@@ -178,7 +221,7 @@ export default function DeviceForm({
             <option value="ssh">SSH (CLI)</option>
             <option value="netconf">NETCONF (YANG, 830)</option>
             <option value="restconf">RESTCONF (YANG/JSON, 443)</option>
-            {(form.platform === "fortios" || form.platform === "ftd") && <option value="https">HTTPS (REST)</option>}
+            {(form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "ftd" || form.platform === "fortimanager" || form.platform === "fortianalyzer") && <option value="https">HTTPS (REST)</option>}
           </select>
         </label>
         <label className="field">
@@ -253,6 +296,18 @@ export default function DeviceForm({
           />
         </label>
       </div>
+      {(form.platform === "fortios" || form.vdom) && (
+        <label className="field">
+          Default VDOM (optional)
+          <input
+            className="input"
+            placeholder="root"
+            value={form.vdom}
+            onChange={(e) => setForm({ ...form, vdom: e.target.value })}
+          />
+          <span className="hint">Optional Virtual Domain for multi-VDOM FortiGate targets.</span>
+        </label>
+      )}
       <label className="field">
         <span>
           <input

@@ -62,7 +62,7 @@ export default function TaskDetailPage({
         const t = await api.getTask(taskId);
         if (cancelled) return;
         setTask(t);
-        if (t.task_type === "CHANGE") {
+        if (t.task_type === "CHANGE" || t.task_type === "PLAN") {
           try {
             setPlan(await api.getTaskPlan(taskId));
           } catch {
