@@ -139,6 +139,16 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     hoverTimer.current = setTimeout(() => setNavHovered(false), 160);
   }
 
+  function handleNavClick(e: React.MouseEvent<HTMLElement>) {
+    // Only collapse & blur on pointer clicks; keyboard Enter keeps accessible focus.
+    if (e.detail > 0) {
+      e.currentTarget.blur();
+      if (hoverTimer.current) clearTimeout(hoverTimer.current);
+      setNavHovered(false);
+      setNavPinned(false);
+    }
+  }
+
   useEffect(() => () => {
     if (hoverTimer.current) clearTimeout(hoverTimer.current);
   }, []);
@@ -166,7 +176,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           onMouseEnter={scheduleNavOpen}
           onMouseLeave={scheduleNavClose}
         >
-          <Link className="brand" href="/chat">
+          <Link className="brand" href="/chat" onClick={handleNavClick}>
             <div className="logo">N</div>
             <span>Netcomply</span>
           </Link>
@@ -181,6 +191,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                     title={item.label}
                     className={activeHref === item.href ? "active" : ""}
                     aria-current={activeHref === item.href ? "page" : undefined}
+                    onClick={handleNavClick}
                   >
                     <span className="ico" aria-hidden="true">
                       <NavIcon name={item.icon} />
