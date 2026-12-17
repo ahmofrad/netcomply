@@ -356,24 +356,31 @@ export interface CapabilityUpdatePayload {
   updated_at?: string | null;
 }
 
+export interface TopologyNode {
+  id: string;
+  hostname: string;
+  type: "device" | "host";
+  managed: boolean;
+  platform: string | null;
+  device_type?: string | null;
+  role: string | null;
+  site: string | null;
+  device_id: string | null;
+  management_ip?: string | null;
+  connectivity_status?: string | null;
+}
+
+export interface TopologyEdge {
+  source: string;
+  target: string;
+  source_port: string | null;
+  target_port: string | null;
+  protocol: string;
+}
+
 export interface TopologyGraph {
-  nodes: {
-    id: string;
-    hostname: string;
-    type: "device" | "host";
-    managed: boolean;
-    platform: string | null;
-    role: string | null;
-    site: string | null;
-    device_id: string | null;
-  }[];
-  edges: {
-    source: string;
-    target: string;
-    source_port: string | null;
-    target_port: string | null;
-    protocol: string;
-  }[];
+  nodes: TopologyNode[];
+  edges: TopologyEdge[];
   built_at: number;
   devices_total: number;
   devices_failed: number;

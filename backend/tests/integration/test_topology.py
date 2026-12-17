@@ -52,7 +52,17 @@ async def test_topology_builds_graph(client):
     assert len(ap_edges) >= 1
 
 
-async def test_topology_get_uses_cache(client):
+async def test_topology_get_uses_cache(client, monkeypatch):
+    # Even with cache cleared and drivers unavailable, GET loads the persisted snapshot.
+    from app.topology.service import clear_topology_cache
+
+    clear_topology_cache()
+
+    async def _fail_if_swept(*_args, **_kwargs):
+        raise AssertionError("GET /api/v1/topology unexpectedly swept live devices")
+
+    monkeypatch.setattr("app.topology.service.open_device_driver", _fail_if_swept)
     first = (await client.get("/api/v1/topology")).json()
     assert first["nodes"]
     assert "sw-access-01" in {n["id"] for n in first["nodes"]}
+    assert any(n.get("management_ip") == "10.99.9.1" for n in first["nodes"])

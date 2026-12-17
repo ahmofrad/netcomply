@@ -12,13 +12,14 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import NetcomplyError
 from app.core.logging import get_logger
 from app.devices.connect import open_device_driver
 from app.models.inventory import Device
+from app.models.topology import TopologySnapshot
 
 log = get_logger(__name__)
 
@@ -38,11 +39,58 @@ class TopologyService:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
+    async def _load_persisted(self) -> TopologyGraph | None:
+        row = (
+            await self.session.execute(
+                select(TopologySnapshot).order_by(TopologySnapshot.built_at.desc()).limit(1)
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            return None
+        return TopologyGraph(
+            nodes=list(row.nodes_json or []),
+            edges=list(row.edges_json or []),
+            built_at=float(row.built_at),
+            devices_total=int(row.devices_total),
+            devices_failed=int(row.devices_failed),
+        )
+
+    async def _save_persisted(self, graph: TopologyGraph) -> None:
+        self.session.add(
+            TopologySnapshot(
+                nodes_json=graph.nodes,
+                edges_json=graph.edges,
+                built_at=graph.built_at,
+                devices_total=graph.devices_total,
+                devices_failed=graph.devices_failed,
+            )
+        )
+        await self.session.flush()
+        # Keep only the 5 most recent snapshots.
+        recent_ids = list(
+            (
+                await self.session.execute(
+                    select(TopologySnapshot.id).order_by(TopologySnapshot.built_at.desc()).limit(5)
+                )
+            ).scalars()
+        )
+        if recent_ids:
+            await self.session.execute(
+                delete(TopologySnapshot).where(TopologySnapshot.id.notin_(recent_ids))
+            )
+        await self.session.commit()
+
     async def build(self, force: bool = False) -> TopologyGraph:
-        cached = _cache.get("graph")
+        if not force:
+            cached = _cache.get("graph")
+            if cached is not None:
+                return cached
+            persisted = await self._load_persisted()
+            if persisted is not None:
+                _cache["graph"] = persisted
+                return persisted
+
         now = time.time()
-        if not force and cached is not None and now - cached.built_at < CACHE_TTL_SECONDS:
-            return cached
 
         devices = list(
             (
@@ -94,11 +142,14 @@ class TopologyService:
                 "type": "device",
                 "managed": True,
                 "platform": device.platform,
+                "device_type": device.device_type,
                 "role": device.role,
                 # Site name for frontend grouping/legend (v0.10 sites are
                 # objects; unmanaged peers have none).
                 "site": device.site.name if device.site is not None else None,
                 "device_id": str(device.id),
+                "management_ip": str(device.management_ip),
+                "connectivity_status": device.connectivity_status,
             }
 
         for device, neighbors in results:
@@ -109,6 +160,7 @@ class TopologyService:
                 pid = node_id(peer_name)
                 if pid not in nodes:
                     managed = pid in managed_names
+                    matched = managed_names.get(pid)
                     nodes[pid] = {
                         "id": pid,
                         # Short name for unmanaged peers; managed devices keep
@@ -117,8 +169,12 @@ class TopologyService:
                         "type": "device" if managed else "host",
                         "managed": managed,
                         "platform": neighbor.platform,
-                        "role": None,
-                        "device_id": str(managed_names[pid].id) if managed else None,
+                        "device_type": matched.device_type if matched else None,
+                        "role": matched.role if matched else None,
+                        "site": matched.site.name if (matched and matched.site) else None,
+                        "device_id": str(matched.id) if matched else None,
+                        "management_ip": str(matched.management_ip) if matched else None,
+                        "connectivity_status": matched.connectivity_status if matched else None,
                     }
                 # Merge both directions into one edge keyed by node pair.
                 # Port labels come from whichever report has the node named
@@ -144,7 +200,9 @@ class TopologyService:
 
         graph.nodes = sorted(nodes.values(), key=lambda n: (not n["managed"], n["hostname"]))
         graph.edges = sorted(edges.values(), key=lambda e: (e["source"], e["target"]))
-        _cache["graph"] = graph
+        if force or devices:
+            await self._save_persisted(graph)
+            _cache["graph"] = graph
         log.info(
             "topology_built",
             devices=graph.devices_total,

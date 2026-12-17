@@ -31,6 +31,7 @@ from app.models.policies import Finding, Policy, PolicyRun
 from app.models.rbac import Permission, Role, RolePermission, User, UserRole
 from app.models.runbooks import Runbook, RunbookAction
 from app.models.tasks import Task, TaskAction, TaskTarget
+from app.models.topology import TopologySnapshot
 
 __all__ = [
     "Approval",
@@ -82,6 +83,7 @@ __all__ = [
     "TaskAction",
     "TaskResult",
     "TaskTarget",
+    "TopologySnapshot",
     "User",
     "UserRole",
 ]
