@@ -56,7 +56,7 @@ class DeviceCreate(BaseModel):
     management_ip: str
     vendor: Literal["cisco", "fortinet", "fake"]
     platform: str = Field(
-        pattern="^(ios|iosxe|nxos|asa|fortios|fortiweb|fortimanager|fortianalyzer|ftd|fake)$"
+        pattern="^(ios|iosxe|nxos|asa|fortios|fortiweb|fortimanager|fortianalyzer|ftd|fmc|fake)$"
     )
     device_type: Literal["switch", "firewall", "router", "waf", "management"] = "switch"
     role: str | None = None
@@ -96,7 +96,7 @@ class DeviceUpdate(BaseModel):
     vendor: Literal["cisco", "fortinet", "fake"] | None = None
     platform: str | None = Field(
         default=None,
-        pattern="^(ios|iosxe|nxos|asa|fortios|fortiweb|fortimanager|fortianalyzer|ftd|fake)$",
+        pattern="^(ios|iosxe|nxos|asa|fortios|fortiweb|fortimanager|fortianalyzer|ftd|fmc|fake)$",
     )
     device_type: Literal["switch", "firewall", "router", "waf", "management"] | None = None
     role: str | None = None

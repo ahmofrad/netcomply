@@ -127,11 +127,11 @@ export default function DeviceForm({
               const isHttps =
                 platform === "fortios" ||
                 platform === "fortiweb" ||
-                platform === "ftd" ||
+                platform === "fmc" ||
                 platform === "fortimanager" ||
                 platform === "fortianalyzer";
               const nextDeviceType: DeviceFormValues["device_type"] =
-                platform === "fortimanager" || platform === "fortianalyzer"
+                platform === "fmc" || platform === "fortimanager" || platform === "fortianalyzer"
                   ? "management"
                   : platform === "fortiweb"
                     ? "waf"
@@ -166,7 +166,8 @@ export default function DeviceForm({
             <option value="fortiweb">FortiWeb (WAF, REST)</option>
             <option value="fortimanager">FortiManager (JSON-RPC)</option>
             <option value="fortianalyzer">FortiAnalyzer (JSON-RPC)</option>
-            <option value="ftd">Cisco Secure Firewall (FTD, FMC REST)</option>
+            <option value="ftd">Cisco Secure Firewall (FTD, SSH)</option>
+            <option value="fmc">Cisco FMC (Firepower Management Center, REST)</option>
             <option value="fake">Fake (development)</option>
           </select>
         </label>
@@ -186,7 +187,7 @@ export default function DeviceForm({
           </label>
         )}
         <label className="field">
-          {form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "ftd" || form.platform === "fortimanager" || form.platform === "fortianalyzer" ? "HTTPS port" : form.transport === "netconf" ? "NETCONF port" : form.transport === "restconf" ? "RESTCONF port" : "SSH port"}
+          {form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer" ? "HTTPS port" : form.transport === "netconf" ? "NETCONF port" : form.transport === "restconf" ? "RESTCONF port" : "SSH port"}
           <input
             className="input"
             type="number"
@@ -202,8 +203,8 @@ export default function DeviceForm({
           Transport
           <select
             className="select"
-            value={form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "ftd" || form.platform === "fortimanager" || form.platform === "fortianalyzer" ? "https" : form.transport}
-            disabled={form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "ftd" || form.platform === "fortimanager" || form.platform === "fortianalyzer"}
+            value={form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer" ? "https" : form.transport}
+            disabled={form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer"}
             onChange={(e) => {
               const transport = e.target.value as "ssh" | "https" | "netconf" | "restconf";
               setForm({
@@ -221,7 +222,8 @@ export default function DeviceForm({
             <option value="ssh">SSH (CLI)</option>
             <option value="netconf">NETCONF (YANG, 830)</option>
             <option value="restconf">RESTCONF (YANG/JSON, 443)</option>
-            {(form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "ftd" || form.platform === "fortimanager" || form.platform === "fortianalyzer") && <option value="https">HTTPS (REST)</option>}
+            {(form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer") && <option value="https">HTTPS (REST)</option>}
+            {form.platform === "ftd" && <option value="https">HTTPS (FMC REST)</option>}
           </select>
         </label>
         <label className="field">

@@ -90,6 +90,26 @@ def test_cisco_ftd_firewall_maps_to_ftd_not_iosxe():
     assert payload.platform == "ftd"
     assert payload.device_type == "firewall"
     assert payload.role == "firewall"
+    assert payload.transport.type == "ssh"
+    assert payload.transport.port == 22
+
+
+def test_cisco_fmc_maps_to_management_https():
+    payload = _mapping(
+        {
+            "id": "vm-354",
+            "name": "Cisco-FMC",
+            "primary_ip4": {"address": "192.168.16.143/32"},
+            "manufacturer": "Cisco",
+            "platform": "fmc",
+            "device_type": "Cisco Secure Firewall Management Center",
+            "role": "management",
+            "site": {"name": "Afranet"},
+        }
+    )
+    assert payload.vendor == "cisco"
+    assert payload.platform == "fmc"
+    assert payload.device_type == "management"
     assert payload.transport.type == "https"
     assert payload.transport.port == 443
 
@@ -223,10 +243,11 @@ def test_intent_params_forbid_arbitrary_records_and_credentials():
         )
 
 
-def test_intent_params_accept_switch_or_firewall_only():
+def test_intent_params_accept_switch_firewall_or_ftd_only():
     assert NetboxImportParams.model_validate({}).device_kind == "switch"
     assert NetboxImportParams.model_validate({"device_kind": "switch"}).device_kind == "switch"
     assert NetboxImportParams.model_validate({"device_kind": "firewall"}).device_kind == "firewall"
+    assert NetboxImportParams.model_validate({"device_kind": "ftd"}).device_kind == "ftd"
     with pytest.raises(ValidationError):
         NetboxImportParams.model_validate({"device_kind": "router"})
 
@@ -239,7 +260,8 @@ def test_intent_params_accept_switch_or_firewall_only():
         ("Add NetBox switches to devices", "switch"),
         ("Import firewalls from NetBox", "firewall"),
         ("Import firewall devices from NetBox", "firewall"),
-        ("Add NetBox FTDs to devices", "firewall"),
+        ("Add NetBox FTDs to devices", "ftd"),
+        ("Import 4 FTDs and 1 FMC from NetBox", "ftd"),
         ("Confirm NetBox import", False),
         ("List devices from NetBox", None),
         ("Import switches from another CMDB", None),

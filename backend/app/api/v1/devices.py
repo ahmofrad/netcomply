@@ -102,7 +102,7 @@ async def create_device(
 
 class NetboxImportPreview(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    device_kind: Literal["switch", "firewall"] = "switch"
+    device_kind: Literal["switch", "firewall", "ftd"] = "switch"
 
 
 class NetboxImportConfirm(BaseModel):

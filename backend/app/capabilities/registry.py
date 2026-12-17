@@ -560,7 +560,7 @@ register(
         parameters_model=GetFactsParams,
         approval_required=False,
         supported_platforms=frozenset(
-            {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortiweb", "ftd"}
+            {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortiweb", "ftd", "fmc"}
         ),
     )
 )
@@ -581,7 +581,7 @@ register(
         parameters_model=InterfaceListParams,
         approval_required=False,
         supported_platforms=frozenset(
-            {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortiweb", "ftd"}
+            {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortiweb", "ftd", "fmc"}
         ),
     )
 )
@@ -598,7 +598,7 @@ register(
         parameters_model=InterfaceGetParams,
         approval_required=False,
         supported_platforms=frozenset(
-            {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortiweb", "ftd"}
+            {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortiweb", "ftd", "fmc"}
         ),
     )
 )
@@ -797,7 +797,7 @@ register(
         permission="cli.show",  # explicit permission, off by default (SECURITY.md §11)
         parameters_model=CliShowParams,
         approval_required=False,
-        supported_platforms=frozenset({"iosxe", "ios", "nxos", "asa", "fake"}),
+        supported_platforms=frozenset({"iosxe", "ios", "nxos", "asa", "ftd", "fake"}),
     )
 )
 
@@ -854,7 +854,7 @@ register(
         permission="cli.diagnostic",  # explicit permission, off by default (SECURITY.md §11)
         parameters_model=CliDiagnosticParams,
         approval_required=False,
-        supported_platforms=frozenset({"iosxe", "ios", "nxos", "asa", "fake"}),
+        supported_platforms=frozenset({"iosxe", "ios", "nxos", "asa", "ftd", "fake"}),
     )
 )
 
@@ -1399,6 +1399,12 @@ _FORTI_READ_SPECS: list[tuple[str, str, type[BaseModel], frozenset[str]]] = [
         "Search bounded traffic, event, or UTM/attack logs on FortiAnalyzer.",
         FortiAnalyzerLogSearchParams,
         frozenset({"fortianalyzer"}),
+    ),
+    (
+        "fmc.device.list",
+        "List Cisco FTD firewalls managed by FMC and their health/software status.",
+        NoParams,
+        frozenset({"fmc"}),
     ),
 ]
 

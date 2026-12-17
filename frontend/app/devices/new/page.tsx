@@ -21,7 +21,9 @@ export default function AddDevicePage() {
         values.platform === "fortimanager" ||
         values.platform === "fortianalyzer";
       const isMgmt =
-        values.platform === "fortimanager" || values.platform === "fortianalyzer";
+        values.platform === "fmc" ||
+        values.platform === "fortimanager" ||
+        values.platform === "fortianalyzer";
       const isWaf = values.platform === "fortiweb";
       const isFirewall =
         values.platform === "fortios" || values.platform === "ftd" || values.platform === "asa";

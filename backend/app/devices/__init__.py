@@ -6,7 +6,9 @@ implement the contract, register here, declare supported capabilities.
 
 from app.devices.base.driver import DriverRegistry, registry
 from app.devices.cisco_asa.driver import CiscoASADriver
+from app.devices.cisco_fmc.driver import FmcDriver
 from app.devices.cisco_ftd.driver import FtdFmcDriver
+from app.devices.cisco_ftd.ssh_driver import FtdSshDriver
 from app.devices.cisco_ios.driver import CiscoIOSDriver
 from app.devices.cisco_ios.netconf_driver import NetconfIOSXEDriver
 from app.devices.cisco_ios.restconf_driver import RestconfIOSXEDriver
@@ -41,8 +43,13 @@ registry.register("fortinet", "fortianalyzer", FortiAnalyzerDriver)
 registry.register("fortinet", "fortiweb", FortiWebDriver, transport="https")
 registry.register("fortinet", "fortiweb", FortiWebDriver)
 
-# Cisco Secure Firewall Threat Defense managed by FMC (DEVICE_DRIVERS.md §25c).
+# Cisco Secure Firewall Threat Defense (direct SSH port 22, or FMC REST override).
+registry.register("cisco", "ftd", FtdSshDriver, transport="ssh")
 registry.register("cisco", "ftd", FtdFmcDriver, transport="https")
+
+# Cisco Secure Firewall Management Center (FMC REST over HTTPS).
+registry.register("cisco", "fmc", FmcDriver, transport="https")
+registry.register("cisco", "fmc", FmcDriver)
 
 # Development/test driver — enables E2E without lab hardware.
 registry.register("fake", "fake", FakeDriver)

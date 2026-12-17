@@ -1018,6 +1018,7 @@ class TaskRunner:
             "fortimanager.install.preview": "fmg_install_preview",
             "fortianalyzer.device.list": "faz_devices",
             "fortianalyzer.logs.search": "faz_logs",
+            "fmc.device.list": "fmc_devices",
             "waf.virtual_server.list": "waf_virtual_servers",
             "waf.server_pool.list": "waf_server_pools",
             "waf.policy.list": "waf_policies",

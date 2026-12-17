@@ -38,7 +38,7 @@ class NetboxImportParams(BaseModel):
     """Only a device-kind filter is accepted from interpreted intent."""
 
     model_config = ConfigDict(extra="forbid")
-    device_kind: Literal["switch", "firewall"] = "switch"
+    device_kind: Literal["switch", "firewall", "ftd"] = "switch"
 
 
 class NetboxImportConfirmParams(BaseModel):
@@ -181,6 +181,29 @@ def _router_record(row: dict[str, Any]) -> bool:
     return "router" in role
 
 
+def _management_record(row: dict[str, Any]) -> bool:
+    kind = (_text(_pick(row, "device_kind", "kind")) or "").lower()
+    if kind == "management":
+        return True
+    role = (_text(_pick(row, "role", "device_role")) or "").lower().replace("-", "_")
+    if "management" in role or "fmc" in role:
+        return True
+    platform = (_text(row.get("platform")) or "").lower()
+    device_type = (_text(_pick(row, "device_type", "type")) or "").lower()
+    return platform == "fmc" or "management center" in device_type
+
+
+def _is_ftd_candidate(row: dict[str, Any]) -> bool:
+    device_type = (_text(_pick(row, "device_type", "type")) or "").lower()
+    model = (_text(_pick(row, "model", "model_name")) or "").lower()
+    if not model and isinstance(row.get("device_type"), dict):
+        model = (_text(_pick(row["device_type"], "model", "display")) or "").lower()
+    platform = (_text(row.get("platform")) or "").lower().replace(" ", "").replace("-", "")
+    search = " ".join((platform, device_type, model))
+    ftd_terms = ("threat defense", "ftdv", "firepower threat defense")
+    return any(term in search for term in ftd_terms) or platform in {"ftd", "ftdv"}
+
+
 def _mapping(row: dict[str, Any]) -> DeviceCreate:
     """Strict allow-listed mapping: unknown vendors/platforms are not guessed."""
     name = _text(_pick(row, "name", "hostname"))
@@ -198,8 +221,16 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
     search = " ".join((manufacturer, platform, device_type.lower(), (model or "").lower()))
     is_firewall = _firewall_record(row)
     is_router = _router_record(row)
+    is_management = _management_record(row)
     vendor: Literal["cisco", "fortinet", "fake"]
-    if any(term in search for term in ("secure firewall", "threat defense")) or platform in {
+    if (
+        platform == "fmc"
+        or "firepower management center" in search
+        or "secure firewall management center" in search
+        or (name.lower().endswith("-fmc") or "cisco-fmc" in name.lower())
+    ):
+        vendor, normalized_platform = "cisco", "fmc"
+    elif any(term in search for term in ("secure firewall", "threat defense")) or platform in {
         "ftd",
         "ftdv",
         "firepower",
@@ -230,13 +261,17 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
             "Only supported Cisco IOS/IOS-XE, NX-OS, ASA, FTD, FortiOS, and FortiWeb "
             "devices can be imported."
         )
-    device_type_out: Literal["switch", "firewall", "router", "waf"] = (
-        "waf"
-        if normalized_platform == "fortiweb"
+    device_type_out: Literal["switch", "firewall", "router", "waf", "management"] = (
+        "management"
+        if normalized_platform in {"fmc", "fortimanager", "fortianalyzer"} or is_management
         else (
-            "firewall"
-            if is_firewall or normalized_platform in {"fortios", "ftd", "asa"}
-            else ("router" if is_router else "switch")
+            "waf"
+            if normalized_platform == "fortiweb"
+            else (
+                "firewall"
+                if is_firewall or normalized_platform in {"fortios", "ftd", "asa"}
+                else ("router" if is_router else "switch")
+            )
         )
     )
     source_role = _text(_pick(row, "role", "device_role"), limit=32)
@@ -269,7 +304,7 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
         location=_text(_pick(row, "location", "rack"), limit=256),
         tags=["netbox-import"],
         transport=TransportSpec(type="https", port=443)
-        if normalized_platform in {"fortios", "fortiweb", "ftd"}
+        if normalized_platform in {"fortios", "fortiweb", "fortimanager", "fortianalyzer", "fmc"}
         else TransportSpec(type="ssh", port=22),
         credential_profile_id=None,
         enabled=True,
@@ -282,19 +317,98 @@ def _source_id(row: dict[str, Any], fallback: str) -> str:
 
 
 def normalize_candidates(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Return device records (switches and firewalls) with enough evidence to attempt
-    strict mapping."""
+    """Return device records with enough evidence to attempt strict mapping."""
     selected: list[dict[str, Any]] = []
     for row in rows:
-        if (_switch_record(row) or _firewall_record(row) or _router_record(row)) and _text(
-            _pick(row, "name", "hostname")
-        ):
+        if (
+            _switch_record(row)
+            or _firewall_record(row)
+            or _router_record(row)
+            or _management_record(row)
+        ) and _text(_pick(row, "name", "hostname")):
             selected.append(row)
     return selected
 
 
+def _ftd_fmc_ips(rows: list[dict[str, Any]]) -> list[str]:
+    ips: list[str] = []
+    seen: set[str] = set()
+    for row in rows:
+        cf = row.get("custom_fields")
+        if not isinstance(cf, dict):
+            continue
+        raw = cf.get("ftd_fmc")
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        try:
+            ip = str(ipaddress.ip_interface(raw.strip()).ip)
+        except ValueError:
+            continue
+        if ip not in seen:
+            seen.add(ip)
+            ips.append(ip)
+    return ips
+
+
+async def _resolve_fmc_candidates(
+    session: AsyncSession,
+    actor: Any,
+    server: Any,
+    descriptors: dict[str, ExternalTool],
+    fmc_ips: list[str],
+) -> list[dict[str, Any]]:
+    ip_tool = descriptors.get("netbox_ip_full") or descriptors.get("netbox_lookup_ip")
+    if ip_tool is None or not fmc_ips:
+        return []
+    out: list[dict[str, Any]] = []
+    for fmc_ip in fmc_ips:
+        res = await invoke_tool(server, ip_tool, {"address": fmc_ip})
+        await _audit_mcp_read(session, actor, server.id, ip_tool.name, res["success"])
+        if not res.get("success"):
+            continue
+        structured = (res.get("data") or {}).get("structured")
+        if not isinstance(structured, dict):
+            continue
+        vm_name: str | None = None
+        vm_id: Any = None
+        site_name: str | None = None
+        dev = structured.get("device")
+        if isinstance(dev, dict):
+            vm_name = _text(_pick(dev, "name", "display"))
+            vm_id = dev.get("id")
+            site_name = _text(dev.get("site"))
+        ip_records = structured.get("ip_records")
+        if isinstance(ip_records, list):
+            for rec in ip_records:
+                if not isinstance(rec, dict):
+                    continue
+                assigned = rec.get("assigned_object")
+                if isinstance(assigned, dict):
+                    vm = assigned.get("virtual_machine") or assigned.get("device")
+                    if isinstance(vm, dict):
+                        vm_name = vm_name or _text(_pick(vm, "name", "display"))
+                        vm_id = vm_id or vm.get("id")
+        prefix = structured.get("prefix")
+        if not site_name and isinstance(prefix, dict):
+            site_name = _text(prefix.get("scope"))
+        hostname = vm_name or ("Cisco-FMC" if len(fmc_ips) == 1 else f"Cisco-FMC-{fmc_ip}")
+        out.append(
+            {
+                "id": f"vm-{vm_id}" if vm_id is not None else f"fmc-{fmc_ip}",
+                "name": hostname,
+                "primary_ip4": f"{fmc_ip}/32",
+                "manufacturer": "Cisco",
+                "platform": "fmc",
+                "device_type": "Cisco Secure Firewall Management Center",
+                "role": "management",
+                "site": site_name,
+            }
+        )
+    return out
+
+
 async def preview_inventory(
-    session: AsyncSession, actor, *, device_kind: Literal["switch", "firewall"] = "switch"
+    session: AsyncSession, actor, *, device_kind: Literal["switch", "firewall", "ftd"] = "switch"
 ) -> dict[str, Any]:
     """Fetch reviewed NetBox reads, classify every candidate, but change no inventory."""
     actor.require("mcp.invoke")
@@ -317,7 +431,8 @@ async def preview_inventory(
         raise ValidationFailedError(
             "The reviewed netbox_device_by_role tool is required for inventory import."
         )
-    arguments = _tool_arguments(list_tool, device_kind)
+    query_role = "firewall" if device_kind == "ftd" else device_kind
+    arguments = _tool_arguments(list_tool, query_role)
     result = await invoke_tool(server, list_tool, arguments)
     await _audit_mcp_read(session, actor, server.id, list_tool.name, result["success"])
     if not result["success"]:
@@ -331,6 +446,15 @@ async def preview_inventory(
             "NetBox returned an unrecognized device-list shape. No devices were added."
         )
     candidates = normalize_candidates(rows)
+    if device_kind == "ftd":
+        candidates = [
+            row for row in candidates if _is_ftd_candidate(row) or _management_record(row)
+        ]
+    if device_kind in ("firewall", "ftd"):
+        fmc_rows = await _resolve_fmc_candidates(
+            session, actor, server, descriptors, _ftd_fmc_ips(candidates)
+        )
+        candidates.extend(fmc_rows)
     if len(candidates) > IMPORT_MAX_CANDIDATES:
         raise ValidationFailedError(
             f"The preview has more than {IMPORT_MAX_CANDIDATES} devices; "

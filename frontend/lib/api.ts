@@ -712,7 +712,7 @@ export const api = {
       body: JSON.stringify(payload),
       idempotent: true,
     }),
-  previewNetboxImport: (device_kind: "switch" | "firewall" = "switch") =>
+  previewNetboxImport: (device_kind: "switch" | "firewall" | "ftd" = "switch") =>
     request<Task>("/api/v1/devices/netbox-import/preview", {
       method: "POST",
       body: JSON.stringify({ device_kind }),

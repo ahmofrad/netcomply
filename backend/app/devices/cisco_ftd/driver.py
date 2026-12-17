@@ -4,20 +4,15 @@ DEVICE_DRIVERS.md §25c. Reads facts and physical interfaces from a Firewall
 Management Center (FMC), and applies interface writes through FMC followed by
 a deployment request and task poll.
 
-The device row holds the FTD's hostname and management IP. The FMC base URL
-is a deployment setting (`NETCOMPLY_FTD_FMC_URL`); the credential profile
-holds an FMC API user. The driver finds the managed device record in FMC by
-hostname or management IP.
-
-Docs used for response shapes: Cisco FMC REST API Quick Start Guide
-(devicerecords, physicalinterfaces, deploymentrequests, job/taskstatuses) and
-the token authentication guide. Not yet validated against a live FMC/FTD.
+The device row holds the FTD's hostname and management IP. When connected over
+FMC REST (`transport="https"`), the FMC base URL comes from `base_url` or
+`NETCOMPLY_FTD_FMC_URL` and the credential profile holds an FMC API user.
+Direct on-box management on FTDs uses SSH (`FtdSshDriver`, port 22).
 """
 
 from __future__ import annotations
 
 import asyncio
-import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -25,20 +20,14 @@ import httpx
 
 from app.core.config import get_settings
 from app.core.errors import (
-    AuthenticationFailedError,
-    CommandTimeoutError,
-    DeviceUnreachableError,
     ErrorCode,
     NetcomplyError,
     ParsingFailedError,
     ValidationFailedError,
 )
-from app.core.security import redact_text
 from app.devices.base.driver import ConnectionTarget
 from app.devices.base.models import DeviceFacts, HostKeyInfo, InterfaceState
-
-_AUTH_PATH = "/api/fmc_platform/v1/auth/generatetoken"
-_REFRESH_PATH = "/api/fmc_platform/v1/auth/refreshtoken"
+from app.integrations.cisco_fmc import FmcRestClient
 
 _DEPLOY_OK = frozenset({"COMPLETED", "SUCCESS", "SUCCEEDED", "DEPLOYED"})
 _DEPLOY_FAIL = frozenset({"FAILED", "FAILURE", "ABORTED", "CANCELLED", "COMPLETED_WITH_ERRORS"})
@@ -70,16 +59,11 @@ class FtdFmcDriver:
         base_url: str | None = None,
         sleep: Callable[[float], Awaitable[None]] | None = None,
     ) -> None:
-        self._client: httpx.AsyncClient | None = None
+        self._client: FmcRestClient | None = None
         self._transport = transport
         self._base_url_override = base_url
         self._sleep = sleep or asyncio.sleep
         self._target: ConnectionTarget | None = None
-        self._username: str = ""
-        self._password: str = ""
-        self._access_token: str = ""
-        self._refresh_token: str = ""
-        self._domain = ""
         self._device_id = ""
         self._device_record: dict[str, Any] = {}
 
@@ -99,20 +83,17 @@ class FtdFmcDriver:
         if not base.lower().startswith("https://"):
             raise ValidationFailedError("NETCOMPLY_FTD_FMC_URL must use https://.")
         self._target = target
-        self._username = getattr(secret, "username", "") or ""
-        self._password = secret.password or ""
-        if not self._username:
-            raise AuthenticationFailedError(
-                "An FMC API user name is required in the credential profile."
-            )
-        self._client = httpx.AsyncClient(
-            base_url=base.rstrip("/"),
-            verify=settings.ftd_fmc_verify_tls,
+        username = getattr(secret, "username", "") or ""
+        password = secret.password or ""
+        self._client = FmcRestClient(
+            base_url=base,
+            verify_tls=settings.ftd_fmc_verify_tls,
             timeout=float(settings.ftd_fmc_timeout_seconds),
             transport=self._transport,
+            sleep=self._sleep,
         )
+        await self._client.open(username, password)
         try:
-            await self._authenticate()
             await self._resolve_device()
         except Exception:
             await self.close()
@@ -120,126 +101,12 @@ class FtdFmcDriver:
 
     async def close(self) -> None:
         if self._client is not None:
-            await self._client.aclose()
+            await self._client.close()
             self._client = None
 
     async def get_host_key(self) -> HostKeyInfo | None:
         """FMC TLS is verified by the HTTP client, not pinned per device."""
         return None
-
-    # --------------------------------------------------------------- auth
-
-    async def _authenticate(self) -> None:
-        assert self._client is not None
-        response = await self._send("POST", _AUTH_PATH, auth=(self._username, self._password))
-        if response.status_code in (401, 403):
-            raise AuthenticationFailedError(
-                "Authentication failed for the FMC API. Check the credential profile and "
-                "FMC user permissions."
-            )
-        if response.status_code >= 400:
-            self._raise_for_status(response, "FMC token request")
-        self._take_tokens(response)
-
-    def _take_tokens(self, response: httpx.Response) -> None:
-        assert self._client is not None
-        access = response.headers.get("X-auth-access-token")
-        refresh = response.headers.get("X-auth-refresh-token")
-        domain = response.headers.get("DOMAIN_UUID")
-        if not access or not refresh or not domain:
-            raise ParsingFailedError(
-                "FMC token response did not include the expected token headers."
-            )
-        self._access_token = access
-        self._refresh_token = refresh
-        self._domain = domain
-        self._client.headers["X-auth-access-token"] = access
-
-    async def _refresh_or_login(self) -> None:
-        assert self._client is not None
-        response = await self._send(
-            "POST",
-            _REFRESH_PATH,
-            headers={
-                "X-auth-access-token": self._access_token,
-                "X-auth-refresh-token": self._refresh_token,
-            },
-        )
-        if response.status_code == 204 or (
-            200 <= response.status_code < 300 and response.headers.get("X-auth-access-token")
-        ):
-            try:
-                self._take_tokens(response)
-                return
-            except ParsingFailedError:
-                pass
-        # Refresh tokens expire after a few uses; fall back to a full login.
-        await self._authenticate()
-
-    # ----------------------------------------------------------- transport
-
-    async def _send(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
-        assert self._client is not None
-        try:
-            return await self._client.request(method, path, **kwargs)
-        except httpx.TimeoutException as exc:
-            raise CommandTimeoutError(f"The FMC request timed out ({method} {path}).") from exc
-        except httpx.HTTPError as exc:
-            raise DeviceUnreachableError("The FMC server could not be reached.") from exc
-
-    async def _api(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
-        response = await self._send(method, path, **kwargs)
-        if response.status_code == 401:
-            await self._refresh_or_login()
-            response = await self._send(method, path, **kwargs)
-        return response
-
-    @staticmethod
-    def _error_text(response: httpx.Response) -> str:
-        try:
-            payload = response.json()
-        except ValueError:
-            return "no details"
-        if isinstance(payload, dict):
-            error = payload.get("error")
-            if isinstance(error, dict):
-                messages = error.get("messages")
-                if isinstance(messages, list) and messages:
-                    first = messages[0]
-                    if isinstance(first, dict) and first.get("description"):
-                        return str(first["description"])
-                if error.get("message"):
-                    return str(error["message"])
-        return "no details"
-
-    def _raise_for_status(self, response: httpx.Response, action: str) -> None:
-        message = redact_text(self._error_text(response))[:300]
-        raise NetcomplyError(
-            f"{action} was rejected by FMC (HTTP {response.status_code}): {message}",
-            code=ErrorCode.COMMAND_REJECTED,
-            http_status=502,
-        )
-
-    async def _request_data(
-        self,
-        method: str,
-        path: str,
-        *,
-        json: dict[str, Any] | None = None,
-        params: dict[str, Any] | None = None,
-    ) -> Any:
-        response = await self._api(method, path, json=json, params=params)
-        if response.status_code >= 400:
-            self._raise_for_status(response, "The FMC API request")
-        if response.status_code == 204 or not response.content:
-            return {}
-        try:
-            return response.json()
-        except ValueError as exc:
-            raise ParsingFailedError("FMC returned a non-JSON response.") from exc
-
-    def _config_path(self, suffix: str) -> str:
-        return f"/api/fmc_config/v1/domain/{self._domain}{suffix}"
 
     # ------------------------------------------------------------- devices
 
@@ -257,10 +124,11 @@ class FtdFmcDriver:
 
     async def _resolve_device(self) -> None:
         assert self._target is not None
-        base = self._config_path("/devices/devicerecords")
+        assert self._client is not None
+        base = self._client.config_path("/devices/devicerecords")
         for key in ("hostName", "name"):
             try:
-                data = await self._request_data(
+                data = await self._client.request_data(
                     "GET",
                     base,
                     params={
@@ -289,7 +157,7 @@ class FtdFmcDriver:
         # Fallback: scan all device records for a host name or management IP match.
         offset = 0
         while offset < 5000:
-            data = await self._request_data(
+            data = await self._client.request_data(
                 "GET",
                 base,
                 params={"expanded": "true", "limit": 1000, "offset": offset},
@@ -338,11 +206,14 @@ class FtdFmcDriver:
         )
 
     async def _raw_interfaces(self) -> list[dict[str, Any]]:
-        path = self._config_path(f"/devices/devicerecords/{self._device_id}/physicalinterfaces")
+        assert self._client is not None
+        path = self._client.config_path(
+            f"/devices/devicerecords/{self._device_id}/physicalinterfaces"
+        )
         rows: list[dict[str, Any]] = []
         offset = 0
         for _ in range(20):
-            data = await self._request_data(
+            data = await self._client.request_data(
                 "GET",
                 path,
                 params={"expanded": "true", "limit": 1000, "offset": offset},
@@ -428,6 +299,7 @@ class FtdFmcDriver:
         await self._set_interface_fields(name, {"description": description})
 
     async def _set_interface_fields(self, name: str, fields: dict[str, Any]) -> None:
+        assert self._client is not None
         raw = await self._find_raw_interface(name)
         if raw is None:
             raise NetcomplyError(
@@ -440,22 +312,23 @@ class FtdFmcDriver:
             raise ParsingFailedError("FMC interface record has no id.")
         body = {key: value for key, value in raw.items() if key not in {"links", "metadata"}}
         body.update(fields)
-        response = await self._api(
+        response = await self._client.api(
             "PUT",
-            self._config_path(
+            self._client.config_path(
                 f"/devices/devicerecords/{self._device_id}/physicalinterfaces/{interface_id}"
             ),
             json=body,
         )
         if response.status_code >= 400:
-            self._raise_for_status(response, "The FMC interface update")
+            self._client.raise_for_status(response, "The FMC interface update")
         await self._deploy()
 
     async def _deploy(self) -> None:
+        assert self._client is not None
         settings = get_settings()
-        data = await self._request_data(
+        data = await self._client.request_data(
             "GET",
-            self._config_path("/deployment/deployabledevices"),
+            self._client.config_path("/deployment/deployabledevices"),
             params={"expanded": "true", "limit": 1000},
         )
         items = data.get("items") if isinstance(data, dict) else None
@@ -485,13 +358,13 @@ class FtdFmcDriver:
             "ignoreWarning": False,
             "deploymentNote": "Netcomply interface change",
         }
-        response = await self._api(
+        response = await self._client.api(
             "POST",
-            self._config_path("/deployment/deploymentrequests"),
+            self._client.config_path("/deployment/deploymentrequests"),
             json=payload,
         )
         if response.status_code >= 400:
-            self._raise_for_status(response, "The FMC deployment request")
+            self._client.raise_for_status(response, "The FMC deployment request")
         try:
             body = response.json()
         except ValueError as exc:
@@ -501,29 +374,13 @@ class FtdFmcDriver:
         task_id = task.get("id") if isinstance(task, dict) else None
         if not task_id:
             raise ParsingFailedError("FMC deployment response did not include a task id.")
-        timeout = float(settings.ftd_fmc_deploy_timeout_seconds)
-        poll = max(1.0, float(settings.ftd_fmc_deploy_poll_seconds))
-        deadline = time.monotonic() + timeout
-        while True:
-            status_data = await self._request_data(
-                "GET",
-                self._config_path(f"/job/taskstatuses/{task_id}"),
-            )
-            state = str(status_data.get("status") or status_data.get("taskStatus") or "").upper()
-            if state in _DEPLOY_OK:
-                return
-            if state in _DEPLOY_FAIL:
-                message = redact_text(str(status_data.get("message") or state))[:300]
-                raise NetcomplyError(
-                    f"FMC deployment failed: {message}",
-                    code=ErrorCode.COMMAND_REJECTED,
-                    http_status=502,
-                )
-            if time.monotonic() >= deadline:
-                raise CommandTimeoutError(
-                    f"FMC deployment task {task_id} did not finish within {int(timeout)} seconds."
-                )
-            await self._sleep(poll)
+        await self._client.poll_task(
+            str(task_id),
+            timeout_seconds=float(settings.ftd_fmc_deploy_timeout_seconds),
+            poll_seconds=float(settings.ftd_fmc_deploy_poll_seconds),
+            ok_states=_DEPLOY_OK,
+            fail_states=_DEPLOY_FAIL,
+        )
 
     @staticmethod
     def _filter(interfaces: list[InterfaceState], filters: dict[str, Any]) -> list[InterfaceState]:

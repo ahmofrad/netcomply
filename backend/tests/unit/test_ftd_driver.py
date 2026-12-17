@@ -464,12 +464,106 @@ async def test_ftd_rejects_device_missing_from_fmc_and_ambiguous_records():
     assert exc.value.code == ErrorCode.PARSING_FAILED
 
 
-def test_ftd_driver_registered_for_https_only():
+def test_ftd_and_fmc_drivers_registered():
     from app.devices import registry
+    from app.devices.cisco_fmc.driver import FmcDriver
+    from app.devices.cisco_ftd.ssh_driver import FtdSshDriver
 
-    device = SimpleNamespace(vendor="cisco", platform="ftd", transport_type="https")
-    assert isinstance(registry.create(device), FtdFmcDriver)
-    ssh_device = SimpleNamespace(vendor="cisco", platform="ftd", transport_type="ssh")
-    with pytest.raises(NetcomplyError) as exc:
-        registry.create(ssh_device)
-    assert exc.value.code == ErrorCode.UNSUPPORTED_CAPABILITY
+    ftd_https = SimpleNamespace(vendor="cisco", platform="ftd", transport_type="https")
+    assert isinstance(registry.create(ftd_https), FtdFmcDriver)
+    ftd_ssh = SimpleNamespace(vendor="cisco", platform="ftd", transport_type="ssh")
+    assert isinstance(registry.create(ftd_ssh), FtdSshDriver)
+    fmc_https = SimpleNamespace(vendor="cisco", platform="fmc", transport_type="https")
+    assert isinstance(registry.create(fmc_https), FmcDriver)
+
+
+async def test_ftd_ssh_driver_reads_facts_interfaces_and_show():
+    from unittest.mock import AsyncMock
+
+    from app.devices.cisco_ftd.ssh_driver import FtdSshDriver
+
+    conn = SimpleNamespace()
+    async def _send(cmd: str):
+        if cmd == "show version":
+            return SimpleNamespace(
+                failed=False,
+                result=(
+                    "Cisco Firepower Threat Defense for 3100 Series, Version 7.6.6\n"
+                    "Model: Cisco Secure Firewall 3110 Threat Defense\n"
+                    "Serial Number: FJC291313BA\n"
+                    "Host: Afra-FTD-01\n"
+                ),
+            )
+        if cmd == "show interface ip brief":
+            return SimpleNamespace(
+                failed=False,
+                result=(
+                    "Interface IP-Address OK? Method Status Protocol\n"
+                    "Ethernet1/1 192.168.19.2 YES manual up up\n"
+                    "Ethernet1/2 unassigned YES unset administratively down down\n"
+                ),
+            )
+        return SimpleNamespace(failed=False, result="show network ok")
+
+    conn.send_command = AsyncMock(side_effect=_send)
+    driver = FtdSshDriver(conn=conn)
+    await driver.open(
+        ConnectionTarget(
+            host="192.168.19.2", port=22, platform="ftd", device_id="dev-1", hostname="Afra-FTD-01"
+        ),
+        _secret(),
+    )
+    facts = await driver.get_facts()
+    assert facts.platform == "ftd"
+    assert facts.model == "Cisco Secure Firewall 3110 Threat Defense"
+    assert facts.serial_number == "FJC291313BA"
+    assert facts.os_version == "7.6.6"
+    ifaces = await driver.list_interfaces()
+    assert [i.name for i in ifaces] == ["Ethernet1/1", "Ethernet1/2"]
+    assert ifaces[0].admin_status == "up"
+    assert ifaces[1].admin_status == "down"
+    assert await driver.run_show("show network") == "show network ok"
+
+
+async def test_fmc_driver_reads_facts_and_managed_devices():
+    from app.devices.cisco_fmc.driver import FmcDriver
+
+    fmc = FakeFmc()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/fmc_platform/v1/info/serverversion":
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {
+                            "serverVersion": "7.6.6 (build 90)",
+                            "platform": "Cisco Secure Firewall Management Center VM",
+                            "hostName": "Cisco-FMC",
+                        }
+                    ]
+                },
+            )
+        return fmc.transport().handle_request(request)
+
+    driver = FmcDriver(
+        transport=httpx.MockTransport(handler),
+        base_url="https://192.168.16.143:443",
+    )
+    await driver.open(
+        ConnectionTarget(
+            host="192.168.16.143",
+            port=443,
+            platform="fmc",
+            device_id="fmc-1",
+            hostname="Cisco-FMC",
+        ),
+        _secret(),
+    )
+    facts = await driver.get_facts()
+    assert facts.platform == "fmc"
+    assert facts.hostname == "Cisco-FMC"
+    assert facts.os_version == "7.6.6 (build 90)"
+    managed = await driver.list_managed_devices()
+    assert len(managed) == 1
+    assert managed[0]["hostname"] == "HQ-FTD-01"

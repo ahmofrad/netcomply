@@ -37,7 +37,7 @@ async def _wait(client, task_id):
     raise AssertionError(task)
 
 
-async def _netbox(client, monkeypatch, rows):
+async def _netbox(client, monkeypatch, rows, *, extra_tools=()):
     response = await client.post(
         "/api/v1/mcp-servers",
         json={
@@ -45,7 +45,7 @@ async def _netbox(client, monkeypatch, rows):
             "url": "https://netbox.invalid/mcp",
             "enabled": True,
             "verify_tls": True,
-            "allowed_tools": ["netbox_device_by_role", "netbox_device_full"],
+            "allowed_tools": ["netbox_device_by_role", "netbox_device_full", *extra_tools],
         },
     )
     assert response.status_code in {201, 422}, response.text
@@ -53,6 +53,12 @@ async def _netbox(client, monkeypatch, rows):
         server = (
             await session.execute(select(McpServer).where(McpServer.name == "netbox"))
         ).scalar_one()
+        if extra_tools:
+            server.allowed_tools_json = [
+                "netbox_device_by_role",
+                "netbox_device_full",
+                *extra_tools,
+            ]
         everyone = (
             await session.execute(select(McpGroup).where(McpGroup.name == "everyone"))
         ).scalar_one()
@@ -121,7 +127,7 @@ async def test_chat_preview_confirm_imports_without_credentials_or_device_access
     )
     assert created.status_code == 201, created.text
     task = await _wait(client, created.json()["task"]["id"])
-    assert task["status"] == "SUCCESS", task
+    assert task["status"] == "SUCCESS", (task.get("error_code"), task.get("error_message"))
     results = (await client.get(f"/api/v1/tasks/{task['id']}/results")).json()["items"]
     preview = results[0]["data"]
     assert preview["new_count"] == 2
@@ -190,7 +196,7 @@ async def test_firewall_only_preview_reads_firewall_role_and_imports_ftd(client,
     )
     assert queued.status_code == 202, queued.text
     task = await _wait(client, queued.json()["id"])
-    assert task["status"] == "SUCCESS", task
+    assert task["status"] == "SUCCESS", (task.get("error_code"), task.get("error_message"))
     preview = (await client.get(f"/api/v1/tasks/{task['id']}/results")).json()["items"][0]["data"]
     assert calls == [("netbox_device_by_role", {"role": "firewall"})]
     assert preview["device_kind"] == "firewall"
@@ -212,8 +218,94 @@ async def test_firewall_only_preview_reads_firewall_role_and_imports_ftd(client,
     assert device["vendor"] == "cisco"
     assert device["platform"] == "ftd"
     assert device["device_type"] == "firewall"
-    assert device["transport"] == {"type": "https", "port": 443}
+    assert device["transport"] == {"type": "ssh", "port": 22}
     assert device["credential_profile_id"] is None
+
+
+async def test_ftd_kind_preview_imports_ftds_ssh_and_fmc_https(client, monkeypatch):
+    rows = [
+        {
+            "id": 10686,
+            "name": "Afra-FTD-01",
+            "primary_ip4": {"address": "192.168.19.2/32"},
+            "device_type": {
+                "model": "Cisco Secure Firewall 3110 Threat Defense",
+                "display": "Cisco Secure Firewall 3110 Threat Defense",
+                "manufacturer": {"name": "Cisco"},
+            },
+            "platform": None,
+            "role": {"slug": "firewall", "name": "Firewall"},
+            "site": {"name": "Afranet"},
+            "custom_fields": {"ftd_fmc": "192.168.16.143"},
+        },
+        {
+            "id": 10687,
+            "name": "Branch-FGT-01",
+            "primary_ip4": {"address": "192.168.50.1/32"},
+            "device_type": {"model": "FortiGate 60F", "manufacturer": {"name": "Fortinet"}},
+            "platform": None,
+            "role": {"slug": "firewall", "name": "Firewall"},
+            "site": {"name": "Branch"},
+        },
+    ]
+    await _netbox(client, monkeypatch, rows, extra_tools=("netbox_ip_full",))
+    tools = [
+        _tool("netbox_device_by_role", "a" * 64, {"role": {"type": "string"}}, ["role"]),
+        _tool("netbox_device_full", "b" * 64, {"identifier": {"type": "string"}}, ["identifier"]),
+        _tool("netbox_ip_full", "c" * 64, {"address": {"type": "string"}}, ["address"]),
+    ]
+    monkeypatch.setattr(
+        "app.integrations.mcp_service.discover_tools", AsyncMock(return_value=tools)
+    )
+
+    async def invoke(server, tool, arguments):
+        if tool.name == "netbox_device_by_role":
+            return {"success": True, "data": {"structured": {"devices": rows}}}
+        if tool.name == "netbox_ip_full":
+            return {
+                "success": True,
+                "data": {
+                    "structured": {
+                        "ip_records": [
+                            {
+                                "address": "192.168.16.143/32",
+                                "assigned_object": {
+                                    "virtual_machine": {"id": 354, "name": "Cisco-FMC"}
+                                },
+                            }
+                        ],
+                        "prefix": {"scope": {"name": "Afranet"}},
+                    }
+                },
+            }
+        return {"success": True, "data": {"structured": {}}}
+
+    monkeypatch.setattr("app.inventory.netbox_import.invoke_tool", invoke)
+
+    queued = await client.post(
+        "/api/v1/devices/netbox-import/preview", json={"device_kind": "ftd"}
+    )
+    assert queued.status_code == 202, queued.text
+    task = await _wait(client, queued.json()["id"])
+    assert task["status"] == "SUCCESS", (task.get("error_code"), task.get("error_message"))
+    preview = (await client.get(f"/api/v1/tasks/{task['id']}/results")).json()["items"][0]["data"]
+    assert [c["hostname"] for c in preview["candidates"]] == ["Afra-FTD-01", "Cisco-FMC"]
+
+    confirmed = await client.post(
+        "/api/v1/devices/netbox-import/confirm", json={"preview_id": preview["preview_id"]}
+    )
+    confirm_task = await _wait(client, confirmed.json()["id"])
+    assert confirm_task["status"] == "SUCCESS", confirm_task
+
+    ftd = (await client.get("/api/v1/devices?search=Afra-FTD-01")).json()["items"][0]
+    assert ftd["platform"] == "ftd"
+    assert ftd["transport"] == {"type": "ssh", "port": 22}
+
+    fmc = (await client.get("/api/v1/devices?search=Cisco-FMC")).json()["items"][0]
+    assert fmc["platform"] == "fmc"
+    assert fmc["device_type"] == "management"
+    assert fmc["transport"] == {"type": "https", "port": 443}
+    assert fmc["site"]["name"] == "Afranet"
 
 
 async def test_preview_accepts_100_candidates_and_rejects_101(client, monkeypatch):
@@ -231,7 +323,7 @@ async def test_preview_accepts_100_candidates_and_rejects_101(client, monkeypatc
     await _netbox(client, monkeypatch, allowed)
     queued = await client.post("/api/v1/devices/netbox-import/preview")
     task = await _wait(client, queued.json()["id"])
-    assert task["status"] == "SUCCESS", task
+    assert task["status"] == "SUCCESS", (task.get("error_code"), task.get("error_message"))
     preview = (await client.get(f"/api/v1/tasks/{task['id']}/results")).json()["items"][0]["data"]
     assert preview["new_count"] == 100
 

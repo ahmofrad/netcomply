@@ -250,7 +250,7 @@ class TaskService:
                     code=ErrorCode.PERMISSION_DENIED,
                     http_status=403,
                 )
-            device_kind: Literal["switch", "firewall"] = "switch"
+            device_kind: Literal["switch", "firewall", "ftd"] = "switch"
             preview_id: uuid.UUID | None = None
             if import_request is False:
                 from app.inventory.netbox_import_tasks import latest_preview_id
@@ -268,7 +268,7 @@ class TaskService:
                         "No current NetBox import preview was found. "
                         "Ask to import devices from NetBox first."
                     )
-            elif import_request in ("switch", "firewall"):
+            elif import_request in ("switch", "firewall", "ftd"):
                 device_kind = import_request
             from app.inventory.netbox_import_tasks import create_netbox_import_task
 

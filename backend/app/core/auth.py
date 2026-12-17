@@ -138,6 +138,7 @@ ALL_PERMISSIONS = [
     "fortimanager.install.preview",
     "fortianalyzer.device.list",
     "fortianalyzer.logs.search",
+    "fmc.device.list",
     "waf.virtual_server.list",
     "waf.server_pool.list",
     "waf.policy.list",
