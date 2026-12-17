@@ -567,3 +567,30 @@ async def test_fmc_driver_reads_facts_and_managed_devices():
     managed = await driver.list_managed_devices()
     assert len(managed) == 1
     assert managed[0]["hostname"] == "HQ-FTD-01"
+
+
+async def test_fmc_tls_verification_error_surfaces_clearly():
+    from app.devices.cisco_fmc.driver import FmcDriver
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError(
+            "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate"
+        )
+
+    driver = FmcDriver(
+        transport=httpx.MockTransport(handler),
+        base_url="https://192.168.16.143:443",
+    )
+    with pytest.raises(NetcomplyError) as exc:
+        await driver.open(
+            ConnectionTarget(
+                host="192.168.16.143",
+                port=443,
+                platform="fmc",
+                device_id="fmc-1",
+                hostname="Cisco-FMC",
+            ),
+            _secret(),
+        )
+    assert exc.value.code == ErrorCode.DEVICE_UNREACHABLE
+    assert "TLS certificate verification failed" in exc.value.message

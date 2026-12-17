@@ -107,11 +107,13 @@ class Settings(BaseSettings):
     # the database this often.
     notification_stream_poll_seconds: int = 2
 
-    # Cisco Secure Firewall Threat Defense managed by a Firewall Management
-    # Center (FMC) REST API. Empty URL = FTD driver disabled. Credentials come
-    # from the device credential profile (FMC API user).
+    # Cisco Secure Firewall Threat Defense / Management Center (FMC) REST API.
+    # verify_tls stays False by default for self-signed TOFU labs (SHA-256 cert
+    # fingerprint is pinned via DeviceHostKey on FMC devices); set True or
+    # supply ftd_fmc_ca_bundle to enforce PKI verification.
     ftd_fmc_url: str = ""
-    ftd_fmc_verify_tls: bool = True
+    ftd_fmc_verify_tls: bool = False
+    ftd_fmc_ca_bundle: str = ""
     ftd_fmc_timeout_seconds: int = 30
     ftd_fmc_deploy_timeout_seconds: int = 1200
     ftd_fmc_deploy_poll_seconds: int = 10

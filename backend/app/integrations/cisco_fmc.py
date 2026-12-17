@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import ssl
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -30,7 +31,7 @@ class FmcRestClient:
         self,
         *,
         base_url: str,
-        verify_tls: bool = True,
+        verify_tls: bool | str = False,
         timeout: float = 30.0,
         transport: httpx.AsyncBaseTransport | None = None,
         sleep: Callable[[float], Awaitable[None]] | None = None,
@@ -125,6 +126,13 @@ class FmcRestClient:
         except httpx.TimeoutException as exc:
             raise CommandTimeoutError(f"The FMC request timed out ({method} {path}).") from exc
         except httpx.HTTPError as exc:
+            cause = exc.__cause__ or exc.__context__
+            if isinstance(cause, ssl.SSLError) or "certificate verify failed" in str(exc).lower():
+                raise DeviceUnreachableError(
+                    "FMC TLS certificate verification failed. Supply a trusted CA bundle "
+                    "(NETCOMPLY_FTD_FMC_CA_BUNDLE) or use TOFU mode "
+                    "(NETCOMPLY_FTD_FMC_VERIFY_TLS=false)."
+                ) from exc
             raise DeviceUnreachableError("The FMC server could not be reached.") from exc
 
     async def api(self, method: str, path: str, **kwargs: Any) -> httpx.Response:

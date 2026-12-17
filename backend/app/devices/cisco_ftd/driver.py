@@ -87,7 +87,7 @@ class FtdFmcDriver:
         password = secret.password or ""
         self._client = FmcRestClient(
             base_url=base,
-            verify_tls=settings.ftd_fmc_verify_tls,
+            verify_tls=settings.ftd_fmc_ca_bundle or settings.ftd_fmc_verify_tls,
             timeout=float(settings.ftd_fmc_timeout_seconds),
             transport=self._transport,
             sleep=self._sleep,
