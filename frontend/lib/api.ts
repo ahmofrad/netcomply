@@ -558,7 +558,7 @@ export interface DeviceCreatePayload {
   management_ip: string;
   vendor: "cisco" | "fortinet" | "hpe" | "fake";
   platform: string;
-  device_type: "switch" | "firewall" | "router" | "waf" | "management" | "server";
+  device_type: "switch" | "firewall" | "router" | "waf" | "management" | "server" | "storage";
   role: string | null;
   vdom?: string | null;
   /** Site reference resolved server-side; create=true provisions inline. */
@@ -713,7 +713,7 @@ export const api = {
       idempotent: true,
     }),
   previewNetboxImport: (
-    device_kind: "switch" | "firewall" | "ftd" | "server" = "switch"
+    device_kind: "switch" | "firewall" | "ftd" | "server" | "storage" = "switch"
   ) =>
     request<Task>("/api/v1/devices/netbox-import/preview", {
       method: "POST",

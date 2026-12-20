@@ -571,6 +571,7 @@ register(
                 "ftd",
                 "fmc",
                 "ilo",
+                "msa",
             }
         ),
     )
@@ -1675,6 +1676,43 @@ register(
         supported_platforms=frozenset({"ilo"}),
     )
 )
+
+# HPE MSA storage monitoring over the HTTPS XML API (read-only).
+_STORAGE_READ_SPECS: list[tuple[str, str]] = [
+    (
+        "storage.get_health",
+        "Storage array health: system health and reason, controllers, enclosures, "
+        "pool usage, and disk/volume health summaries.",
+    ),
+    (
+        "storage.list_pools",
+        "Storage pools with capacity, health, status, and disk/volume counts.",
+    ),
+    (
+        "storage.list_volumes",
+        "Storage volumes with pool, size, health, and status.",
+    ),
+    (
+        "storage.list_disks",
+        "Storage disks with enclosure/slot, model, serial, size, usage, health, and status.",
+    ),
+]
+
+for _name, _desc in _STORAGE_READ_SPECS:
+    register(
+        Capability(
+            name=_name,
+            version="1.0",
+            description=_desc,
+            operation_type="observe",
+            access="read",
+            risk=RiskLevel.LOW,
+            permission=_name,
+            parameters_model=NoParams,
+            approval_required=False,
+            supported_platforms=frozenset({"msa"}),
+        )
+    )
 
 register(
     Capability(

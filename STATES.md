@@ -78,7 +78,7 @@ and normalizes spelling ("Wireless Controller" → `wireless_controller`).
 | `firewall` | Security device (FortiGate family). |
 | `wireless_controller` | WLC / wireless management. |
 | `load_balancer` | Traffic distribution appliances. |
-| `storage` | SAN/NAS switches and storage networking. |
+| `storage` | Storage arrays and storage networking (for example HPE MSA 2040/2050/2060, read-only monitoring). |
 | `server` | Physical servers with a management controller (for example HPE ProLiant iLO). |
 | `out_of_band` | OOB management devices. |
 

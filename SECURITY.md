@@ -912,6 +912,19 @@ power writes (`server.power_on`, `server.power_off`) require explicit approval,
 block protected devices at plan and execution pre-check, use graceful shutdown,
 and verify the resulting power state by polling. Restart is not supported.
 
+HPE MSA storage arrays are managed read-only through the MSA HTTPS XML API on
+port 443 (`/api/login` then a fixed allow-list of `/api/show/...` commands).
+The credential profile should hold a dedicated `monitor`-role user with API
+access, never the default `manage` account. Login tries HTTP Basic over HTTPS,
+then the SHA-256 login path, then the legacy MD5 path for old MSA 2040
+firmware; plain HTTP is never used. TLS verification is off by default for
+self-signed TOFU labs (`NETCOMPLY_MSA_VERIFY_TLS=false`) with the peer X.509
+SHA-256 fingerprint pinned through the normal device host-key policy; set
+`NETCOMPLY_MSA_VERIFY_TLS=true` or `NETCOMPLY_MSA_CA_BUNDLE` for PKI
+verification. The password, login hash, and session key are never logged; the
+session key stays in memory only and is closed best effort. No storage write
+capability exists in this release.
+
 The notification stream (`GET /api/v1/notifications/stream`) uses the same
 login as other endpoints. EventSource cannot send headers, so it passes the
 token as the `token` query parameter; it returns only notifications visible

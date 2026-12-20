@@ -119,12 +119,14 @@ def test_firewall_and_server_roles_are_candidates_but_unknown_role_is_not():
         {"name": "HQ-FTD-01", "role": {"slug": "firewall"}},
         {"name": "HQ-FW-01", "role": "firewall"},
         {"name": "HQ-SRV-01", "role": {"slug": "server"}},
+        {"name": "HQ-SAN-01", "role": {"slug": "storage"}},
         {"name": "HQ-OTHER-01", "role": {"slug": "printer"}},
     ]
     assert [r["name"] for r in normalize_candidates(rows)] == [
         "HQ-FTD-01",
         "HQ-FW-01",
         "HQ-SRV-01",
+        "HQ-SAN-01",
     ]
 
 
@@ -283,12 +285,74 @@ def test_non_hpe_server_is_unsupported():
         )
 
 
-def test_intent_params_accept_switch_firewall_ftd_or_server_only():
+def test_hpe_msa_array_maps_to_storage_and_https():
+    payload = _mapping(
+        {
+            "id": 55,
+            "name": "SAN-HQ-01",
+            "primary_ip4": {"address": "10.40.0.10/24"},
+            "device_type": {
+                "model": "HPE MSA 2050 SAN",
+                "manufacturer": {"name": "HPE"},
+            },
+            "platform": None,
+            "role": {"slug": "storage", "name": "Storage"},
+            "site": {"name": "HQ"},
+        }
+    )
+    assert payload.vendor == "hpe"
+    assert payload.platform == "msa"
+    assert payload.device_type == "storage"
+    assert payload.role == "storage"
+    assert payload.transport.model_dump() == {"type": "https", "port": 443}
+    assert payload.credential_profile_id is None
+
+
+@pytest.mark.parametrize(
+    "model,message",
+    [
+        ("HPE MSA D2700", "expansion enclosures"),
+        ("HP MSA D3610", "expansion enclosures"),
+        ("HPE MSA 2062", "Only HPE MSA 2040, 2050, and 2060"),
+    ],
+)
+def test_msa_enclosures_and_other_generations_are_rejected(model, message):
+    with pytest.raises(ValueError, match=message):
+        _mapping(
+            {
+                "name": "SAN-UNSUPPORTED",
+                "primary_ip4": {"address": "10.40.0.11/24"},
+                "device_type": {
+                    "model": model,
+                    "manufacturer": {"name": "HPE"},
+                },
+                "role": {"slug": "storage", "name": "Storage"},
+            }
+        )
+
+
+def test_non_hpe_storage_is_unsupported():
+    with pytest.raises(ValueError, match="Only supported"):
+        _mapping(
+            {
+                "name": "SAN-DELL-01",
+                "primary_ip4": {"address": "10.40.0.12/24"},
+                "device_type": {
+                    "model": "PowerVault ME5",
+                    "manufacturer": {"name": "Dell"},
+                },
+                "role": {"slug": "storage", "name": "Storage"},
+            }
+        )
+
+
+def test_intent_params_accept_switch_firewall_ftd_server_or_storage_only():
     assert NetboxImportParams.model_validate({}).device_kind == "switch"
     assert NetboxImportParams.model_validate({"device_kind": "switch"}).device_kind == "switch"
     assert NetboxImportParams.model_validate({"device_kind": "firewall"}).device_kind == "firewall"
     assert NetboxImportParams.model_validate({"device_kind": "ftd"}).device_kind == "ftd"
     assert NetboxImportParams.model_validate({"device_kind": "server"}).device_kind == "server"
+    assert NetboxImportParams.model_validate({"device_kind": "storage"}).device_kind == "storage"
     with pytest.raises(ValidationError):
         NetboxImportParams.model_validate({"device_kind": "router"})
 
@@ -305,6 +369,8 @@ def test_intent_params_accept_switch_firewall_ftd_or_server_only():
         ("Import 4 FTDs and 1 FMC from NetBox", "ftd"),
         ("Import servers from NetBox", "server"),
         ("Add NetBox ProLiant servers to devices", "server"),
+        ("Import storage from NetBox", "storage"),
+        ("Add NetBox MSA arrays to devices", "storage"),
         ("Confirm NetBox import", False),
         ("List devices from NetBox", None),
         ("Import switches from another CMDB", None),

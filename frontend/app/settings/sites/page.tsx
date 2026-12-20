@@ -27,7 +27,7 @@ const ROLE_META: { value: string; label: string; hint: string }[] = [
     hint: "WLC / wireless management",
   },
   { value: "load_balancer", label: "Load Balancer", hint: "Traffic distribution" },
-  { value: "storage", label: "Storage", hint: "SAN/NAS networking" },
+  { value: "storage", label: "Storage", hint: "Storage arrays (for example HPE MSA)" },
   { value: "server", label: "Server", hint: "Servers with a management controller" },
   { value: "out_of_band", label: "Out-of-Band", hint: "OOB management devices" },
 ];

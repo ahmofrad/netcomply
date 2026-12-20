@@ -383,8 +383,8 @@ Request:
   existing site and rejects unknown names with `422 VALIDATION_FAILED`.
   `site: null` leaves the device unassigned.
 - `vdom` is an optional string for multi-VDOM FortiGate targets (null = default/root).
-- `platform` supports `ios`, `iosxe`, `nxos`, `asa`, `fortios`, `fortiweb`, `fortimanager`, `fortianalyzer`, `ftd`, `ilo`, and `fake`.
-- `device_type` supports `switch`, `firewall`, `router`, `waf`, `management`, and `server`.
+- `platform` supports `ios`, `iosxe`, `nxos`, `asa`, `fortios`, `fortiweb`, `fortimanager`, `fortianalyzer`, `ftd`, `ilo`, `msa`, and `fake`.
+- `device_type` supports `switch`, `firewall`, `router`, `waf`, `management`, `server`, and `storage`.
 
 Response:
 
@@ -451,7 +451,7 @@ POST /api/v1/devices/netbox-import/preview     → 202; queue a preview task
 POST /api/v1/devices/netbox-import/confirm     → 202; queue a confirm task
 ```
 
-Preview request body — optional `device_kind`, `switch` (default), `firewall`, `ftd`, or `server`; unknown fields are rejected. An empty body selects `switch`:
+Preview request body — optional `device_kind`, `switch` (default), `firewall`, `ftd`, `server`, or `storage`; unknown fields are rejected. An empty body selects `switch`:
 
 ```json
 {"device_kind": "firewall"}

@@ -313,6 +313,10 @@ _WAVE1_DISPATCH: dict[str, str] = {
     "waf.logs.attack": "get_waf_attack_logs",
     "waf.logs.traffic": "get_waf_traffic_logs",
     "waf.ip_list.list": "get_waf_ip_list",
+    "storage.get_health": "get_health",
+    "storage.list_pools": "list_pools",
+    "storage.list_volumes": "list_volumes",
+    "storage.list_disks": "list_disks",
 }
 
 _RESULT_KEYS: dict[str, str] = {
@@ -372,6 +376,10 @@ _RESULT_KEYS: dict[str, str] = {
     "waf.logs.attack": "waf_attack_logs",
     "waf.logs.traffic": "waf_traffic_logs",
     "waf.ip_list.list": "waf_ip_lists",
+    "storage.get_health": "health",
+    "storage.list_pools": "pools",
+    "storage.list_volumes": "volumes",
+    "storage.list_disks": "disks",
 }
 
 

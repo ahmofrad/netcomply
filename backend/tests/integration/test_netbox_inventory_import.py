@@ -720,6 +720,99 @@ async def test_server_kind_preview_reads_server_role_and_imports_hpe_ilo(client,
     assert device["credential_profile_id"] is None
 
 
+async def test_storage_kind_preview_reads_storage_role_and_imports_hpe_msa(
+    client, monkeypatch
+):
+    rows = [
+        {
+            "id": 301,
+            "name": "NB-SAN-01",
+            "primary_ip4": {"address": "10.250.11.10/24"},
+            "device_type": {
+                "model": "HPE MSA 2050 SAN",
+                "manufacturer": {"name": "HPE"},
+            },
+            "platform": None,
+            "role": {"slug": "storage", "name": "Storage"},
+            "site": {"name": "NetBox Lab"},
+        },
+        {
+            "id": 302,
+            "name": "NB-SAN-ENC",
+            "primary_ip4": {"address": "10.250.11.11/24"},
+            "device_type": {
+                "model": "HPE MSA D2700",
+                "manufacturer": {"name": "HPE"},
+            },
+            "platform": None,
+            "role": {"slug": "storage", "name": "Storage"},
+            "site": {"name": "NetBox Lab"},
+        },
+        {
+            "id": 303,
+            "name": "NB-SAN-2062",
+            "primary_ip4": {"address": "10.250.11.12/24"},
+            "device_type": {
+                "model": "HPE MSA 2062",
+                "manufacturer": {"name": "HPE"},
+            },
+            "platform": None,
+            "role": {"slug": "storage", "name": "Storage"},
+            "site": {"name": "NetBox Lab"},
+        },
+        {
+            "id": 304,
+            "name": "NB-SAN-DELL",
+            "primary_ip4": {"address": "10.250.11.13/24"},
+            "device_type": {
+                "model": "PowerVault ME5",
+                "manufacturer": {"name": "Dell"},
+            },
+            "platform": None,
+            "role": {"slug": "storage", "name": "Storage"},
+            "site": {"name": "NetBox Lab"},
+        },
+    ]
+    calls = await _netbox(client, monkeypatch, rows)
+    queued = await client.post(
+        "/api/v1/devices/netbox-import/preview", json={"device_kind": "storage"}
+    )
+    assert queued.status_code == 202, queued.text
+    task = await _wait(client, queued.json()["id"])
+    assert task["status"] == "SUCCESS", (task.get("error_code"), task.get("error_message"))
+    preview = (await client.get(f"/api/v1/tasks/{task['id']}/results")).json()["items"][0]["data"]
+    assert calls == [("netbox_device_by_role", {"role": "storage"})]
+    assert preview["device_kind"] == "storage"
+    assert preview["new_count"] == 1
+    assert preview["unsupported_count"] == 3
+    candidate = next(item for item in preview["candidates"] if item["hostname"] == "NB-SAN-01")
+    assert candidate["vendor"] == "hpe"
+    assert candidate["platform"] == "msa"
+    assert candidate["device_type"] == "storage"
+    assert candidate["role"] == "storage"
+    enclosure = next(
+        item for item in preview["candidates"] if item["hostname"] == "NB-SAN-ENC"
+    )
+    assert enclosure["status"] == "unsupported"
+    assert "enclosure" in enclosure["reason"].lower()
+    assert (await client.get("/api/v1/devices?search=NB-SAN-01")).json()["page"]["total"] == 0
+
+    confirmed = await client.post(
+        "/api/v1/devices/netbox-import/confirm", json={"preview_id": preview["preview_id"]}
+    )
+    confirm_task = await _wait(client, confirmed.json()["id"])
+    assert confirm_task["status"] == "SUCCESS", confirm_task
+    devices = (await client.get("/api/v1/devices?search=NB-SAN-01")).json()
+    assert devices["page"]["total"] == 1
+    device = devices["items"][0]
+    assert device["vendor"] == "hpe"
+    assert device["platform"] == "msa"
+    assert device["device_type"] == "storage"
+    assert device["role"] == "storage"
+    assert device["transport"] == {"type": "https", "port": 443}
+    assert device["credential_profile_id"] is None
+
+
 async def test_netbox_server_with_import_history_requires_disable_not_delete(client):
     async with get_sessionmaker()() as session:
         server_id = (

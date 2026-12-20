@@ -40,6 +40,74 @@ class ServerHealth(BaseModel):
     temperatures: list[dict] = []
 
 
+class StoragePool(BaseModel):
+    """Storage pool summary (HPE MSA XML API)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    serial_number: str | None = None
+    total_capacity: str | None = None
+    available_capacity: str | None = None
+    health: str | None = None
+    status: str | None = None
+    disk_count: int | None = None
+    volume_count: int | None = None
+
+
+class StorageVolume(BaseModel):
+    """Storage volume summary (HPE MSA XML API)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    pool: str | None = None
+    size: str | None = None
+    health: str | None = None
+    status: str | None = None
+
+
+class StorageDisk(BaseModel):
+    """Storage disk summary (HPE MSA XML API)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    enclosure: str | None = None
+    slot: str | None = None
+    model: str | None = None
+    serial_number: str | None = None
+    size: str | None = None
+    usage: str | None = None
+    health: str | None = None
+    status: str | None = None
+
+
+class StorageHealth(BaseModel):
+    """Storage array health summary (HPE MSA XML API, read-only)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    system_name: str | None = None
+    vendor: str = "hpe"
+    platform: str = "msa"
+    model: str | None = None
+    serial_number: str | None = None
+    health: str | None = None
+    health_reason: str | None = None
+    enclosure_count: int | None = None
+    controllers: list[dict] = []
+    enclosures: list[dict] = []
+    pools: list[dict] = []
+    pools_total: int = 0
+    pools_degraded: int = 0
+    volumes_total: int = 0
+    volumes_degraded: int = 0
+    disks_total: int = 0
+    disks_failed: int = 0
+    disks_degraded: int = 0
+
+
 class HostKeyInfo(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

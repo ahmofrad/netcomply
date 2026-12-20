@@ -38,7 +38,7 @@ class NetboxImportParams(BaseModel):
     """Only a device-kind filter is accepted from interpreted intent."""
 
     model_config = ConfigDict(extra="forbid")
-    device_kind: Literal["switch", "firewall", "ftd", "server"] = "switch"
+    device_kind: Literal["switch", "firewall", "ftd", "server", "storage"] = "switch"
 
 
 class NetboxImportConfirmParams(BaseModel):
@@ -53,8 +53,8 @@ NETBOX_IMPORT_CAPABILITY_DEFINITION = Capability(
     version="1.0",
     description=(
         "Preview importing devices from the registered NetBox MCP server. "
-        "Use for requests to list, synchronize, or add NetBox devices, firewalls, and servers "
-        "to local inventory. "
+        "Use for requests to list, synchronize, or add NetBox devices, firewalls, servers, "
+        "and storage arrays to local inventory. "
         "This reads NetBox only; it never connects to network devices. New devices have no "
         "credential profile until an administrator assigns one."
     ),
@@ -190,6 +190,23 @@ def _server_record(row: dict[str, Any]) -> bool:
     return "server" in role
 
 
+def _storage_record(row: dict[str, Any]) -> bool:
+    """Require affirmative storage evidence; never infer it from a hostname."""
+    kind = (_text(_pick(row, "device_kind", "kind")) or "").lower()
+    if kind == "storage":
+        return True
+    role = (_text(_pick(row, "role", "device_role")) or "").lower().replace("-", "_")
+    return "storage" in role
+
+
+def _supported_msa_model(model: str | None) -> bool:
+    """MSA 2040/2050/2060 arrays only; later generations are not mapped."""
+    if not model or not model.strip():
+        return True
+    lower = model.lower()
+    return any(generation in lower for generation in ("2040", "2050", "2060"))
+
+
 def _management_record(row: dict[str, Any]) -> bool:
     kind = (_text(_pick(row, "device_kind", "kind")) or "").lower()
     if kind == "management":
@@ -231,7 +248,10 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
     is_firewall = _firewall_record(row)
     is_router = _router_record(row)
     is_server = _server_record(row)
+    is_storage = _storage_record(row)
     is_management = _management_record(row)
+    is_msa = platform == "msa" or re.search(r"\bmsa\b", search) is not None
+    is_enclosure = re.search(r"\b(d2700|d3610)\b", search) is not None
     is_hpe = (
         manufacturer in {"hpe", "hp", "hewlett packard", "hewlett-packard"}
         or "hewlett" in manufacturer
@@ -254,6 +274,17 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
         # Cisco Secure Firewall Threat Defense runs FTD software, not IOS-XE;
         # never map it to the cisco/iosxe driver.
         vendor, normalized_platform = "cisco", "ftd"
+    elif is_msa or (is_hpe and (is_storage or is_enclosure)):
+        if is_enclosure:
+            raise ValueError(
+                "HPE MSA expansion enclosures (D2700/D3610) have no standalone "
+                "management path and are not supported. Add the parent MSA array instead."
+            )
+        if not is_msa or not _supported_msa_model(model):
+            raise ValueError(
+                "Only HPE MSA 2040, 2050, and 2060 storage arrays are supported."
+            )
+        vendor, normalized_platform = "hpe", "msa"
     elif is_hpe:
         if not (is_server or "proliant" in search or "ilo" in search or platform == "ilo"):
             raise ValueError(
@@ -272,7 +303,7 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
         if is_firewall:
             raise ValueError(
                 "Only supported Cisco IOS/IOS-XE, NX-OS, ASA, FTD, FortiOS, FortiWeb, "
-                "and HPE iLO devices can be imported."
+                "HPE iLO, and HPE MSA devices can be imported."
             )
         vendor = "cisco"
         normalized_platform = (
@@ -281,24 +312,28 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
     else:
         raise ValueError(
             "Only supported Cisco IOS/IOS-XE, NX-OS, ASA, FTD, FortiOS, FortiWeb, "
-            "and HPE iLO devices can be imported."
+            "HPE iLO, and HPE MSA devices can be imported."
         )
     device_type_out: Literal[
-        "switch", "firewall", "router", "waf", "management", "server"
+        "switch", "firewall", "router", "waf", "management", "server", "storage"
     ] = (
         "server"
         if normalized_platform == "ilo"
         else (
-            "management"
-            if normalized_platform in {"fmc", "fortimanager", "fortianalyzer"}
-            or is_management
+            "storage"
+            if normalized_platform == "msa"
             else (
-                "waf"
-                if normalized_platform == "fortiweb"
+                "management"
+                if normalized_platform in {"fmc", "fortimanager", "fortianalyzer"}
+                or is_management
                 else (
-                    "firewall"
-                    if is_firewall or normalized_platform in {"fortios", "ftd", "asa"}
-                    else ("router" if is_router else "switch")
+                    "waf"
+                    if normalized_platform == "fortiweb"
+                    else (
+                        "firewall"
+                        if is_firewall or normalized_platform in {"fortios", "ftd", "asa"}
+                        else ("router" if is_router else "switch")
+                    )
                 )
             )
         )
@@ -319,6 +354,7 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
         "firewall",
         "load_balancer",
         "server",
+        "storage",
         "out_of_band",
     }:
         role = None
@@ -342,6 +378,7 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
             "fortianalyzer",
             "fmc",
             "ilo",
+            "msa",
         }
         else TransportSpec(type="ssh", port=22),
         credential_profile_id=None,
@@ -363,6 +400,7 @@ def normalize_candidates(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             or _firewall_record(row)
             or _router_record(row)
             or _server_record(row)
+            or _storage_record(row)
             or _management_record(row)
         ) and _text(_pick(row, "name", "hostname")):
             selected.append(row)
@@ -450,7 +488,7 @@ async def preview_inventory(
     session: AsyncSession,
     actor,
     *,
-    device_kind: Literal["switch", "firewall", "ftd", "server"] = "switch",
+    device_kind: Literal["switch", "firewall", "ftd", "server", "storage"] = "switch",
 ) -> dict[str, Any]:
     """Fetch reviewed NetBox reads, classify every candidate, but change no inventory."""
     actor.require("mcp.invoke")
@@ -498,6 +536,8 @@ async def preview_inventory(
         ]
     elif device_kind == "server":
         candidates = [row for row in candidates if _server_record(row)]
+    elif device_kind == "storage":
+        candidates = [row for row in candidates if _storage_record(row)]
     if device_kind in ("firewall", "ftd"):
         fmc_rows = await _resolve_fmc_candidates(
             session, actor, server, descriptors, _ftd_fmc_ips(candidates)

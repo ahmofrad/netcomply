@@ -19,6 +19,7 @@ from app.devices.fortimanager.driver import FortiManagerDriver
 from app.devices.fortios.driver import FortiOSDriver
 from app.devices.fortiweb.driver import FortiWebDriver
 from app.devices.hpe_ilo.driver import HpeIloDriver
+from app.devices.hpe_msa.driver import HpeMsaDriver
 
 # Cisco IOS and IOS-XE platform identifiers (DEVICE_DRIVERS.md §6).
 registry.register("cisco", "iosxe", CiscoIOSDriver)
@@ -55,6 +56,10 @@ registry.register("cisco", "fmc", FmcDriver)
 # HPE ProLiant servers over the iLO Redfish API (DEVICE_DRIVERS.md §25i).
 registry.register("hpe", "ilo", HpeIloDriver, transport="https")
 registry.register("hpe", "ilo", HpeIloDriver)
+
+# HPE MSA storage arrays over the HTTPS XML API (DEVICE_DRIVERS.md §25j).
+registry.register("hpe", "msa", HpeMsaDriver, transport="https")
+registry.register("hpe", "msa", HpeMsaDriver)
 
 # Development/test driver — enables E2E without lab hardware.
 registry.register("fake", "fake", FakeDriver)

@@ -970,6 +970,23 @@ protected-device blocking, using the mock transport and never a real iLO.
 NetBox server import tests cover the `server` role preview/confirm flow and the
 HPE ProLiant mapping; non-HPE servers are reported as `unsupported`.
 
+### 30e. HPE MSA storage XML API driver contracts
+
+`backend/tests/unit/test_hpe_msa_driver.py` uses `httpx.MockTransport` with
+HPE MSA XML API response shapes for MSA 2040/2050/2060 (`dataType: ipa`). It
+covers Basic, SHA-256, and MD5 login paths, facts, health, pools, volumes,
+disks, stale-session re-login once, show-command allow-list rejection, only-GET
+and allow-listed request paths, timeout, TLS error, auth failure, missing
+username, malformed XML, empty system response, oversized response, and HTTP
+error mapping. It also proves the supported capability set is read-only and no
+storage write capability exists. `backend/tests/integration/test_hpe_msa_ops.py`
+covers device creation (`hpe`/`msa`/`storage`/https 443), all storage reads
+through OBSERVE tasks, audit events, the no-write-path proof, rejection of a
+storage write action, and viewer/operator permission checks, using the mock
+transport and never a real MSA array. NetBox storage import tests cover the
+`storage` role preview/confirm flow, HPE MSA 2040/2050/2060 mapping, and
+D2700/D3610 enclosure and unsupported storage reporting as `unsupported`.
+
 ---
 
 # 31. Load Safety

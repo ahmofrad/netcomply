@@ -698,6 +698,21 @@ ports and cannot confirm their state.
 
 - HPE iLO (`vendor=hpe`, `platform=ilo`, `device_type=server`, `role=server`, `transport=https`): reads `device.get_facts`, `interface.list`, `interface.get`, `system.get_health` (health, power state, BIOS/iLO firmware, power draw, power supplies, temperatures). Approval-gated writes: `server.power_on` (MEDIUM) and `server.power_off` (HIGH, graceful shutdown). Both writes block protected devices, verify power state after polling, and expose an inverse rollback capability. `server.power_restart` is intentionally not supported (no reliable rollback).
 
+**HPE MSA storage expansion (item 3, read-only):**
+
+- HPE MSA (`vendor=hpe`, `platform=msa`, `device_type=storage`, `role=storage`, `transport=https`): reads `device.get_facts`, `storage.get_health` (system health and reason, controllers, enclosures, pool usage, disk/volume health summaries), `storage.list_pools`, `storage.list_volumes`, `storage.list_disks`. All are OBSERVE/read/LOW with no approval. No storage writes are supported in this item; volume/pool/disk/controller changes need a future PRD change and a reliable inverse. The driver sends only a fixed allow-list of `show` commands over the HTTPS XML API and never sends write commands. Permissions `storage.get_health`, `storage.list_pools`, `storage.list_volumes`, and `storage.list_disks` are added to `ALL_PERMISSIONS` and to the viewer/operator/engineer/approver read roles with no write permission.
+
+**Storage capabilities support matrix (platform `msa` only):**
+
+| Capability | Access | Risk | Platforms |
+|---|---|---|---|
+| `storage.get_health` | read | LOW | `msa` |
+| `storage.list_pools` | read | LOW | `msa` |
+| `storage.list_volumes` | read | LOW | `msa` |
+| `storage.list_disks` | read | LOW | `msa` |
+
+No `storage.*` write capability is registered.
+
 ## 7a. External MCP invocation (implemented)
 
 `external.mcp.invoke` is the fixed internal capability for one governed
@@ -758,7 +773,7 @@ approval, no device driver, and an empty supported-platform set.
 |---|---|---|
 | Version | `1.0` | `1.0` |
 | Permission | `device.create` (plus `mcp.invoke` to queue; execution also requires `mcp.use`) | Same |
-| Input | `device_kind` — `switch` (default), `firewall`, `ftd`, or `server`; unknown fields are rejected | `preview_id` (UUID) only; unknown fields rejected |
+| Input | `device_kind` — `switch` (default), `firewall`, `ftd`, `server`, or `storage`; unknown fields are rejected | `preview_id` (UUID) only; unknown fields rejected |
 | Effect | Reads NetBox and creates an owner-bound preview; changes no inventory | Creates only the preview's `new` rows; never updates existing rows |
 | Target | One non-device target, `target_type: "netbox_inventory_import"` | Same, carrying `preview_id` |
 
@@ -777,8 +792,9 @@ role slug/name contains `switch` or `firewall`, or is `access`, `distribution`,
 or `core`); a hostname is never used to infer a device type.
 The primary management IP is required and any CIDR prefix is stripped.
 Vendor/platform mapping is an allow-list: Cisco IOS/IOS-XE, Cisco Secure
-Firewall Threat Defense (Cisco FTD via FMC REST), Fortinet FortiOS, and HPE
-ProLiant iLO servers only; anything else is
+Firewall Threat Defense (Cisco FTD via FMC REST), Fortinet FortiOS, HPE
+ProLiant iLO servers, and HPE MSA 2040/2050/2060 storage arrays only; anything
+else (including other MSA generations and D2700/D3610 expansion enclosures) is
 `unsupported`, never guessed. Within one NetBox result
 only the first record for a hostname or management IP can be `new`; a later
 record repeating either is classified `conflict`, so a duplicated NetBox entry

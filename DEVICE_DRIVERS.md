@@ -981,6 +981,77 @@ before production use.
 
 ---
 
+## 25j. HPE MSA Storage Driver (HTTPS XML API, read-only)
+
+HPE MSA 2040/2050/2060 storage arrays are managed through the MSA HTTPS XML
+API (port 443). MSA storage support in this release is **inventory and
+monitoring only, read-only**. The driver sends only a fixed allow-list of
+`show` commands and has no write capabilities. Expansion enclosures
+(D2700/D3610) have no standalone management path and stay unsupported in
+NetBox import; add the parent array instead.
+
+```text
+Driver:    HpeMsaDriver (app/devices/hpe_msa/driver.py)
+Platform:  vendor hpe, platform msa, device type storage, role storage,
+           transport https (registered for https and as the default transport)
+
+Settings:
+  NETCOMPLY_MSA_VERIFY_TLS     false by default (TOFU pinning via GetHostKey)
+  NETCOMPLY_MSA_CA_BUNDLE      optional CA bundle path (PKI verification)
+  NETCOMPLY_MSA_TIMEOUT_SECONDS 30
+
+Credentials (credential profile):
+  username/password = a local MSA user (use a dedicated monitor-role user with
+  API access; never the default manage account). Login order:
+  GET /api/login (HTTP Basic) -> GET /api/login/<sha256(user + "_" + password)>
+  -> GET /api/login/<md5(user + "_" + password)> (legacy MSA 2040 fallback).
+  Never plain HTTP. The password, login hash, and session key are never logged;
+  the session key stays in memory only and is closed best effort at close().
+  TLS: peer X.509 SHA-256 fingerprint is pinned through the normal TOFU
+  host-key policy when verification is off; CA bundle or verify=true enforces
+  PKI verification.
+
+API calls used (dataType: ipa, XML; sessionKey header on every show):
+  GET /api/show/system       system name, vendor, product ID/model, midplane
+                             serial number, health, health reason, enclosures
+  GET /api/show/controllers  controller A/B status, serial, hardware/firmware
+  GET /api/show/enclosures   enclosure IDs, model, serial, health, status
+  GET /api/show/pools        pool name, serial, total/available capacity,
+                             health, status, disk and volume counts
+  GET /api/show/volumes      volume name, pool, size, health, status
+  GET /api/show/disks        disk ID, enclosure/slot, model, serial, size,
+                             usage, health, status
+  An expired/rejected session key triggers one re-login and one retry.
+  Response size is bounded (2 MB) and list rows are capped (256 pools,
+  1000 volumes, 1000 disks).
+
+Reads (normalized):
+  device.get_facts     system name/model/serial and controller firmware version
+  storage.get_health   system health and reason, controllers, enclosures, pool
+                       usage, disk/volume health summaries (total/failed/degraded)
+  storage.list_pools   pool capacity, health, status, disk/volume counts
+  storage.list_volumes volume pool, size, health, status
+  storage.list_disks   disk enclosure/slot, model, serial, size, usage, health,
+                       status
+
+Writes: none. All four storage capabilities are OBSERVE/read/LOW and need no
+approval. Volume deletion, pool/disk-group changes, host mapping changes,
+controller actions, and firmware updates can lose data or cause an outage and
+have no reliable inverse; they need a future PRD change and storage-specific
+safety design. Never send set/create/delete/restart/fail/unfail commands.
+
+Error mapping: timeout -> COMMAND_TIMEOUT; TLS or connection failure ->
+DEVICE_UNREACHABLE; login 401/403 after all login methods ->
+AUTHENTICATION_FAILED; rejected show command -> COMMAND_REJECTED; malformed,
+empty, oversized, or non-XML response -> PARSING_FAILED.
+
+Status: implemented against documented HPE MSA 2040/2050/2060 XML API shapes
+with httpx.MockTransport fixtures (tests/unit/test_hpe_msa_driver.py and
+integration/test_hpe_msa_ops.py). NOT yet validated against a live MSA array;
+do that before production use.
+
+---
+
 ## 26. UI Relationship
 
 The device inventory and task views represented in:

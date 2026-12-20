@@ -109,11 +109,42 @@ Target: 42 devices, 35 with a management IP.
 - [x] Docs: `DEVICE_DRIVERS.md` §25i, `CAPABILITIES.md`, `SECURITY.md`,
       `TESTING.md`, `STATES.md`, `DATA_MODEL.md`, `API.md`, `.env.example`.
 
-### 3. HPE MSA storage
+### 3. HPE MSA storage — IMPLEMENTED (read-only monitoring; lab validation pending)
 
-Target: 16 devices, 8 with a management IP.
-Open questions: management path (SSH CLI vs REST), read-only first, and
-whether storage is in the network-change scope or inventory/monitoring only.
+Target: 16 storage rows, 8 with a management IP: HPE/HP MSA 2040/2050/2060
+arrays plus D2700/D3610 expansion enclosures.
+
+Decisions:
+- Management path: **HTTPS XML API on port 443** (`/api/login` and
+  `/api/show/...`). It works on MSA 2040, 2050, and 2060. It also lets a
+  read-only `monitor` user read data; the SSH CLI needs a `standard` or
+  `manage` user on some generations just to set XML output.
+- Scope: **inventory and monitoring only, read-only**. No storage writes in
+  this item. Deleting volumes, changing pools or disk groups, and controller
+  actions can lose data or cause an outage and have no reliable inverse.
+- Supported rows: HPE/HP MSA 2040, 2050, and 2060 controller arrays.
+  D2700/D3610 expansion enclosures have no independent management path and
+  stay unsupported/inventory-only in NetBox import.
+
+- [x] Research: compare SSH CLI, HTTPS XML/JSON API, Redfish/Swordfish, and
+      SNMP across MSA 2040/2050/2060; pick the common read path.
+- [x] Answer scope questions: HTTPS XML API, read-only first, storage is
+      monitoring-only (not a network-change target).
+- [x] PRD/CAPABILITIES scope note for read-only storage monitoring.
+- [x] Add `vendor=hpe`, `platform=msa`, `device_type=storage`,
+      `role=storage` (role exists), and `transport=https` to schemas,
+      driver registry, and frontend form. No new role migration is needed.
+- [x] Driver module (`app/devices/hpe_msa/`): HTTPS XML API login,
+      session key, TLS TOFU/CA, fixed read-only `show` allowlist, facts,
+      health, pools, volumes, and disks.
+- [x] NetBox import: `device_kind=storage` reads the `storage` role and maps
+      HPE/HP MSA 2040/2050/2060 to `hpe`/`msa`/`storage`/`https` 443. Report
+      D2700/D3610 enclosures and other storage rows as unsupported.
+- [x] Unit fixtures and failure paths; integration tests for device create,
+      reads, and read-only rejection; audit events.
+- [x] Docs: `DEVICE_DRIVERS.md` (§25j), `CAPABILITIES.md`, `SECURITY.md`,
+      `TESTING.md`, `PRD.md`, `STATES.md`, `API.md`, `.env.example`.
+- [ ] Live lab validation against a real MSA array.
 
 ### 4. MikroTik RouterOS routers
 
@@ -302,6 +333,137 @@ cannot be verified reliably from PowerState alone and has no reliable inverse.
 Other writes (boot override, BIOS settings, iLO user management) are out of
 scope for this change.
 
+## Item 3 scope plan (researched 2026-12-19)
+
+Research sources: HP MSA 2040 CLI Reference Guide, HPE MSA 1050/2050 CLI
+Reference Guide, HPE MSA 1060/2060/2062 CLI Reference Guide and Storage
+Management Guide, HPE MSA 1060/2060/2062 Redfish/Swordfish API Guide, and HPE
+community notes on MSA 2050 API support.
+
+### Scope answers
+
+- **Management path: HTTPS XML API, not SSH CLI, Redfish, or SNMP.**
+  MSA 2040, 2050, and 2060 document the HTTPS API on port 443: log in with
+  `/api/login`, then send `GET /api/show/<command>` with the returned
+  `sessionKey` header. The XML output format (`dataType: ipa`) is the
+  documented scripting format across these generations. Redfish/Swordfish is
+  documented only for the MSA 1060/2060/2062 generation, not 2040/2050, so it
+  cannot be the common path. SNMP is read-only but gives limited storage
+  inventory and is not the primary management API. SSH CLI works on all
+  three generations, but on MSA 2050 the `set cli-parameters` command needs a
+  `standard` role, and old MSA 2040 firmware needs `manage`; a read-only
+  `monitor` user may not be able to switch the CLI to XML output.
+- **Read-only first: yes, read-only only in this item.** The driver sends a
+  fixed allowlist of `show` commands. It never sends `set`, `create`,
+  `delete`, `restart`, `fail`, `unfail`, or any other write command.
+- **Storage scope: inventory and monitoring only.** Storage is not a
+  network-change target in this item. Volume deletion, pool/disk-group
+  changes, host mapping changes, controller failover/restart, and firmware
+  updates can cause data loss or an outage. Netcomply has no reliable inverse
+  for those actions. Writes need an explicit PRD change and storage-specific
+  safety design (snapshots/backup proof, protection rules, approval evidence).
+
+### Device identity and import mapping
+
+- Vendor `hpe`, platform `msa`, device type `storage`, role `storage`
+  (the `storage` role already exists), transport HTTPS port 443.
+- NetBox import adds `device_kind=storage` and reads role `storage`. Map only
+  HPE/HP MSA 2040, 2050, and 2060 array models to `hpe`/`msa`/`storage`.
+  D2700/D3610 expansion enclosures and other storage models are listed as
+  unsupported; they have no standalone management IP or driver. Enclosure
+  data is read from the parent array through its controller.
+- Frontend: add `HPE MSA (XML API)` platform option, force device type
+  `storage` and HTTPS, add the Storage option to the NetBox import selector,
+  and add the HPE vendor filter (already present).
+
+### API calls used
+
+```text
+GET  https://<host>/api/login
+     Authorization: Basic base64(user:password)
+     If firmware rejects Basic login, use:
+     GET /api/login/<sha256(user + "_" + password)>
+     If old MSA 2040 firmware rejects both, use the legacy:
+     GET /api/login/<md5(user + "_" + password)>
+     Header: dataType: ipa (XML). Never use plain HTTP.
+     Response contains the session key; keep it in memory only.
+
+GET  https://<host>/api/show/system
+     System name, vendor, product ID/model, midplane serial number, health,
+     health reason, enclosure count, controller status.
+GET  https://<host>/api/show/controllers
+     Controller A/B status, serial, hardware/firmware versions, WWNN, IP,
+     disk/pool counts.
+GET  https://<host>/api/show/enclosures
+     Enclosure IDs, vendor/model/serial, health, and enclosure status.
+GET  https://<host>/api/show/pools
+     Pool name, serial, total/available capacity, health, disk and volume
+     counts.
+GET  https://<host>/api/show/volumes
+     Volume name, pool, size, health/status.
+GET  https://<host>/api/show/disks
+     Disk enclosure/slot ID, model, serial, size, usage, health/status.
+     Send sessionKey: <key> and dataType: ipa on each show request.
+```
+
+### Reads
+
+- `device.get_facts` (existing name, LOW): system name, model/product ID,
+  midplane serial number, controller firmware version, vendor `hpe`, platform
+  `msa`.
+- `storage.get_health` (new, LOW, permission `storage.get_health`): system
+  health and reason, controller A/B status, enclosure health, pool usage,
+  disk health summary (total/failed/degraded), and volume health summary.
+- `storage.list_pools` (new, LOW): pool name, total/available capacity,
+  health, disk-group and volume counts.
+- `storage.list_volumes` (new, LOW): volume name, pool, size, health/status.
+- `storage.list_disks` (new, LOW): disk ID, enclosure/slot, model, serial,
+  size, usage, health/status.
+
+Capabilities are added to the capability catalog with platform `msa` only.
+Permissions are added to `ALL_PERMISSIONS` and read roles; viewer and
+operator get storage reads with no write permission.
+
+### Transport, auth, TLS, and errors
+
+- Credential profile holds a local MSA user name and password. Use a
+  dedicated `monitor`-role user with CLI/WBI API access. Never use the
+  default `manage`/`!manage` account. Never log the password, login hash, or
+  session key.
+- HTTPS only. Verification defaults off for self-signed array certificates
+  with SHA-256 TOFU pinning through the existing host-key policy (same
+  pattern as FortiOS/iLO). `NETCOMPLY_MSA_VERIFY_TLS=true` or
+  `NETCOMPLY_MSA_CA_BUNDLE` enforces PKI verification. Timeout:
+  `NETCOMPLY_MSA_TIMEOUT_SECONDS` (default 30).
+- Error mapping: timeout -> `CommandTimeoutError`; TLS or connection failure
+  -> `DeviceUnreachableError`; login 401/403 -> `AuthenticationFailedError`;
+  rejected show command -> `CommandRejected`; malformed/non-XML response ->
+  `ParsingFailedError`.
+- Parse XML with a parser inside the driver module. Never use the LLM
+  as parser. Bound rows and sizes (cap disks/volumes and response length) so a
+  large array cannot exhaust memory.
+- Driver closes the session best effort at `close()`. One read task opens a
+  connection, runs its allowlisted `show` calls, and closes it.
+
+### Writes
+
+No write capabilities. `storage.get_health`, `storage.list_pools`,
+`storage.list_volumes`, and `storage.list_disks` are all `observe` / read /
+LOW. Any future storage write needs a new PRD scope and a reliable inverse or
+an explicit no-rollback warning in the approval UI.
+
+### Tests and docs at implementation
+
+- Unit tests with sanitized XML fixtures for MSA 2040, 2050, and 2060 login and
+  read responses; failure paths for timeout, stale/expired session key (retry
+  login once), auth failure, bad XML, and missing fields.
+- Integration tests through the driver factory and mock transport: device
+  create, facts, health, pools/volumes/disks reads, NetBox storage preview and
+  confirm, permission checks, and proof that no write API path is called.
+- Update `DEVICE_DRIVERS.md` (new section), `CAPABILITIES.md` support matrix,
+  `SECURITY.md` auth/TLS notes, `TESTING.md`, `PRD.md` scope note,
+  `STATES.md`, `API.md`, and `.env.example`.
+
 ## Progress log
 
 - 2026-12-16: Goal created from live NetBox reads.
@@ -329,3 +491,19 @@ against a real iLO.
   `tests/integration/test_hpe_ilo_ops.py` and
   `tests/integration/test_netbox_inventory_import.py` passed (16 passed).
   Live lab validation against a real iLO is still pending.
+- 2026-12-19: Item 3 (HPE MSA) scope plan written after researching MSA
+  2040/2050/2060 interfaces. Decision: read-only inventory/monitoring over the
+  HTTPS XML API on port 443 with a `monitor` user; no storage writes in this
+  item; MSA 2040/2050/2060 arrays only, D2700/D3610 enclosures unsupported.
+  Coding has not started.
+- 2026-12-19: Item 3 implemented: HPE MSA driver (`app/devices/hpe_msa/`),
+  platform `hpe`/`msa`, device type and role `storage`, `device.get_facts`
+  extended to `msa`, read-only capabilities `storage.get_health`,
+  `storage.list_pools`, `storage.list_volumes`, `storage.list_disks` with
+  permissions for viewer/operator/engineer/approver, NetBox `device_kind=storage`
+  import mapping (HPE MSA 2040/2050/2060 -> hpe/msa/storage/https 443; D2700/D3610
+  enclosures and other storage unsupported), frontend platform/storage import
+  options, unit and integration tests, docs, `.env.example`. Checks passed:
+  Ruff, mypy, unit tests (75 passed), frontend typecheck and Vitest (1 passed),
+  and integration tests `test_hpe_msa_ops.py` + `test_netbox_inventory_import.py`
+  (17 passed). Remaining: live lab validation against a real MSA array.

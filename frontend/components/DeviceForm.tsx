@@ -21,7 +21,7 @@ export interface DeviceFormValues {
   hostname: string;
   management_ip: string;
   platform: string;
-  device_type: "switch" | "firewall" | "router" | "waf" | "management" | "server";
+  device_type: "switch" | "firewall" | "router" | "waf" | "management" | "server" | "storage";
   transport: "ssh" | "https" | "netconf" | "restconf";
   role: string;
   vdom: string;
@@ -131,7 +131,8 @@ export default function DeviceForm({
                 platform === "fmc" ||
                 platform === "fortimanager" ||
                 platform === "fortianalyzer" ||
-                platform === "ilo";
+                platform === "ilo" ||
+                platform === "msa";
               const nextDeviceType: DeviceFormValues["device_type"] =
                 platform === "fmc" || platform === "fortimanager" || platform === "fortianalyzer"
                   ? "management"
@@ -141,6 +142,8 @@ export default function DeviceForm({
                       ? "firewall"
                       : platform === "ilo"
                         ? "server"
+                        : platform === "msa"
+                          ? "storage"
                         : platform === "nxos"
                           ? "switch"
                           : form.device_type === "router"
@@ -173,6 +176,7 @@ export default function DeviceForm({
             <option value="ftd">Cisco Secure Firewall (FTD, SSH)</option>
             <option value="fmc">Cisco FMC (Firepower Management Center, REST)</option>
             <option value="ilo">HPE ProLiant (iLO Redfish)</option>
+            <option value="msa">HPE MSA (XML API)</option>
             <option value="fake">Fake (development)</option>
           </select>
         </label>
@@ -192,7 +196,7 @@ export default function DeviceForm({
           </label>
         )}
         <label className="field">
-          {form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer" || form.platform === "ilo" ? "HTTPS port" : form.transport === "netconf" ? "NETCONF port" : form.transport === "restconf" ? "RESTCONF port" : "SSH port"}
+          {form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer" || form.platform === "ilo" || form.platform === "msa" ? "HTTPS port" : form.transport === "netconf" ? "NETCONF port" : form.transport === "restconf" ? "RESTCONF port" : "SSH port"}
           <input
             className="input"
             type="number"
@@ -208,8 +212,8 @@ export default function DeviceForm({
           Transport
           <select
             className="select"
-            value={form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer" || form.platform === "ilo" ? "https" : form.transport}
-            disabled={form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer" || form.platform === "ilo"}
+            value={form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer" || form.platform === "ilo" || form.platform === "msa" ? "https" : form.transport}
+            disabled={form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer" || form.platform === "ilo" || form.platform === "msa"}
             onChange={(e) => {
               const transport = e.target.value as "ssh" | "https" | "netconf" | "restconf";
               setForm({
@@ -230,6 +234,7 @@ export default function DeviceForm({
             {(form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer") && <option value="https">HTTPS (REST)</option>}
             {form.platform === "ftd" && <option value="https">HTTPS (FMC REST)</option>}
             {form.platform === "ilo" && <option value="https">HTTPS (Redfish)</option>}
+            {form.platform === "msa" && <option value="https">HTTPS (XML API)</option>}
           </select>
         </label>
         <label className="field">

@@ -128,6 +128,14 @@ class Settings(BaseSettings):
     ilo_power_timeout_seconds: int = 120
     ilo_power_poll_seconds: int = 2
 
+    # HPE MSA storage XML API (read-only) TLS verification + timeouts.
+    # verify_tls stays False by default for self-signed TOFU labs (SHA-256 cert
+    # fingerprint is pinned via DeviceHostKey); set True or supply a CA bundle
+    # path to enforce PKI verification.
+    msa_verify_tls: bool = False
+    msa_ca_bundle: str = ""
+    msa_timeout_seconds: int = 30
+
     # Fortinet FortiGate REST (FortiOS) TLS verification + timeouts.
     # verify_tls stays False by default for self-signed TOFU labs (SHA-256 cert
     # fingerprint is still pinned via DeviceHostKey); set True or supply a CA
