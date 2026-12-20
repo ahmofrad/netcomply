@@ -38,7 +38,7 @@ class NetboxImportParams(BaseModel):
     """Only a device-kind filter is accepted from interpreted intent."""
 
     model_config = ConfigDict(extra="forbid")
-    device_kind: Literal["switch", "firewall", "ftd", "server", "storage"] = "switch"
+    device_kind: Literal["switch", "firewall", "ftd", "server", "storage", "router"] = "switch"
 
 
 class NetboxImportConfirmParams(BaseModel):
@@ -54,7 +54,7 @@ NETBOX_IMPORT_CAPABILITY_DEFINITION = Capability(
     description=(
         "Preview importing devices from the registered NetBox MCP server. "
         "Use for requests to list, synchronize, or add NetBox devices, firewalls, servers, "
-        "and storage arrays to local inventory. "
+        "storage arrays, and MikroTik routers to local inventory. "
         "This reads NetBox only; it never connects to network devices. New devices have no "
         "credential profile until an administrator assigns one."
     ),
@@ -258,8 +258,20 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
         or "proliant" in search
         or platform == "ilo"
     )
-    vendor: Literal["cisco", "fortinet", "hpe", "fake"]
-    if (
+    vendor: Literal["cisco", "fortinet", "hpe", "mikrotik", "fake"]
+    is_mikrotik = "mikrotik" in manufacturer or "routeros" in search or re.search(
+        r"\bccr\d", search
+    ) is not None
+    if is_mikrotik:
+        if "mikrotik" not in manufacturer or not (
+            platform == "routeros"
+            or re.search(r"\bccr\d|\brouteros\b|\brouterboard\b", search) is not None
+        ):
+            raise ValueError(
+                "Only MikroTik RouterOS routers with a MikroTik RouterOS/CCR model are supported."
+            )
+        vendor, normalized_platform = "mikrotik", "routeros"
+    elif (
         platform == "fmc"
         or "firepower management center" in search
         or "secure firewall management center" in search
@@ -303,7 +315,7 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
         if is_firewall:
             raise ValueError(
                 "Only supported Cisco IOS/IOS-XE, NX-OS, ASA, FTD, FortiOS, FortiWeb, "
-                "HPE iLO, and HPE MSA devices can be imported."
+                "HPE iLO, HPE MSA, and MikroTik RouterOS devices can be imported."
             )
         vendor = "cisco"
         normalized_platform = (
@@ -312,27 +324,32 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
     else:
         raise ValueError(
             "Only supported Cisco IOS/IOS-XE, NX-OS, ASA, FTD, FortiOS, FortiWeb, "
-            "HPE iLO, and HPE MSA devices can be imported."
+            "HPE iLO, HPE MSA, and MikroTik RouterOS devices can be imported."
         )
     device_type_out: Literal[
         "switch", "firewall", "router", "waf", "management", "server", "storage"
     ] = (
-        "server"
-        if normalized_platform == "ilo"
+        "router"
+        if normalized_platform == "routeros"
         else (
-            "storage"
-            if normalized_platform == "msa"
+            "server"
+            if normalized_platform == "ilo"
             else (
-                "management"
-                if normalized_platform in {"fmc", "fortimanager", "fortianalyzer"}
-                or is_management
+                "storage"
+                if normalized_platform == "msa"
                 else (
-                    "waf"
-                    if normalized_platform == "fortiweb"
+                    "management"
+                    if normalized_platform in {"fmc", "fortimanager", "fortianalyzer"}
+                    or is_management
                     else (
-                        "firewall"
-                        if is_firewall or normalized_platform in {"fortios", "ftd", "asa"}
-                        else ("router" if is_router else "switch")
+                        "waf"
+                        if normalized_platform == "fortiweb"
+                        else (
+                            "firewall"
+                            if is_firewall
+                            or normalized_platform in {"fortios", "ftd", "asa"}
+                            else ("router" if is_router else "switch")
+                        )
                     )
                 )
             )
@@ -344,6 +361,7 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
         "dist": "distribution",
         "distribution_switch": "distribution",
         "waf": "firewall",
+        "router": "edge",
     }
     role: str | None = role_aliases.get(normalized_role, normalized_role)
     if role not in {
@@ -488,7 +506,7 @@ async def preview_inventory(
     session: AsyncSession,
     actor,
     *,
-    device_kind: Literal["switch", "firewall", "ftd", "server", "storage"] = "switch",
+    device_kind: Literal["switch", "firewall", "ftd", "server", "storage", "router"] = "switch",
 ) -> dict[str, Any]:
     """Fetch reviewed NetBox reads, classify every candidate, but change no inventory."""
     actor.require("mcp.invoke")
@@ -538,6 +556,8 @@ async def preview_inventory(
         candidates = [row for row in candidates if _server_record(row)]
     elif device_kind == "storage":
         candidates = [row for row in candidates if _storage_record(row)]
+    elif device_kind == "router":
+        candidates = [row for row in candidates if _router_record(row)]
     if device_kind in ("firewall", "ftd"):
         fmc_rows = await _resolve_fmc_candidates(
             session, actor, server, descriptors, _ftd_fmc_ips(candidates)

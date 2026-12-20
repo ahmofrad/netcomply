@@ -556,7 +556,7 @@ export interface HostKey {
 export interface DeviceCreatePayload {
   hostname: string;
   management_ip: string;
-  vendor: "cisco" | "fortinet" | "hpe" | "fake";
+  vendor: "cisco" | "fortinet" | "hpe" | "mikrotik" | "fake";
   platform: string;
   device_type: "switch" | "firewall" | "router" | "waf" | "management" | "server" | "storage";
   role: string | null;
@@ -713,7 +713,7 @@ export const api = {
       idempotent: true,
     }),
   previewNetboxImport: (
-    device_kind: "switch" | "firewall" | "ftd" | "server" | "storage" = "switch"
+    device_kind: "switch" | "firewall" | "ftd" | "server" | "storage" | "router" = "switch"
   ) =>
     request<Task>("/api/v1/devices/netbox-import/preview", {
       method: "POST",

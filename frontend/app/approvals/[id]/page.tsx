@@ -207,6 +207,7 @@ export default function ApprovalDetailPage({ params }: { params: Promise<{ id: s
                   <th>Interface</th>
                   <th>Current State</th>
                   <th>Proposed State</th>
+                  <th>Rollback</th>
                   <th>Checks</th>
                   <th>Reason</th>
                 </tr>
@@ -223,6 +224,11 @@ export default function ApprovalDetailPage({ params }: { params: Promise<{ id: s
                     </td>
                     <td>
                       <b>admin {String(item.proposed.admin_status)}</b>
+                    </td>
+                    <td className="small">
+                      {item.rollback
+                        ? String(item.rollback.capability ?? "Inverse capability")
+                        : "No reliable inverse"}
                     </td>
                     <td>
                       <span className={statusBadge(item.status)}>{statusLabel(item.status)}</span>

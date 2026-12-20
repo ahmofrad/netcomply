@@ -18,6 +18,7 @@ class DeviceFacts(BaseModel):
     model: str | None = None
     serial_number: str | None = None
     os_version: str | None = None
+    architecture: str | None = None
     uptime_seconds: int | None = None
 
 
@@ -128,6 +129,9 @@ class InterfaceState(BaseModel):
     native_vlan: int | None = None
     speed_mbps: int | None = None
     duplex: str | None = None
+    mac_address: str | None = None
+    mtu: int | None = None
+    l2_mtu: int | None = None
     is_port_channel_member: bool = False
     port_channel: str | None = None
     is_uplink: bool = False
@@ -215,6 +219,10 @@ class SystemResources(BaseModel):
     memory_total_bytes: int | None = None
     memory_used_bytes: int | None = None
     memory_free_bytes: int | None = None
+    disk_total_bytes: int | None = None
+    disk_free_bytes: int | None = None
+    uptime_seconds: int | None = None
+    os_version: str | None = None
 
 
 class EnvironmentStatus(BaseModel):
@@ -225,6 +233,7 @@ class EnvironmentStatus(BaseModel):
     inlet_state: str | None = None
     hotspot_temperature_c: int | None = None
     hotspot_state: str | None = None
+    sensors: list[dict] = []
 
 
 class LogEntry(BaseModel):
@@ -289,6 +298,7 @@ class Route(BaseModel):
     nexthop_ip: str | None = None
     nexthop_if: str | None = None
     uptime: str | None = None
+    comment: str | None = None
 
 
 class RoutingNeighbor(BaseModel):

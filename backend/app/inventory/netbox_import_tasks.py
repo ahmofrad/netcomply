@@ -27,7 +27,7 @@ from app.models.netbox_import import NetboxImportPreview
 from app.models.rbac import User
 from app.models.tasks import Task, TaskAction, TaskTarget
 
-DeviceKind = Literal["switch", "firewall", "ftd", "server", "storage"]
+DeviceKind = Literal["switch", "firewall", "ftd", "server", "storage", "router"]
 
 
 def netbox_import_request(message: str) -> str | None | bool:
@@ -56,6 +56,8 @@ def netbox_import_request(message: str) -> str | None | bool:
             return "server"
         if re.search(r"\b(storage|storages|msa|san)\b", normalized):
             return "storage"
+        if re.search(r"\b(router|routers|mikrotik|routeros|ccr)\b", normalized):
+            return "router"
         if re.search(r"\b(switch|switches|device|devices)\b", normalized):
             return "switch"
     return None
@@ -99,7 +101,7 @@ async def create_netbox_import_task(
     """The API/chat boundary supplies no device fields, credentials, or tool aliases."""
     actor.require("device.create")
     actor.require("mcp.invoke")
-    if device_kind not in ("switch", "firewall", "ftd", "server", "storage"):
+    if device_kind not in ("switch", "firewall", "ftd", "server", "storage", "router"):
         raise ValidationFailedError("Unsupported NetBox device kind.")
     confirmed_preview_id = preview_id if isinstance(preview_id, uuid.UUID) else None
     capability = (
@@ -213,7 +215,7 @@ async def execute_netbox_import_task(session: AsyncSession, task: Task, runner) 
         capability = actions[0].get("capability") if len(actions) == 1 else None
         if capability == NETBOX_IMPORT_CAPABILITY:
             device_kind = actions[0].get("parameters", {}).get("device_kind", "switch")
-            if device_kind not in ("switch", "firewall", "ftd", "server", "storage"):
+            if device_kind not in ("switch", "firewall", "ftd", "server", "storage", "router"):
                 raise ValidationFailedError("Unsupported NetBox device kind.")
             preview = await preview_inventory(session, actor, device_kind=device_kind)
             preview.update({"preview_id": str(uuid.uuid4())})

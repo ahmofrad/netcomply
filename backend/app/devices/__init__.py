@@ -20,6 +20,7 @@ from app.devices.fortios.driver import FortiOSDriver
 from app.devices.fortiweb.driver import FortiWebDriver
 from app.devices.hpe_ilo.driver import HpeIloDriver
 from app.devices.hpe_msa.driver import HpeMsaDriver
+from app.devices.mikrotik_routeros.driver import MikroTikRouterOSDriver
 
 # Cisco IOS and IOS-XE platform identifiers (DEVICE_DRIVERS.md §6).
 registry.register("cisco", "iosxe", CiscoIOSDriver)
@@ -60,6 +61,10 @@ registry.register("hpe", "ilo", HpeIloDriver)
 # HPE MSA storage arrays over the HTTPS XML API (DEVICE_DRIVERS.md §25j).
 registry.register("hpe", "msa", HpeMsaDriver, transport="https")
 registry.register("hpe", "msa", HpeMsaDriver)
+
+# MikroTik RouterOS routers over SSH CLI (DEVICE_DRIVERS.md §25k).
+registry.register("mikrotik", "routeros", MikroTikRouterOSDriver, transport="ssh")
+registry.register("mikrotik", "routeros", MikroTikRouterOSDriver)
 
 # Development/test driver — enables E2E without lab hardware.
 registry.register("fake", "fake", FakeDriver)

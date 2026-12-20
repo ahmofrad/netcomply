@@ -146,11 +146,51 @@ Decisions:
       `TESTING.md`, `PRD.md`, `STATES.md`, `API.md`, `.env.example`.
 - [ ] Live lab validation against a real MSA array.
 
-### 4. MikroTik RouterOS routers
+### 4. MikroTik RouterOS routers — IMPLEMENTED (lab validation pending)
 
-Target: 3 devices, none have a management IP in NetBox yet.
-Open questions: SSH or RouterOS API; router role already exists as
-`edge`/`core`; define safe read capabilities and write scope.
+Target: 3 devices (MikroTik CCR-1016), none have a management IP in NetBox yet.
+
+Decisions:
+- Management path: **SSH CLI on port 22**. It works on RouterOS v6.46+ and v7,
+  is on by default, is encrypted, and reuses the existing Scrapli/asyncssh
+  transport and SSH host-key TOFU policy. The binary API is off by default;
+  its plain login sends the password as text on port 8728, and api-ssl (8729)
+  needs a certificate or modern TLS clients fail. The REST API exists only on
+  RouterOS v7 behind `www-ssl` with a certificate. No new transport type and
+  no new dependency.
+- Role: keep the existing `edge`/`core` roles. NetBox role `router` maps to
+  `edge` by default; the operator can edit it.
+- Read scope: facts, interfaces, resources, hardware health sensors, routes,
+  ARP, neighbors, interface error counters, and redacted config export.
+- Write scope: only `interface.shutdown`, `interface.no_shutdown`, and
+  `interface.set_description` on the standard approval path. No routing,
+  firewall, bridge/VLAN, address, user, reboot, or firmware writes.
+- NetBox: add `device_kind=router`; map MikroTik RouterOS routers to
+  `mikrotik`/`routeros`/`router`/SSH 22. Rows without a management IP stay
+  unsupported until NetBox has a primary IP.
+- [x] Research: compare SSH CLI, binary API, and REST API across RouterOS v6
+      and v7; list the exact read and write commands.
+- [x] Answer scope questions: SSH CLI, existing `edge`/`core` roles, read
+      capabilities listed, interface writes only.
+- [x] Add `vendor=mikrotik`, `platform=routeros`, `device_type=router`,
+      transport `ssh` to schemas, driver registry, frontend form, and device
+      validation. No new role and no migration.
+- [x] Driver module (`app/devices/mikrotik_routeros/`): Scrapli asyncssh
+      transport, host-key TOFU, deterministic `as-value` parsers, facts,
+      interfaces, resources, environment, routes, ARP, neighbors, interface
+      errors, config export/backup.
+- [x] Define safe writes: `interface.shutdown`, `interface.no_shutdown`,
+      `interface.set_description`; block management and default-route
+      interfaces, protected devices, and idempotent NO_CHANGE states.
+- [x] NetBox import: `device_kind=router` reads the `router` role and maps
+      MikroTik routers to `mikrotik`/`routeros`/`router`/SSH 22; report other
+      routers and rows without a management IP as unsupported.
+- [x] Unit fixtures for v6 and v7 output and failure paths; integration tests
+      for device create, reads, write flow, safety blocks, and audit events.
+- [x] Docs: `DEVICE_DRIVERS.md` §25k, `CAPABILITIES.md`, `SECURITY.md`,
+      `TESTING.md`, `PRD.md`, `STATES.md`, `API.md`, `.env.example` if settings
+      are added.
+- [ ] Live lab validation note in `DEVICE_DRIVERS.md` against a real CCR-1016.
 
 ### 5. Hikvision and Dahua cameras
 
@@ -464,6 +504,185 @@ an explicit no-rollback warning in the approval UI.
   `SECURITY.md` auth/TLS notes, `TESTING.md`, `PRD.md` scope note,
   `STATES.md`, `API.md`, and `.env.example`.
 
+## Item 4 scope plan (researched 2026-12-20)
+
+Research sources: MikroTik RouterOS Manual (API, REST API, SSH, Services,
+Scripting, Resource, Health, Identity, RouterBOARD, and the CCR1016-12G
+hardware page), librouteros documentation, and the MikroTik Python 3 API
+example.
+
+### Scope answers
+
+- **Management path: SSH CLI, not the RouterOS binary API or REST API.**
+  - SSH works on RouterOS v6.46+ and v7. The CCR-1016 supports v7 and may
+    still run v6.46, so SSH is the common path. SSH is enabled by default on
+    port 22 and is encrypted by default. It reuses the Scrapli `asyncssh`
+    transport, the credential profile, and the SSH host-key TOFU policy.
+    RouterOS has no enable/privilege mode, so the `enable_secret` field is
+    unused.
+  - The binary API is off by default (`/ip service enable api`, port 8728).
+    From RouterOS 6.43 the plain login sends the password as text, so port
+    8728 exposes credentials on the wire. `api-ssl` on port 8729 needs a
+    certificate installed on the router; without one the service offers only
+    anonymous Diffie-Hellman ciphers that current TLS clients reject. Its
+    structured records are useful, but the secure default is weaker than SSH.
+  - The REST API is a JSON wrapper around the binary API. It exists only on
+    RouterOS v7 over the web server (`www` on port 80, or `www-ssl` on port
+    443 with a certificate). It cannot cover RouterOS v6 devices.
+  - The binary API and REST API can be added later as optional transports if
+    a device needs them. This item uses SSH only.
+- **Role: keep `edge` and `core`.** Both already exist in `DeviceRole`
+  (`STATES.md` §4a). No new role and no migration are needed. NetBox role
+  `router` maps to `edge` by default; the operator can edit it to `core`.
+- **Safe read capabilities:** device facts, interfaces with live state,
+  system resources, hardware health sensors when present, routing table, ARP
+  table, discovered neighbors, interface error counters, and config export
+  with secrets masked. All are OBSERVE/read/LOW and need no approval.
+- **Write scope: interface writes only.** `interface.shutdown` (disable),
+  `interface.no_shutdown` (enable), and `interface.set_description` (comment)
+  on the standard path. Routing, firewall/filter/NAT, addresses, bridge/VLAN,
+  DHCP, users, SNMP, NTP/DNS, queues, reboot, firmware, config import, and
+  file operations stay out of scope. RouterOS has no candidate config; every
+  change applies immediately, so the approval, pre-check, lock, verify, and
+  rollback flow matters more, not less.
+
+### Device identity and import mapping
+
+- Vendor `mikrotik`, platform `routeros`, device type `router` (exists),
+  role `edge` or `core` (exists), transport SSH port 22.
+- NetBox import adds `device_kind=router`. It reads role `router` and maps
+  manufacturer MikroTik plus a RouterOS/CCR model to
+  `mikrotik`/`routeros`/`router`/SSH 22. Other router vendors stay
+  unsupported. The 3 CCR-1016 rows currently have no primary IP in NetBox,
+  so the preview reports them as unsupported until NetBox has a primary IP.
+- Frontend: add a MikroTik vendor option and a
+  "MikroTik RouterOS (SSH)" platform option, force transport SSH, and add the
+  Router option to the NetBox import selector.
+
+### SSH commands used
+
+```text
+/system identity print                    name
+/system resource print                    version, uptime, cpu, cpu-count,
+                                          cpu-frequency, cpu-load, free-memory,
+                                          total-memory, free-hdd-space,
+                                          total-hdd-space, architecture-name,
+                                          board-name, platform
+/system routerboard print                 model, serial-number, firmware-type,
+                                          current-firmware, upgrade-firmware
+                                          (fails or returns nothing on x86/CHR)
+/interface print as-value                 name, type, actual-mtu, l2mtu,
+                                          mac-address, running, disabled, comment
+/interface ethernet monitor <name> once as-value
+                                          status, speed, duplex (ethernet ports)
+/interface print stats as-value           rx/tx byte and error counters
+                                          (v7: /interface ethernet print stats)
+/system health print as-value             name, value, type (sensors only;
+                                          empty on models without sensors)
+/ip route print as-value                  dst-address, gateway, distance,
+                                          active/static/dynamic flags, comment
+/ip arp print as-value                    address, mac-address, interface,
+                                          dynamic/complete
+/ip neighbor print as-value               interface, address, mac-address,
+                                          identity, platform, version
+/export                                   configuration export without secrets
+```
+
+- Use `print as-value` to get deterministic `key=value` records. Field names
+  and some menus differ between v6 and v7, so each parser accepts the known
+  v6 and v7 keys. Never send `/export show-sensitive`. Bound output size and
+  row counts.
+- Do not run interactive commands such as `monitor` without `once`, and do not
+  send `terminal` or file commands that change router state.
+
+### Reads
+
+Existing capabilities, with `routeros` added to supported platforms:
+
+- `device.get_facts` (LOW): name, RouterOS version, board/model, serial,
+  architecture, and uptime.
+- `interface.list`, `interface.get` (LOW): name, type, admin state from
+  `disabled`, oper state from `running`, MTU, L2 MTU, MAC address, description
+  from `comment`, and ethernet speed/duplex where available.
+- `system.get_resources` (LOW): CPU load, memory used/free/total, disk space,
+  uptime, and version.
+- `system.get_environment` (LOW): `/system health print` sensors
+  (temperature, voltage, current, fan speed, power). A model with no sensors
+  returns an empty list, not an error.
+- `routing.get_routes` (LOW): destination, gateway, distance, active/static/
+  dynamic flags, and comment.
+- `arp.list` (LOW): IP, MAC, interface, and dynamic/complete flags.
+- `neighbor.list` (LOW): LLDP, MNDP, and CDP neighbors from `/ip neighbor`.
+- `interface.errors` (LOW): per-interface error counters.
+- `device.get_config`, `config.backup` (LOW): `/export` output with secrets
+  masked through the existing redaction path. Never request sensitive values.
+- `config.diff` and `config.save` are not supported: RouterOS has one
+  configuration and saves changes immediately.
+- `cli.show` and `cli.diagnostic` are not in this item. Add them later only
+  with a fixed RouterOS allow-list.
+
+### Transport, auth, host key, and errors
+
+- SSH only, port 22 by default. One connection per task; close it after the
+  reads or writes. Username and password come from the credential profile; use
+  a dedicated RouterOS user. Read-only tasks can use a read-only group; writes
+  need a group with `write` and `test` policy. Never log passwords.
+- Host-key pinning uses the existing SSH host-key TOFU policy
+  (`get_scrapli_host_key`). A changed host key follows the existing trust and
+  error rules.
+- Timeouts reuse `NETCOMPLY_SSH_CONNECT_TIMEOUT_SECONDS` and
+  `NETCOMPLY_SSH_COMMAND_TIMEOUT_SECONDS`. Add a RouterOS setting only if a
+  command needs a different limit.
+- Error mapping: auth failure -> `AUTHENTICATION_FAILED`; timeout ->
+  `COMMAND_TIMEOUT`; unreachable or TLS/host-key failure -> `DEVICE_UNREACHABLE`;
+  output with `failure:`, `bad command`, `syntax error`, or `no such item` ->
+  `COMMAND_REJECTED`; missing or unexpected output -> `PARSING_FAILED`. Error
+  text is redacted with `redact_text`.
+- Parsing is deterministic code inside the driver. No LLM as parser.
+
+### Write plan
+
+Capabilities: existing `interface.shutdown` (MEDIUM), `interface.no_shutdown`
+(MEDIUM), and `interface.set_description` (LOW), each approval-required, with
+`routeros` added to supported platforms. Parameter models stay unchanged
+(`InterfaceShutdownParams`, `InterfaceNoShutdownParams`,
+`InterfaceSetDescriptionParams`).
+
+1. Standard path: plan with current state and rollback metadata -> human
+   approval -> fresh pre-check -> device write lock -> apply -> verify ->
+   audit.
+2. Pre-check reads the interface by exact name. A missing interface or a
+   protected device blocks at planning. `interface.shutdown` hard-blocks
+   interfaces that hold the device management IP (from `/ip address print`)
+   and the outgoing interface of the default route. Already-disabled or
+   already-enabled targets return NO_CHANGE.
+3. Apply sends `/interface set <name> disabled=yes|no` or
+   `/interface set <name> comment="<text>"`. The interface name must match
+   the pre-check result and is quoted with RouterOS rules; description text
+   uses the existing parameter pattern.
+4. Verification re-reads the interface and checks the `disabled` flag or the
+   `comment` value.
+5. Rollback metadata uses the inverse capability: `interface.no_shutdown` for
+   shutdown, `interface.shutdown` for no_shutdown, and
+   `interface.set_description` with the old comment. If the old comment was
+   empty, the plan reports that there is no reliable inverse and the approval
+   screen says so; it never fakes rollback.
+6. RouterOS has no config commit step. A rejected or failed command marks the
+   item failed and verification does not claim success.
+
+### Tests and docs at implementation
+
+- Unit fixtures with sanitized RouterOS v6 and v7 output for each read and
+  write. Failure paths: timeout, auth failure, bad command, bad or missing
+  output, empty health sensors, partial rows, and host-key behavior.
+- Integration tests through the driver factory and the transport mock layer:
+  device create, facts and reads, interface write flow, safety blocks,
+  protected-device block, NetBox `device_kind=router` preview and confirm,
+  permission checks, and audit events.
+- Docs: `DEVICE_DRIVERS.md` §25k, `CAPABILITIES.md` support matrix,
+  `SECURITY.md` auth and host-key notes, `TESTING.md`, `PRD.md` scope note,
+  `STATES.md`, `API.md`, and `.env.example` only if new settings are added.
+
 ## Progress log
 
 - 2026-12-16: Goal created from live NetBox reads.
@@ -496,6 +715,12 @@ against a real iLO.
   HTTPS XML API on port 443 with a `monitor` user; no storage writes in this
   item; MSA 2040/2050/2060 arrays only, D2700/D3610 enclosures unsupported.
   Coding has not started.
+- 2026-12-20: Item 4 (MikroTik RouterOS) scope plan written after researching
+  RouterOS SSH, binary API, and REST API across v6 and v7. Decision: SSH CLI
+  on port 22, keep the existing `edge`/`core` roles, read-only reads first,
+  and only interface shutdown/no-shutdown/description writes on the standard
+  approval path; NetBox `device_kind=router` maps MikroTik to
+  `mikrotik`/`routeros`/`router`/SSH 22. Coding has not started.
 - 2026-12-19: Item 3 implemented: HPE MSA driver (`app/devices/hpe_msa/`),
   platform `hpe`/`msa`, device type and role `storage`, `device.get_facts`
   extended to `msa`, read-only capabilities `storage.get_health`,
@@ -507,3 +732,26 @@ against a real iLO.
   Ruff, mypy, unit tests (75 passed), frontend typecheck and Vitest (1 passed),
   and integration tests `test_hpe_msa_ops.py` + `test_netbox_inventory_import.py`
   (17 passed). Remaining: live lab validation against a real MSA array.
+- 2026-12-20: Item 4 implemented: MikroTik RouterOS SSH driver
+  (`app/devices/mikrotik_routeros/`), vendor `mikrotik` / platform `routeros` /
+  device type `router` with existing `edge`/`core` roles, read capabilities
+  (facts, interfaces, resources, environment sensors, routes, ARP, neighbors,
+  interface errors, config export/backup), approval-gated interface writes
+  (`interface.shutdown`, `interface.no_shutdown`, `interface.set_description`)
+  with management-IP/default-route and protected-device blocks, NO_CHANGE
+  states, and description rollback only when the old comment is non-empty,
+  NetBox `device_kind=router` import mapping (MikroTik RouterOS/CCR ->
+  mikrotik/routeros/router/edge/SSH 22; other routers and missing-IP rows
+  unsupported), frontend form/import selector/approval Rollback column, unit
+  and integration tests, and docs. Remaining before closing item 4: live lab
+  validation against a real CCR-1016.
+- 2026-12-20: Item 4 integration tests run against the test Postgres
+  (`netcomply_test` in the local `netcomply-db-1` container after starting
+  Docker Desktop): `tests/integration/test_mikrotik_routeros_ops.py` and
+  `tests/integration/test_netbox_inventory_import.py` passed (21 passed).
+  Fixed two test-only issues found on the first run: the viewer check now
+  asserts the real default viewer permission (`device.read`, no
+  `task.create`) because `interface.list` is for operator and above, and the
+  NetBox router test now uses distinct IPs (`10.250.9.10/.11`) so it does not
+  collide with the existing partial-import test rows. Live lab validation
+  against a real CCR-1016 is still pending.

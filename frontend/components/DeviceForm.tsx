@@ -133,6 +133,7 @@ export default function DeviceForm({
                 platform === "fortianalyzer" ||
                 platform === "ilo" ||
                 platform === "msa";
+              const isSshOnly = platform === "routeros";
               const nextDeviceType: DeviceFormValues["device_type"] =
                 platform === "fmc" || platform === "fortimanager" || platform === "fortianalyzer"
                   ? "management"
@@ -144,6 +145,8 @@ export default function DeviceForm({
                         ? "server"
                         : platform === "msa"
                           ? "storage"
+                        : platform === "routeros"
+                          ? "router"
                         : platform === "nxos"
                           ? "switch"
                           : form.device_type === "router"
@@ -153,10 +156,17 @@ export default function DeviceForm({
                 ...form,
                 platform,
                 device_type: nextDeviceType,
-                transport: isHttps ? "https" : form.transport === "https" ? "ssh" : form.transport,
-                ssh_port:
-                  isHttps
-                    ? 443
+                transport: isHttps
+                  ? "https"
+                  : isSshOnly
+                    ? "ssh"
+                    : form.transport === "https"
+                      ? "ssh"
+                      : form.transport,
+                ssh_port: isHttps
+                  ? 443
+                  : isSshOnly
+                    ? 22
                     : form.ssh_port === 443
                       ? form.transport === "netconf"
                         ? 830
@@ -177,6 +187,7 @@ export default function DeviceForm({
             <option value="fmc">Cisco FMC (Firepower Management Center, REST)</option>
             <option value="ilo">HPE ProLiant (iLO Redfish)</option>
             <option value="msa">HPE MSA (XML API)</option>
+            <option value="routeros">MikroTik RouterOS (SSH)</option>
             <option value="fake">Fake (development)</option>
           </select>
         </label>
@@ -212,8 +223,8 @@ export default function DeviceForm({
           Transport
           <select
             className="select"
-            value={form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer" || form.platform === "ilo" || form.platform === "msa" ? "https" : form.transport}
-            disabled={form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer" || form.platform === "ilo" || form.platform === "msa"}
+            value={form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer" || form.platform === "ilo" || form.platform === "msa" ? "https" : form.platform === "routeros" ? "ssh" : form.transport}
+            disabled={form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer" || form.platform === "ilo" || form.platform === "msa" || form.platform === "routeros"}
             onChange={(e) => {
               const transport = e.target.value as "ssh" | "https" | "netconf" | "restconf";
               setForm({

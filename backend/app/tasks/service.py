@@ -251,7 +251,7 @@ class TaskService:
                     http_status=403,
                 )
             device_kind: Literal[
-                "switch", "firewall", "ftd", "server", "storage"
+                "switch", "firewall", "ftd", "server", "storage", "router"
             ] = "switch"
             preview_id: uuid.UUID | None = None
             if import_request is False:
@@ -270,7 +270,9 @@ class TaskService:
                         "No current NetBox import preview was found. "
                         "Ask to import devices from NetBox first."
                     )
-            elif import_request in ("switch", "firewall", "ftd", "server", "storage"):
+            elif import_request in (
+                "switch", "firewall", "ftd", "server", "storage", "router"
+            ):
                 device_kind = import_request
             from app.inventory.netbox_import_tasks import create_netbox_import_task
 

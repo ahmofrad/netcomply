@@ -38,7 +38,9 @@ def build_scrapli_kwargs(
     return kwargs
 
 
-async def open_scrapli_conn(conn: Any, target: ConnectionTarget, secret: Any) -> Any:
+async def open_scrapli_conn(
+    conn: Any, target: ConnectionTarget, secret: Any, *, allow_escalation: bool = True
+) -> Any:
     try:
         await conn.open()
     except Exception as exc:  # scrapli raises broad types; normalize cleanly
@@ -58,6 +60,8 @@ async def open_scrapli_conn(conn: Any, target: ConnectionTarget, secret: Any) ->
             details={"device_id": target.device_id},
         ) from exc
 
+    if not allow_escalation:
+        return conn
     prompt = await conn.channel.get_prompt()
     if not prompt.rstrip().endswith("#") and getattr(secret, "enable_secret", None):
         try:

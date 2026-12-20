@@ -29,12 +29,13 @@ export default function AddDevicePage() {
       const isStorage = values.platform === "msa";
       const isFirewall =
         values.platform === "fortios" || values.platform === "ftd" || values.platform === "asa";
+      const isMikroTik = values.platform === "routeros";
       const device = await api.createDevice({
         hostname: values.hostname,
         management_ip: values.management_ip,
-        vendor: values.platform === "fake" ? "fake" : isServer || isStorage ? "hpe" : isFortinet ? "fortinet" : "cisco",
+        vendor: values.platform === "fake" ? "fake" : isMikroTik ? "mikrotik" : isServer || isStorage ? "hpe" : isFortinet ? "fortinet" : "cisco",
         platform: values.platform,
-        device_type: isServer
+        device_type: isMikroTik ? "router" : isServer
           ? "server"
           : isStorage
             ? "storage"
@@ -72,7 +73,7 @@ export default function AddDevicePage() {
       <div className="topbar mt-4">
         <div className="title">
           <h1>Add Device</h1>
-          <p>Register a Cisco IOS / IOS-XE switch, a Cisco Secure Firewall (FTD), a FortiGate firewall, an HPE ProLiant server, or an HPE MSA storage array for management.</p>
+          <p>Register a Cisco IOS / IOS-XE switch, a Cisco Secure Firewall (FTD), a FortiGate firewall, an HPE ProLiant server, an HPE MSA storage array, or a MikroTik RouterOS router for management.</p>
         </div>
       </div>
       <div className="card panel wide">

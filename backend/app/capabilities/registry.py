@@ -571,6 +571,7 @@ register(
                 "ftd",
                 "fmc",
                 "ilo",
+                "routeros",
                 "msa",
             }
         ),
@@ -604,6 +605,7 @@ register(
                 "ftd",
                 "fmc",
                 "ilo",
+                "routeros",
             }
         ),
     )
@@ -632,6 +634,7 @@ register(
                 "ftd",
                 "fmc",
                 "ilo",
+                "routeros",
             }
         ),
     )
@@ -667,7 +670,7 @@ register(
         parameters_model=GetConfigParams,
         approval_required=False,
         supported_platforms=frozenset(
-            {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortiweb"}
+            {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortiweb", "routeros"}
         ),
     )
 )
@@ -684,7 +687,7 @@ register(
         parameters_model=ConfigBackupParams,
         approval_required=False,
         supported_platforms=frozenset(
-            {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortiweb"}
+            {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortiweb", "routeros"}
         ),
     )
 )
@@ -704,7 +707,7 @@ register(
         permission="interface.errors",
         parameters_model=InterfaceErrorsParams,
         approval_required=False,
-        supported_platforms=frozenset({"iosxe", "ios", "nxos", "asa", "fake"}),
+        supported_platforms=frozenset({"iosxe", "ios", "nxos", "asa", "fake", "routeros"}),
     )
 )
 
@@ -713,21 +716,21 @@ register(
 # IOS/IOS-XE, NX-OS, ASA, FortiOS, FortiWeb, and FortiAnalyzer.
 _READ_PLATFORMS = frozenset({"iosxe", "ios", "fake"})
 _READ_PLATFORM_OVERRIDES: dict[str, frozenset[str]] = {
-    "neighbor.list": frozenset({"iosxe", "ios", "nxos", "fake", "fortios"}),
+    "neighbor.list": frozenset({"iosxe", "ios", "nxos", "fake", "fortios", "routeros"}),
     "vlan.list": frozenset({"iosxe", "ios", "nxos", "fake", "fortios"}),
     "mac.list": frozenset({"iosxe", "ios", "nxos", "fake"}),
-    "arp.list": frozenset({"iosxe", "ios", "nxos", "asa", "fake", "fortios"}),
+    "arp.list": frozenset({"iosxe", "ios", "nxos", "asa", "fake", "fortios", "routeros"}),
     "system.get_resources": frozenset(
-        {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortiweb"}
+        {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortiweb", "routeros"}
     ),
-    "system.get_environment": frozenset({"iosxe", "ios", "nxos", "fake"}),
+    "system.get_environment": frozenset({"iosxe", "ios", "nxos", "fake", "routeros"}),
     "system.get_logs": frozenset(
         {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortianalyzer"}
     ),
     "system.get_inventory": frozenset(
         {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortiweb"}
     ),
-    "routing.get_routes": frozenset({"iosxe", "ios", "nxos", "asa", "fake", "fortios"}),
+    "routing.get_routes": frozenset({"iosxe", "ios", "nxos", "asa", "fake", "fortios", "routeros"}),
     "routing.get_neighbors": frozenset({"iosxe", "ios", "nxos", "asa", "fake", "fortios"}),
     "redundancy.list": frozenset({"iosxe", "ios", "nxos", "fake"}),
     "config.diff": frozenset({"iosxe", "ios", "nxos", "fake"}),
@@ -907,7 +910,9 @@ register(
         permission="interface.shutdown",
         parameters_model=InterfaceShutdownParams,
         approval_required=True,
-        supported_platforms=frozenset({"iosxe", "ios", "nxos", "asa", "fake", "fortios", "ftd"}),
+        supported_platforms=frozenset(
+            {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "ftd", "routeros"}
+        ),
     )
 )
 
@@ -922,7 +927,9 @@ register(
         permission="interface.no_shutdown",
         parameters_model=InterfaceNoShutdownParams,
         approval_required=True,
-        supported_platforms=frozenset({"iosxe", "ios", "nxos", "asa", "fake", "fortios", "ftd"}),
+        supported_platforms=frozenset(
+            {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "ftd", "routeros"}
+        ),
     )
 )
 
@@ -937,7 +944,9 @@ register(
         permission="interface.set_description",
         parameters_model=InterfaceSetDescriptionParams,
         approval_required=True,
-        supported_platforms=frozenset({"iosxe", "ios", "nxos", "asa", "fake", "fortios", "ftd"}),
+        supported_platforms=frozenset(
+            {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "ftd", "routeros"}
+        ),
     )
 )
 

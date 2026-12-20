@@ -82,6 +82,10 @@ and normalizes spelling ("Wireless Controller" → `wireless_controller`).
 | `server` | Physical servers with a management controller (for example HPE ProLiant iLO). |
 | `out_of_band` | OOB management devices. |
 
+MikroTik RouterOS routers use the existing `edge` or `core` roles. NetBox role
+`router` maps to `edge` by default during NetBox import; no `router` role is
+added.
+
 Sites (the former free-text `devices.site` column) are first-class objects —
 see DATA_MODEL.md §9.1; no enum is defined for them (operators create sites
 freely through `/api/v1/sites`).

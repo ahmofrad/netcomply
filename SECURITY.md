@@ -925,6 +925,21 @@ verification. The password, login hash, and session key are never logged; the
 session key stays in memory only and is closed best effort. No storage write
 capability exists in this release.
 
+MikroTik RouterOS routers are managed through SSH on port 22 with the existing
+Scrapli/asyncssh transport and SSH host-key TOFU policy
+(`get_scrapli_host_key`). RouterOS has no enable/privilege mode, so
+`enable_secret` is unused. Use a dedicated RouterOS user: read-only group for
+read tasks, and `write` plus `test` policy for interface writes. Passwords are
+never logged; a missing username fails before connecting. The driver uses a
+fixed CLI read allow-list and never sends `/export show-sensitive` or
+interactive `monitor` commands. Interface writes (`interface.shutdown`,
+`interface.no_shutdown`, `interface.set_description`) require approval and
+block protected devices; shutdown hard-blocks the interface holding the
+device management IP and the active default-route interface. RouterOS applies
+changes immediately, so the pre-check, lock, verification, and rollback
+metadata are the only safety controls. No routing, firewall, bridge/VLAN,
+address, user, reboot, firmware, or file writes are supported.
+
 The notification stream (`GET /api/v1/notifications/stream`) uses the same
 login as other endpoints. EventSource cannot send headers, so it passes the
 token as the `token` query parameter; it returns only notifications visible

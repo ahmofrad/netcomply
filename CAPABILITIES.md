@@ -713,6 +713,43 @@ ports and cannot confirm their state.
 
 No `storage.*` write capability is registered.
 
+**MikroTik RouterOS expansion (item 4):**
+
+- MikroTik RouterOS (`vendor=mikrotik`, `platform=routeros`,
+  `device_type=router`, `role=edge` or `core`, `transport=ssh` port 22): reads
+  `device.get_facts`, `interface.list`, `interface.get`,
+  `system.get_resources`, `system.get_environment`, `routing.get_routes`,
+  `arp.list`, `neighbor.list`, `interface.errors`, `device.get_config`, and
+  `config.backup`. All are OBSERVE/read/LOW with no approval. The driver uses
+  fixed RouterOS CLI read commands and `print as-value` output; it never sends
+  `/export show-sensitive`.
+- Approval-gated writes: `interface.shutdown` (MEDIUM),
+  `interface.no_shutdown` (MEDIUM), and `interface.set_description` (LOW).
+  Shutdown hard-blocks the interface that holds the management IP and the
+  active default-route interface; protected devices block all writes. Already
+  in-state targets return NO_CHANGE. Description rollback is present only when
+  the old comment is non-empty; an empty old comment reports no reliable
+  inverse. No routing, firewall, bridge/VLAN, address, user, reboot, firmware,
+  or file writes are supported.
+- `cli.show`, `cli.diagnostic`, `config.diff`, and `config.save` are not
+  supported on `routeros`.
+
+**RouterOS capabilities support matrix (platform `routeros` only):**
+
+| Capability | Access | Risk | Platforms |
+|---|---|---|---|
+| `device.get_facts` | read | LOW | `routeros` (also other platforms) |
+| `interface.list`, `interface.get` | read | LOW | `routeros` (also other platforms) |
+| `system.get_resources` | read | LOW | `routeros` (also other platforms) |
+| `system.get_environment` | read | LOW | `routeros` (also other platforms) |
+| `routing.get_routes` | read | LOW | `routeros` (also other platforms) |
+| `arp.list` | read | LOW | `routeros` (also other platforms) |
+| `neighbor.list` | read | LOW | `routeros` (also other platforms) |
+| `interface.errors` | read | LOW | `routeros` (also other platforms) |
+| `device.get_config`, `config.backup` | read | LOW | `routeros` (also other platforms) |
+| `interface.shutdown`, `interface.no_shutdown` | write | MEDIUM | `routeros` (also other platforms) |
+| `interface.set_description` | write | LOW | `routeros` (also other platforms) |
+
 ## 7a. External MCP invocation (implemented)
 
 `external.mcp.invoke` is the fixed internal capability for one governed
@@ -764,8 +801,9 @@ generic MCP write capabilities and are not generally executable by the AI: the
 AI cannot select them as actions, supply rows, choose a server, or pick tools.
 The backend enters this workflow only from the explicit chat commands
 **Import devices from NetBox** (switches by default), **Import switches from
-NetBox**, **Import firewalls from NetBox**, and **Confirm NetBox import**, or
-from the switches/firewalls/servers selector on the Devices page, or from the two
+NetBox**, **Import firewalls from NetBox**, **Import routers from NetBox**, and
+**Confirm NetBox import**, or
+from the switches/firewalls/servers/storage/routers selector on the Devices page, or from the two
 dedicated API endpoints (API.md §9.2c). Both are OBSERVE/read, LOW risk, no
 approval, no device driver, and an empty supported-platform set.
 
@@ -773,7 +811,7 @@ approval, no device driver, and an empty supported-platform set.
 |---|---|---|
 | Version | `1.0` | `1.0` |
 | Permission | `device.create` (plus `mcp.invoke` to queue; execution also requires `mcp.use`) | Same |
-| Input | `device_kind` — `switch` (default), `firewall`, `ftd`, `server`, or `storage`; unknown fields are rejected | `preview_id` (UUID) only; unknown fields rejected |
+| Input | `device_kind` — `switch` (default), `firewall`, `ftd`, `server`, `storage`, or `router`; unknown fields are rejected | `preview_id` (UUID) only; unknown fields rejected |
 | Effect | Reads NetBox and creates an owner-bound preview; changes no inventory | Creates only the preview's `new` rows; never updates existing rows |
 | Target | One non-device target, `target_type: "netbox_inventory_import"` | Same, carrying `preview_id` |
 
@@ -786,16 +824,18 @@ an incomplete record) are called; the arguments are backend-built from the
 tool's own schema. A missing required tool, unsupported argument schema, failed
 call, or unrecognized result shape fails the preview without adding devices.
 
-**Candidate rules.** A record is a candidate only on affirmative switch or
-firewall role evidence (`device_kind`/`kind` is `switch` or `firewall`, or the
-role slug/name contains `switch` or `firewall`, or is `access`, `distribution`,
-or `core`); a hostname is never used to infer a device type.
+**Candidate rules.** A record is a candidate only on affirmative role evidence
+for the chosen device kind (switch, firewall, server, storage, or router: the
+role slug/name contains the kind, or is `access`, `distribution`, or `core` for
+switches); a hostname is never used to infer a device type.
 The primary management IP is required and any CIDR prefix is stripped.
 Vendor/platform mapping is an allow-list: Cisco IOS/IOS-XE, Cisco Secure
 Firewall Threat Defense (Cisco FTD via FMC REST), Fortinet FortiOS, HPE
-ProLiant iLO servers, and HPE MSA 2040/2050/2060 storage arrays only; anything
-else (including other MSA generations and D2700/D3610 expansion enclosures) is
-`unsupported`, never guessed. Within one NetBox result
+ProLiant iLO servers, HPE MSA 2040/2050/2060 storage arrays, and MikroTik
+RouterOS/CCR routers only; anything else (including other router vendors,
+MikroTik models that are not RouterOS/CCR, other MSA generations, and
+D2700/D3610 expansion enclosures) is `unsupported`, never guessed. NetBox role
+`router` maps to the existing `edge` role for MikroTik routers. Within one NetBox result
 only the first record for a hostname or management IP can be `new`; a later
 record repeating either is classified `conflict`, so a duplicated NetBox entry
 never yields two devices. Each candidate is classified as exactly one of:

@@ -987,6 +987,29 @@ transport and never a real MSA array. NetBox storage import tests cover the
 `storage` role preview/confirm flow, HPE MSA 2040/2050/2060 mapping, and
 D2700/D3610 enclosure and unsupported storage reporting as `unsupported`.
 
+### 30f. MikroTik RouterOS SSH driver contracts
+
+`backend/tests/unit/test_mikrotik_routeros_driver.py` uses a fixture
+connection with sanitized RouterOS v6 and v7 `print as-value` output. It
+covers the scoped capability set and registry driver selection, quoted/escaped
+value parsing, facts, interfaces with management-IP/default-route `is_uplink`
+flags, speed/duplex monitor fallback, resources, environment sensors and the
+empty-sensor case, routes, ARP, neighbors, interface errors with the legacy
+stats fallback, config export without `show-sensitive`, exact write command
+formatting, timeout/auth/unreachable error mapping, command rejection with
+redacted text, parsing failures, config type rejection, and host-key
+fingerprint reading. `backend/tests/integration/test_mikrotik_routeros_ops.py`
+covers device creation (`mikrotik`/`routeros`/`router`/ssh 22), all read
+capabilities through OBSERVE tasks, the full `interface.shutdown` plan ->
+approval -> execute -> verify flow plus `interface.set_description` rollback
+metadata, empty-comment no-inverse planning, NO_CHANGE on an already-disabled
+port, management-IP/default-route and protected-device blocks, rejection of
+out-of-scope writes, viewer/operator permission checks, and audit events, using
+the fixture connection and never a real router. NetBox router import tests
+cover the `router` role preview/confirm flow, MikroTik RouterOS/CCR mapping to
+`mikrotik`/`routeros`/`router`/edge/ssh 22, and other router vendors and rows
+without a management IP reported as `unsupported`.
+
 ---
 
 # 31. Load Safety

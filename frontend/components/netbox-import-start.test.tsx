@@ -15,6 +15,7 @@ describe("NetboxImportButton", () => {
     expect(html).toContain("<option value=\"firewall\">Firewalls</option>");
     expect(html).toContain("<option value=\"server\">Servers</option>");
     expect(html).toContain("<option value=\"storage\">Storage</option>");
+    expect(html).toContain("<option value=\"router\">Routers</option>");
     expect(html).toContain("Import from NetBox");
   });
 });

@@ -215,6 +215,7 @@ async def test_ftd_reads_facts_and_interfaces():
             "model": "Cisco Secure Firewall 3110 Threat Defense",
             "serial_number": "JAD24500ABC",
             "os_version": "7.4.2",
+            "architecture": None,
             "uptime_seconds": None,
         }
         interfaces = await driver.list_interfaces()

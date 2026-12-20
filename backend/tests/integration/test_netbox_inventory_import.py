@@ -349,9 +349,85 @@ async def test_preview_accepts_100_candidates_and_rejects_101(client, monkeypatc
 
 async def test_preview_rejects_unknown_device_kind(client):
     response = await client.post(
-        "/api/v1/devices/netbox-import/preview", json={"device_kind": "router"}
+        "/api/v1/devices/netbox-import/preview", json={"device_kind": "printer"}
     )
     assert response.status_code == 422
+
+
+async def test_router_preview_imports_mikrotik_router_and_reports_others_unsupported(
+    client, monkeypatch
+):
+    rows = [
+        {
+            "id": 31001,
+            "name": "CCR-HQ-01",
+            "primary_ip4": {"address": "10.250.9.10/24"},
+            "device_type": {
+                "model": "CCR1016-12G",
+                "manufacturer": {"name": "MikroTik"},
+            },
+            "platform": {"slug": "routeros"},
+            "role": {"slug": "router", "name": "Router"},
+            "site": {"name": "NetBox Lab"},
+        },
+        {
+            "id": 31002,
+            "name": "RTR-JUNOS-01",
+            "primary_ip4": {"address": "10.250.9.11/24"},
+            "device_type": {
+                "model": "MX204",
+                "manufacturer": {"name": "Juniper"},
+            },
+            "platform": {"slug": "junos"},
+            "role": {"slug": "router", "name": "Router"},
+            "site": {"name": "NetBox Lab"},
+        },
+        {
+            "id": 31003,
+            "name": "CCR-NO-IP",
+            "primary_ip4": None,
+            "device_type": {
+                "model": "CCR1016-12G",
+                "manufacturer": {"name": "MikroTik"},
+            },
+            "platform": {"slug": "routeros"},
+            "role": {"slug": "router", "name": "Router"},
+            "site": {"name": "NetBox Lab"},
+        },
+    ]
+    calls = await _netbox(client, monkeypatch, rows)
+    queued = await client.post(
+        "/api/v1/devices/netbox-import/preview", json={"device_kind": "router"}
+    )
+    assert queued.status_code == 202, queued.text
+    task = await _wait(client, queued.json()["id"])
+    assert task["status"] == "SUCCESS", (task.get("error_code"), task.get("error_message"))
+    preview = (await client.get(f"/api/v1/tasks/{task['id']}/results")).json()["items"][0][
+        "data"
+    ]
+    assert calls[0] == ("netbox_device_by_role", {"role": "router"})
+    assert preview["device_kind"] == "router"
+    assert preview["new_count"] == 1
+    assert preview["unsupported_count"] == 2
+    candidates = {item["hostname"]: item for item in preview["candidates"]}
+    assert candidates["CCR-HQ-01"]["platform"] == "routeros"
+    assert candidates["CCR-HQ-01"]["device_type"] == "router"
+    assert candidates["CCR-HQ-01"]["role"] == "edge"
+    assert candidates["RTR-JUNOS-01"]["status"] == "unsupported"
+    assert candidates["CCR-NO-IP"]["status"] == "unsupported"
+
+    confirmed = await client.post(
+        "/api/v1/devices/netbox-import/confirm", json={"preview_id": preview["preview_id"]}
+    )
+    confirm_task = await _wait(client, confirmed.json()["id"])
+    assert confirm_task["status"] == "SUCCESS", confirm_task
+    device = (await client.get("/api/v1/devices?search=CCR-HQ-01")).json()["items"][0]
+    assert device["vendor"] == "mikrotik"
+    assert device["platform"] == "routeros"
+    assert device["device_type"] == "router"
+    assert device["role"] == "edge"
+    assert device["transport"] == {"type": "ssh", "port": 22}
+    assert device["credential_profile_id"] is None
 
 
 async def test_preview_conflicts_and_expiry_never_overwrite_inventory(client, monkeypatch):

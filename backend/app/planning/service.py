@@ -1455,11 +1455,11 @@ class PlanningService:
                 }
             elif capability == "interface.no_shutdown" and interface.admin_status == "down":
                 rollback = {"capability": "interface.shutdown", "interface": interface.short_name}
-            elif capability == "interface.set_description":
+            elif capability == "interface.set_description" and interface.description:
                 rollback = {
                     "capability": "interface.set_description",
                     "interface": interface.short_name,
-                    "description": interface.description or "",
+                    "description": interface.description,
                 }
             elif capability == "interface.set_vlan" and interface.access_vlan is not None:
                 rollback = {

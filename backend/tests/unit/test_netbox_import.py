@@ -346,15 +346,84 @@ def test_non_hpe_storage_is_unsupported():
         )
 
 
-def test_intent_params_accept_switch_firewall_ftd_server_or_storage_only():
+def test_mikrotik_ccr_router_maps_to_routeros_edge_ssh():
+    payload = _mapping(
+        {
+            "id": 77,
+            "name": "CCR-HQ-01",
+            "primary_ip4": {"address": "10.60.0.1/24"},
+            "device_type": {
+                "model": "CCR1016-12G",
+                "manufacturer": {"name": "MikroTik"},
+            },
+            "platform": {"slug": "routeros"},
+            "role": {"slug": "router", "name": "Router"},
+            "site": {"name": "HQ"},
+        }
+    )
+    assert payload.vendor == "mikrotik"
+    assert payload.platform == "routeros"
+    assert payload.device_type == "router"
+    assert payload.role == "edge"
+    assert payload.transport.model_dump() == {"type": "ssh", "port": 22}
+    assert payload.credential_profile_id is None
+
+
+def test_other_router_vendors_and_non_routeros_mikrotik_are_unsupported():
+    with pytest.raises(ValueError, match="Only supported"):
+        _mapping(
+            {
+                "name": "RTR-JUNOS-01",
+                "primary_ip4": {"address": "10.60.0.2/24"},
+                "device_type": {
+                    "model": "MX204",
+                    "manufacturer": {"name": "Juniper"},
+                },
+                "platform": {"slug": "junos"},
+                "role": {"slug": "router", "name": "Router"},
+            }
+        )
+    with pytest.raises(ValueError, match="Only MikroTik RouterOS"):
+        _mapping(
+            {
+                "name": "RTR-MIKROTIK-02",
+                "primary_ip4": {"address": "10.60.0.3/24"},
+                "device_type": {
+                    "model": "hEX S",
+                    "manufacturer": {"name": "MikroTik"},
+                },
+                "platform": None,
+                "role": {"slug": "router", "name": "Router"},
+            }
+        )
+
+
+def test_router_without_management_ip_is_unsupported():
+    with pytest.raises(ValueError, match="hostname and primary management IP"):
+        _mapping(
+            {
+                "name": "CCR-NO-IP",
+                "primary_ip4": None,
+                "device_type": {
+                    "model": "CCR1016-12G",
+                    "manufacturer": {"name": "MikroTik"},
+                },
+                "platform": {"slug": "routeros"},
+                "role": {"slug": "router", "name": "Router"},
+            }
+        )
+
+
+def test_intent_params_accept_switch_firewall_ftd_server_storage_or_router_only():
     assert NetboxImportParams.model_validate({}).device_kind == "switch"
     assert NetboxImportParams.model_validate({"device_kind": "switch"}).device_kind == "switch"
     assert NetboxImportParams.model_validate({"device_kind": "firewall"}).device_kind == "firewall"
     assert NetboxImportParams.model_validate({"device_kind": "ftd"}).device_kind == "ftd"
     assert NetboxImportParams.model_validate({"device_kind": "server"}).device_kind == "server"
     assert NetboxImportParams.model_validate({"device_kind": "storage"}).device_kind == "storage"
+    assert NetboxImportParams.model_validate({"device_kind": "router"}).device_kind == "router"
     with pytest.raises(ValidationError):
-        NetboxImportParams.model_validate({"device_kind": "router"})
+        NetboxImportParams.model_validate({"device_kind": "printer"})
 
 
 @pytest.mark.parametrize(
@@ -371,6 +440,8 @@ def test_intent_params_accept_switch_firewall_ftd_server_or_storage_only():
         ("Add NetBox ProLiant servers to devices", "server"),
         ("Import storage from NetBox", "storage"),
         ("Add NetBox MSA arrays to devices", "storage"),
+        ("Import routers from NetBox", "router"),
+        ("Add NetBox MikroTik routers to devices", "router"),
         ("Confirm NetBox import", False),
         ("List devices from NetBox", None),
         ("Import switches from another CMDB", None),

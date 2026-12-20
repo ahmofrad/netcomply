@@ -1052,6 +1052,90 @@ do that before production use.
 
 ---
 
+## 25k. MikroTik RouterOS Driver (SSH CLI)
+
+MikroTik RouterOS routers (for example CCR-1016) are managed through the
+RouterOS SSH CLI on port 22. SSH is on by default, works on RouterOS v6.46+
+and v7, and reuses the existing Scrapli `asyncssh` transport and host-key TOFU
+policy. RouterOS has no enable/privilege mode, so `enable_secret` is unused.
+
+```text
+Driver:    MikroTikRouterOSDriver (app/devices/mikrotik_routeros/driver.py)
+Platform:  vendor mikrotik, platform routeros, device type router,
+           role edge or core (existing roles), transport ssh (default port 22)
+
+Settings (reused, no new settings):
+  NETCOMPLY_SSH_CONNECT_TIMEOUT_SECONDS
+  NETCOMPLY_SSH_COMMAND_TIMEOUT_SECONDS
+
+Credentials (credential profile):
+  username/password = RouterOS user. Use a dedicated user; read tasks can use
+  a read-only group, writes need write and test policy. Passwords are never
+  logged. A missing username fails before connecting.
+
+Commands used:
+  /system identity print
+  /system resource print as-value
+  /system routerboard print as-value   (optional; absent on x86/CHR)
+  /interface print as-value
+  /interface ethernet monitor <name> once as-value   (speed/duplex, optional)
+  /interface print stats as-value       (v7 fallback: /interface ethernet print stats)
+  /system health print as-value         (empty list on models without sensors)
+  /ip route print as-value
+  /ip arp print as-value
+  /ip neighbor print as-value
+  /export                               (never /export show-sensitive)
+  Write: /interface set "<name>" disabled=yes|no
+         /interface set "<name>" comment="<text>"
+
+Reads (OBSERVE/read/LOW, normalized):
+  device.get_facts        name, RouterOS version, board/model, serial,
+                          architecture, uptime
+  interface.list/get      name, type, admin/oper state, MTU, L2 MTU, MAC,
+                          comment as description, speed/duplex; marks the
+                          management-IP and active default-route interfaces as
+                          is_uplink for shutdown safety
+  system.get_resources    CPU load, memory used/free/total, disk space,
+                          uptime, version
+  system.get_environment  hardware health sensors (temperature, voltage,
+                          current, fan, power) as sensor entries; empty on
+                          models without sensors
+  routing.get_routes      destination, gateway, distance, protocol/flags,
+                          comment
+  arp.list                IP, MAC, interface, dynamic/complete
+  neighbor.list           LLDP/MNDP/CDP neighbors
+  interface.errors        per-interface rx/tx/CRC error counters
+  device.get_config, config.backup  /export output through the redaction path
+
+Writes (plan -> approval -> pre-check -> lock -> apply -> verify -> audit):
+  interface.shutdown (MEDIUM)      disabled=yes; blocks management-IP and
+                                   default-route interfaces; NO_CHANGE when
+                                   already disabled; rollback = no_shutdown
+  interface.no_shutdown (MEDIUM)   disabled=no; NO_CHANGE when already up;
+                                   rollback = shutdown
+  interface.set_description (LOW)  comment="<text>"; NO_CHANGE when the comment
+                                   matches; rollback = old comment when set,
+                                   otherwise no reliable inverse
+  Protected devices block writes. Missing interfaces block at planning.
+  RouterOS applies changes immediately (no candidate config or commit step).
+
+Not supported for routeros: cli.show, cli.diagnostic, config.diff,
+config.save, routing/firewall/bridge/VLAN/address/user/reboot/firmware/file
+writes, and interactive commands such as monitor without once.
+
+Error mapping: auth failure -> AUTHENTICATION_FAILED; timeout ->
+COMMAND_TIMEOUT; unreachable or host-key failure -> DEVICE_UNREACHABLE;
+output with failure:, bad command, syntax error, or no such item ->
+COMMAND_REJECTED; missing/unexpected as-value output -> PARSING_FAILED.
+Error text is redacted with redact_text.
+
+Status: implemented with RouterOS v6 and v7 `print as-value` fixtures
+(tests/unit/test_mikrotik_routeros_driver.py and
+integration/test_mikrotik_routeros_ops.py). NOT yet validated against a live
+CCR-1016; do that before production use.
+
+---
+
 ## 26. UI Relationship
 
 The device inventory and task views represented in:
