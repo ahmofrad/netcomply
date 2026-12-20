@@ -694,6 +694,10 @@ ports and cannot confirm their state.
 - FortiWeb WAF (`fortiweb`): reads `waf.virtual_server.list`, `waf.server_pool.list`, `waf.policy.list`, `waf.cert.list`, `waf.logs.attack`, `waf.logs.traffic`, `waf.ip_list.list` plus `device.get_facts`, `interface.list`, `system.get_resources`, `system.get_inventory`, `system.get_clock`, `ha.status`, `config.backup`, `device.get_config`; writes `waf.server_pool.set_member_status`, `waf.ip_list.add`, `waf.ip_list.remove`, `waf.policy.set_status`.
 - Cisco Routers (`device_type=router`), NX-OS (`nxos`), & ASA (`asa`): full normalized reads and safe writes mapped onto `CiscoIOSDriver` (routers), `CiscoNXOSDriver`, and `CiscoASADriver` with platform-aware `cli.show` / `cli.diagnostic` allow-lists in `cli_policy.py`.
 
+**HPE ProLiant server expansion (item 2):**
+
+- HPE iLO (`vendor=hpe`, `platform=ilo`, `device_type=server`, `role=server`, `transport=https`): reads `device.get_facts`, `interface.list`, `interface.get`, `system.get_health` (health, power state, BIOS/iLO firmware, power draw, power supplies, temperatures). Approval-gated writes: `server.power_on` (MEDIUM) and `server.power_off` (HIGH, graceful shutdown). Both writes block protected devices, verify power state after polling, and expose an inverse rollback capability. `server.power_restart` is intentionally not supported (no reliable rollback).
+
 ## 7a. External MCP invocation (implemented)
 
 `external.mcp.invoke` is the fixed internal capability for one governed
@@ -746,14 +750,15 @@ AI cannot select them as actions, supply rows, choose a server, or pick tools.
 The backend enters this workflow only from the explicit chat commands
 **Import devices from NetBox** (switches by default), **Import switches from
 NetBox**, **Import firewalls from NetBox**, and **Confirm NetBox import**, or
-from the two dedicated API endpoints (API.md §9.2c). Both are OBSERVE/read, LOW risk, no
+from the switches/firewalls/servers selector on the Devices page, or from the two
+dedicated API endpoints (API.md §9.2c). Both are OBSERVE/read, LOW risk, no
 approval, no device driver, and an empty supported-platform set.
 
 | Field | `netbox.inventory_import` | `netbox.inventory_import_confirm` |
 |---|---|---|
 | Version | `1.0` | `1.0` |
 | Permission | `device.create` (plus `mcp.invoke` to queue; execution also requires `mcp.use`) | Same |
-| Input | `device_kind` — `switch` (default) or `firewall`; unknown fields are rejected | `preview_id` (UUID) only; unknown fields rejected |
+| Input | `device_kind` — `switch` (default), `firewall`, `ftd`, or `server`; unknown fields are rejected | `preview_id` (UUID) only; unknown fields rejected |
 | Effect | Reads NetBox and creates an owner-bound preview; changes no inventory | Creates only the preview's `new` rows; never updates existing rows |
 | Target | One non-device target, `target_type: "netbox_inventory_import"` | Same, carrying `preview_id` |
 
@@ -761,8 +766,7 @@ approval, no device driver, and an empty supported-platform set.
 named `netbox`, through the normal outbound MCP group grant, personal
 preference, TLS verification, exact-name allowlist, schema validation, and
 `mcp_tool.called` audit (SECURITY.md §15b). Only the two reviewed tools
-`netbox_device_by_role` (role list for the chosen device kind: `switch` or
-`firewall`) and `netbox_device_full` (completion of
+`netbox_device_by_role` (role list for the chosen device kind)  and `netbox_device_full` (completion of
 an incomplete record) are called; the arguments are backend-built from the
 tool's own schema. A missing required tool, unsupported argument schema, failed
 call, or unrecognized result shape fails the preview without adding devices.
@@ -773,8 +777,9 @@ role slug/name contains `switch` or `firewall`, or is `access`, `distribution`,
 or `core`); a hostname is never used to infer a device type.
 The primary management IP is required and any CIDR prefix is stripped.
 Vendor/platform mapping is an allow-list: Cisco IOS/IOS-XE, Cisco Secure
-Firewall Threat Defense (Cisco FTD via FMC REST), and Fortinet FortiOS
-only; anything else is `unsupported`, never guessed. Within one NetBox result
+Firewall Threat Defense (Cisco FTD via FMC REST), Fortinet FortiOS, and HPE
+ProLiant iLO servers only; anything else is
+`unsupported`, never guessed. Within one NetBox result
 only the first record for a hostname or management IP can be `new`; a later
 record repeating either is classified `conflict`, so a duplicated NetBox entry
 never yields two devices. Each candidate is classified as exactly one of:

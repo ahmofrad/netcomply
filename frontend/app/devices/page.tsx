@@ -8,6 +8,7 @@ import DensityToggle from "@/components/DensityToggle";
 import EmptyState from "@/components/EmptyState";
 import ErrorAlert from "@/components/ErrorAlert";
 import LoadingSkeleton from "@/components/LoadingSkeleton";
+import NetboxImportButton from "@/components/NetboxImportButton";
 import PageHeader from "@/components/PageHeader";
 import StatusBadge from "@/components/StatusBadge";
 import { useTableDensity } from "@/hooks/useTablePreferences";
@@ -252,6 +253,7 @@ function DevicesPageInner() {
         subtitle="Manage your network inventory."
         actions={
           <div className="device-page-actions">
+            <NetboxImportButton />
             <BulkConnectivityTest onTaskFinished={applyConnectivityResult} />
             <Link href="/devices/new" className="btn btn-primary">
               + Add Device
@@ -288,6 +290,7 @@ function DevicesPageInner() {
               <option value="">All vendors</option>
               <option value="cisco">Cisco</option>
               <option value="fortinet">Fortinet</option>
+              <option value="hpe">HPE</option>
             </select>
           </label>
           <label className="field" style={{ margin: 0 }}>

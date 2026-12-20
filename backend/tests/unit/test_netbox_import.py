@@ -114,15 +114,17 @@ def test_cisco_fmc_maps_to_management_https():
     assert payload.transport.port == 443
 
 
-def test_firewall_role_is_a_candidate_but_server_is_not():
+def test_firewall_and_server_roles_are_candidates_but_unknown_role_is_not():
     rows = [
         {"name": "HQ-FTD-01", "role": {"slug": "firewall"}},
         {"name": "HQ-FW-01", "role": "firewall"},
         {"name": "HQ-SRV-01", "role": {"slug": "server"}},
+        {"name": "HQ-OTHER-01", "role": {"slug": "printer"}},
     ]
     assert [r["name"] for r in normalize_candidates(rows)] == [
         "HQ-FTD-01",
         "HQ-FW-01",
+        "HQ-SRV-01",
     ]
 
 
@@ -243,11 +245,50 @@ def test_intent_params_forbid_arbitrary_records_and_credentials():
         )
 
 
-def test_intent_params_accept_switch_firewall_or_ftd_only():
+def test_hpe_proliant_server_maps_to_ilo_and_https():
+    payload = _mapping(
+        {
+            "id": 42,
+            "name": "SRV-HQ-01",
+            "primary_ip4": {"address": "10.30.0.10/24"},
+            "device_type": {
+                "model": "ProLiant DL380 Gen10",
+                "manufacturer": {"name": "HPE"},
+            },
+            "platform": None,
+            "role": {"slug": "server", "name": "Server"},
+            "site": {"name": "HQ"},
+        }
+    )
+    assert payload.vendor == "hpe"
+    assert payload.platform == "ilo"
+    assert payload.device_type == "server"
+    assert payload.role == "server"
+    assert payload.transport.model_dump() == {"type": "https", "port": 443}
+    assert payload.credential_profile_id is None
+
+
+def test_non_hpe_server_is_unsupported():
+    with pytest.raises(ValueError, match="Only supported"):
+        _mapping(
+            {
+                "name": "SRV-DELL-01",
+                "primary_ip4": {"address": "10.30.0.11/24"},
+                "device_type": {
+                    "model": "PowerEdge R740",
+                    "manufacturer": {"name": "Dell"},
+                },
+                "role": {"slug": "server", "name": "Server"},
+            }
+        )
+
+
+def test_intent_params_accept_switch_firewall_ftd_or_server_only():
     assert NetboxImportParams.model_validate({}).device_kind == "switch"
     assert NetboxImportParams.model_validate({"device_kind": "switch"}).device_kind == "switch"
     assert NetboxImportParams.model_validate({"device_kind": "firewall"}).device_kind == "firewall"
     assert NetboxImportParams.model_validate({"device_kind": "ftd"}).device_kind == "ftd"
+    assert NetboxImportParams.model_validate({"device_kind": "server"}).device_kind == "server"
     with pytest.raises(ValidationError):
         NetboxImportParams.model_validate({"device_kind": "router"})
 
@@ -262,6 +303,8 @@ def test_intent_params_accept_switch_firewall_or_ftd_only():
         ("Import firewall devices from NetBox", "firewall"),
         ("Add NetBox FTDs to devices", "ftd"),
         ("Import 4 FTDs and 1 FMC from NetBox", "ftd"),
+        ("Import servers from NetBox", "server"),
+        ("Add NetBox ProLiant servers to devices", "server"),
         ("Confirm NetBox import", False),
         ("List devices from NetBox", None),
         ("Import switches from another CMDB", None),

@@ -161,6 +161,8 @@ class PlanningService:
                     risk=capability.risk.value,
                 )
             ]
+        if action.capability_name in {"server.power_on", "server.power_off"}:
+            return await self._plan_server_power(plan, task, device, action)
         if action.capability_name in {
             "interface.shutdown",
             "interface.no_shutdown",
@@ -1272,6 +1274,87 @@ class PlanningService:
                 ],
                 risk=self._risk(capability),
                 rollback_metadata=grp_rollback,
+            )
+        ]
+
+    async def _plan_server_power(
+        self, plan: ChangePlan, task: Task, device: Device, action: TaskAction
+    ) -> list[ChangeItem]:
+        capability = action.capability_name
+        desired = "On" if capability == "server.power_on" else "Off"
+        expected = "Off" if capability == "server.power_on" else "On"
+        current: str | None = None
+        collect_error: NetcomplyError | None = None
+        try:
+            driver, _ = await open_device_driver(self.session, device)
+            try:
+                current = await driver.get_power_state()
+            finally:
+                await driver.close()
+        except NetcomplyError as exc:
+            collect_error = exc
+
+        blocked: list[str] = []
+        prechecks: list[dict[str, str]] = [
+            {"name": "device_not_protected", "status": "FAIL" if device.protected else "PASS"}
+        ]
+        if device.protected:
+            blocked.append(
+                f"Device '{device.hostname}' is protected"
+                + (f" ({device.protected_reason})." if device.protected_reason else ".")
+            )
+        if collect_error is not None:
+            blocked.append(f"device_unreachable: {collect_error.code.value}")
+            prechecks.append({"name": "power_state_reachable", "status": "FAIL"})
+        else:
+            prechecks.append({"name": "power_state_reachable", "status": "PASS"})
+
+        if collect_error is None and current is not None:
+            if current.casefold() == desired.casefold():
+                return [
+                    self._item(
+                        plan,
+                        task,
+                        device,
+                        action,
+                        "server_power",
+                        "power",
+                        {"power_state": current},
+                        {"power_state": desired},
+                        ChangeItemStatus.NO_CHANGE.value,
+                        f"Server is already powered {desired.lower()}.",
+                        prechecks,
+                        risk=self._risk(capability),
+                    )
+                ]
+            if current.casefold() != expected.casefold():
+                blocked.append(
+                    f"Server power state is {current}; expected {expected} for this action."
+                )
+                prechecks.append({"name": "power_state_expected", "status": "FAIL"})
+            else:
+                prechecks.append({"name": "power_state_expected", "status": "PASS"})
+
+        status = ChangeItemStatus.BLOCKED.value if blocked else ChangeItemStatus.PLANNED.value
+        rollback: dict[str, Any] | None = None
+        if status == ChangeItemStatus.PLANNED.value:
+            inverse = "server.power_off" if capability == "server.power_on" else "server.power_on"
+            rollback = {"capability": inverse}
+        return [
+            self._item(
+                plan,
+                task,
+                device,
+                action,
+                "server_power",
+                "power",
+                {"power_state": current} if current is not None else None,
+                {"power_state": desired},
+                status,
+                " ".join(blocked) or (task.original_prompt or "Requested change"),
+                prechecks,
+                risk=self._risk(capability),
+                rollback_metadata=rollback,
             )
         ]
 

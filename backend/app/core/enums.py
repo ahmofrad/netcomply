@@ -42,6 +42,7 @@ class DeviceRole(StrEnum):
     WIRELESS_CONTROLLER = "wireless_controller"
     LOAD_BALANCER = "load_balancer"
     STORAGE = "storage"
+    SERVER = "server"
     OUT_OF_BAND = "out_of_band"
 
 

@@ -25,22 +25,25 @@ export default function AddDevicePage() {
         values.platform === "fortimanager" ||
         values.platform === "fortianalyzer";
       const isWaf = values.platform === "fortiweb";
+      const isServer = values.platform === "ilo";
       const isFirewall =
         values.platform === "fortios" || values.platform === "ftd" || values.platform === "asa";
       const device = await api.createDevice({
         hostname: values.hostname,
         management_ip: values.management_ip,
-        vendor: values.platform === "fake" ? "fake" : isFortinet ? "fortinet" : "cisco",
+        vendor: values.platform === "fake" ? "fake" : isServer ? "hpe" : isFortinet ? "fortinet" : "cisco",
         platform: values.platform,
-        device_type: isMgmt
-          ? "management"
-          : isWaf
-            ? "waf"
-            : isFirewall
-              ? "firewall"
-              : values.device_type === "router"
-                ? "router"
-                : "switch",
+        device_type: isServer
+          ? "server"
+          : isMgmt
+            ? "management"
+            : isWaf
+              ? "waf"
+              : isFirewall
+                ? "firewall"
+                : values.device_type === "router"
+                  ? "router"
+                  : "switch",
         role: values.role || null,
         vdom: values.vdom.trim() || null,
         site: values.site ? { name: values.site, create: values.site_create } : null,
@@ -66,7 +69,7 @@ export default function AddDevicePage() {
       <div className="topbar mt-4">
         <div className="title">
           <h1>Add Device</h1>
-          <p>Register a Cisco IOS / IOS-XE switch, a Cisco Secure Firewall (FTD), or a FortiGate firewall for management.</p>
+          <p>Register a Cisco IOS / IOS-XE switch, a Cisco Secure Firewall (FTD), a FortiGate firewall, or an HPE ProLiant server for management.</p>
         </div>
       </div>
       <div className="card panel wide">

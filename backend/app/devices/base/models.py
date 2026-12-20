@@ -21,6 +21,25 @@ class DeviceFacts(BaseModel):
     uptime_seconds: int | None = None
 
 
+class ServerHealth(BaseModel):
+    """Server management health (HPE iLO Redfish)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    health: str | None = None
+    power_state: str | None = None
+    manufacturer: str | None = None
+    model: str | None = None
+    serial_number: str | None = None
+    bios_version: str | None = None
+    ilo_firmware_version: str | None = None
+    memory_health: str | None = None
+    processor_health: str | None = None
+    power_consumed_watts: float | None = None
+    power_supplies: list[dict] = []
+    temperatures: list[dict] = []
+
+
 class HostKeyInfo(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

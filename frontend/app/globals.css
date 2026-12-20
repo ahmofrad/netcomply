@@ -56,6 +56,9 @@
 [data-theme="dark"] .bulk-test-dialog{background:var(--card);color:var(--text)}
 [data-theme="dark"] .bulk-test-close{background:var(--raised);color:var(--text)}
 .device-page-actions{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap}
+.netbox-import-start{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.netbox-import-start .select{width:auto}
+.netbox-import-start .errorbox{margin:0}
 .bulk-test-page-error{display:block;max-width:440px;margin-top:8px}
 .bulk-test-backdrop{position:fixed;inset:0;z-index:100;background:rgba(4,13,25,.58);display:flex;align-items:center;justify-content:center;padding:24px;overflow:auto}
 .bulk-test-dialog{width:min(900px,100%);max-height:calc(100dvh - 48px);padding:24px;display:flex;flex-direction:column;gap:16px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.24)}

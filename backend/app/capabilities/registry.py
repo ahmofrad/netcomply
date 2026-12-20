@@ -560,7 +560,18 @@ register(
         parameters_model=GetFactsParams,
         approval_required=False,
         supported_platforms=frozenset(
-            {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortiweb", "ftd", "fmc"}
+            {
+                "iosxe",
+                "ios",
+                "nxos",
+                "asa",
+                "fake",
+                "fortios",
+                "fortiweb",
+                "ftd",
+                "fmc",
+                "ilo",
+            }
         ),
     )
 )
@@ -581,7 +592,18 @@ register(
         parameters_model=InterfaceListParams,
         approval_required=False,
         supported_platforms=frozenset(
-            {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortiweb", "ftd", "fmc"}
+            {
+                "iosxe",
+                "ios",
+                "nxos",
+                "asa",
+                "fake",
+                "fortios",
+                "fortiweb",
+                "ftd",
+                "fmc",
+                "ilo",
+            }
         ),
     )
 )
@@ -598,7 +620,18 @@ register(
         parameters_model=InterfaceGetParams,
         approval_required=False,
         supported_platforms=frozenset(
-            {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortiweb", "ftd", "fmc"}
+            {
+                "iosxe",
+                "ios",
+                "nxos",
+                "asa",
+                "fake",
+                "fortios",
+                "fortiweb",
+                "ftd",
+                "fmc",
+                "ilo",
+            }
         ),
     )
 )
@@ -1623,3 +1656,55 @@ for _name, _desc, _risk, _params in _WAF_WRITE_SPECS:
             supported_platforms=frozenset({"fortiweb"}),
         )
     )
+
+# HPE ProLiant server management over iLO Redfish (DEVICE_DRIVERS.md §25i).
+register(
+    Capability(
+        name="system.get_health",
+        version="1.0",
+        description=(
+            "Server health summary: overall health, power state, BIOS and iLO firmware "
+            "version, power draw, power supplies, and temperatures."
+        ),
+        operation_type="observe",
+        access="read",
+        risk=RiskLevel.LOW,
+        permission="system.get_health",
+        parameters_model=NoParams,
+        approval_required=False,
+        supported_platforms=frozenset({"ilo"}),
+    )
+)
+
+register(
+    Capability(
+        name="server.power_on",
+        version="1.0",
+        description="Power on a server through its management controller (ResetType On).",
+        operation_type="change",
+        access="write",
+        risk=RiskLevel.MEDIUM,
+        permission="server.power_on",
+        parameters_model=NoParams,
+        approval_required=True,
+        supported_platforms=frozenset({"ilo"}),
+    )
+)
+
+register(
+    Capability(
+        name="server.power_off",
+        version="1.0",
+        description=(
+            "Gracefully shut down a server through its management controller "
+            "(ResetType GracefulShutdown)."
+        ),
+        operation_type="change",
+        access="write",
+        risk=RiskLevel.HIGH,
+        permission="server.power_off",
+        parameters_model=NoParams,
+        approval_required=True,
+        supported_platforms=frozenset({"ilo"}),
+    )
+)

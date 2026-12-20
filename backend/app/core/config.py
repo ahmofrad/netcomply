@@ -118,6 +118,16 @@ class Settings(BaseSettings):
     ftd_fmc_deploy_timeout_seconds: int = 1200
     ftd_fmc_deploy_poll_seconds: int = 10
 
+    # HPE ProLiant iLO Redfish (server) TLS verification + timeouts.
+    # verify_tls stays False by default for self-signed TOFU labs (SHA-256 cert
+    # fingerprint is pinned via DeviceHostKey); set True or supply a CA bundle
+    # path to enforce PKI verification.
+    ilo_verify_tls: bool = False
+    ilo_ca_bundle: str = ""
+    ilo_timeout_seconds: int = 30
+    ilo_power_timeout_seconds: int = 120
+    ilo_power_poll_seconds: int = 2
+
     # Fortinet FortiGate REST (FortiOS) TLS verification + timeouts.
     # verify_tls stays False by default for self-signed TOFU labs (SHA-256 cert
     # fingerprint is still pinned via DeviceHostKey); set True or supply a CA

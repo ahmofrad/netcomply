@@ -741,7 +741,8 @@ The NetBox import is a deterministic inventory operation, not a device control
 path and not a general MCP write (CAPABILITIES.md §7b). The backend enters it
 only from the explicit chat commands **Import devices from NetBox** (switches
 by default), **Import switches from NetBox**, **Import firewalls from NetBox**,
-and **Confirm NetBox import** or from the two dedicated endpoints (API.md
+and **Confirm NetBox import**, from the switches/firewalls/servers selector on the
+Devices page, or from the two dedicated endpoints (API.md
 §9.2c). The request cannot supply device rows, hostnames, addresses,
 credentials, credential profiles, a server name, or tool names: the only
 accepted inputs are the `device_kind` filter (`switch` or `firewall`) and a
@@ -899,6 +900,17 @@ FMC connection. FMC access tokens stay in memory only and are never logged.
 FMC is matched to the device by hostname or management IP; zero or multiple
 matches fail and no device is changed. Interface writes set
 `forceDeploy=false` and `ignoreWarning=false` on FMC deployment requests.
+
+HPE ProLiant servers are managed through the iLO Redfish HTTPS API. The
+credential profile holds the iLO user name and password, sent with HTTP Basic
+over HTTPS. TLS verification is off by default for self-signed TOFU labs
+(`NETCOMPLY_ILO_VERIFY_TLS=false`) and the peer X.509 SHA-256 fingerprint is
+pinned through the normal device host-key policy; set
+`NETCOMPLY_ILO_VERIFY_TLS=true` or `NETCOMPLY_ILO_CA_BUNDLE` for PKI
+verification. iLO credentials and request bodies are never logged. Server
+power writes (`server.power_on`, `server.power_off`) require explicit approval,
+block protected devices at plan and execution pre-check, use graceful shutdown,
+and verify the resulting power state by polling. Restart is not supported.
 
 The notification stream (`GET /api/v1/notifications/stream`) uses the same
 login as other endpoints. EventSource cannot send headers, so it passes the

@@ -916,6 +916,71 @@ chat or `agent_loop` can invoke it.
 
 ---
 
+## 25i. HPE ProLiant iLO Driver (Redfish HTTPS API)
+
+HPE ProLiant servers are managed through the iLO Redfish HTTPS service. One iLO
+manages one server, so the device row holds the server hostname and iLO
+management IP.
+
+```text
+Driver:    HpeIloDriver (app/devices/hpe_ilo/driver.py)
+Platform:  vendor hpe, platform ilo, device type server, role server,
+           transport https (registered for https and as the default transport)
+
+Settings:
+  NETCOMPLY_ILO_VERIFY_TLS            false by default (TOFU pinning via GetHostKey)
+  NETCOMPLY_ILO_CA_BUNDLE             optional CA bundle path (PKI verification)
+  NETCOMPLY_ILO_TIMEOUT_SECONDS       30
+  NETCOMPLY_ILO_POWER_TIMEOUT_SECONDS 120
+  NETCOMPLY_ILO_POWER_POLL_SECONDS    2
+
+Credentials (credential profile):
+  username/password = iLO user name and password, sent with HTTP Basic over HTTPS.
+  TLS: peer X.509 SHA-256 fingerprint is pinned through the normal TOFU
+  host-key policy when verification is off; CA bundle or verify=true enforces
+  PKI verification. iLO credentials are never logged.
+
+Redfish endpoints used:
+  GET  /redfish/v1/Systems/1/            (fallback: /redfish/v1/Systems/ first
+  GET  /redfish/v1/Managers/1/           sole member; zero or multiple fail)
+  GET  /redfish/v1/Chassis/1/            (same single-member fallback)
+  GET  /redfish/v1/Chassis/1/Power/      power draw and power supplies
+  GET  /redfish/v1/Chassis/1/Thermal/    temperatures
+  GET  /redfish/v1/Systems/1/EthernetInterfaces/ + per-member detail
+  POST /redfish/v1/Systems/1/Actions/ComputerSystem.Reset
+       body {"ResetType": "On" | "GracefulShutdown"}
+
+Reads (normalized):
+  device.get_facts   Model, SerialNumber, and Manager FirmwareVersion (iLO)
+  interface.list     system EthernetInterfaces: Id/Name, Description, admin state
+  interface.get      from InterfaceEnabled/Status.State, link state from LinkStatus,
+                     speed from SpeedMbps
+  system.get_health  overall Status.Health, PowerState, Manufacturer, Model,
+                     SerialNumber, BiosVersion, iLO FirmwareVersion, memory and
+                     processor HealthRollup, PowerConsumedWatts, power supplies
+                     (name, health, state, output watts), temperatures (name,
+                     reading Celsius, health, state)
+
+Writes (plan -> approval -> pre-check -> lock -> apply -> verify -> audit):
+  server.power_on   ResetType On; idempotent when already On; polls PowerState
+                    until On; rollback metadata = server.power_off
+  server.power_off  ResetType GracefulShutdown; idempotent when already Off;
+                    polls PowerState until Off; rollback metadata = server.power_on
+  Planning and execution pre-checks block protected devices and refuse actions
+  whose current power state is not the expected opposite state. Verification
+  re-reads PowerState after the driver poll. Rollback restores power state only;
+  it does not restore the operating system or running workloads.
+
+Not supported for ilo: server.power_restart (no reliable rollback/verification),
+cli.show, config backup, interface writes, switch/firewall capabilities.
+
+Status: implemented against documented HPE iLO 5 Redfish response shapes with
+httpx.MockTransport fixtures (tests/unit/test_hpe_ilo_driver.py and
+integration/test_hpe_ilo_ops.py). NOT yet validated against a live iLO; do that
+before production use.
+
+---
+
 ## 26. UI Relationship
 
 The device inventory and task views represented in:

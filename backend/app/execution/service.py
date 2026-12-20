@@ -459,6 +459,8 @@ class ExecutionEngine:
         pre-check, snapshot, deterministic apply, verification."""
         capability = item.capability_name
         params = item.proposed_state_json or {}
+        if capability in {"server.power_on", "server.power_off"}:
+            return await self._run_server_power_item(task, execution, device, driver, item)
         item.status = ChangeItemStatus.EXECUTING.value
         await self.session.flush()
 
@@ -1177,6 +1179,118 @@ class ExecutionEngine:
         return not (
             violation is not None and match.violation_mode.lower() != str(violation).lower()
         )
+
+    async def _run_server_power_item(self, task, execution, device, driver, item) -> str:
+        """Server power writes: fresh power-state pre-check, graceful action,
+        polled verification, and pre/post-change snapshots."""
+        capability = item.capability_name
+        desired = "On" if capability == "server.power_on" else "Off"
+        expected = "Off" if capability == "server.power_on" else "On"
+        item.status = ChangeItemStatus.EXECUTING.value
+        await self.session.flush()
+
+        try:
+            current = await driver.get_power_state()
+        except Exception as exc:
+            code = exc.code.value if isinstance(exc, NetcomplyError) else "INTERNAL_ERROR"
+            await self._fail_item(task, execution, item, code, str(exc)[:300])
+            return "failed"
+        if current.casefold() == desired.casefold():
+            item.status = ChangeItemStatus.NO_CHANGE.value
+            await self.session.flush()
+            return "verified"
+        if device.protected:
+            item.status = ChangeItemStatus.SKIPPED.value
+            item.reason = f"Blocked at pre-check: Device '{device.hostname}' is protected."
+            await self.session.flush()
+            await self.audit.record(
+                AuditEventType.CHANGE_FAILED,
+                task_id=task.id,
+                execution_id=execution.id,
+                device_id=device.id,
+                metadata={"item": item.resource_id, "reason": "blocked_at_precheck"},
+            )
+            return "skipped"
+        if current.casefold() != expected.casefold():
+            await self._fail_item(
+                task,
+                execution,
+                item,
+                "TARGET_STATE_CONFLICT",
+                f"Server power state is {current}; expected {expected} for this action.",
+            )
+            return "failed"
+        await self._step(
+            execution,
+            device.id,
+            item.id,
+            ExecutionStepStage.PRECHECK,
+            ExecutionStepStatus.SUCCESS,
+            result={"observed": {"power_state": current}},
+        )
+        await self._snapshot(task, execution, device, item, "PRE_CHANGE", {"power_state": current})
+        try:
+            if capability == "server.power_on":
+                await driver.power_on()
+            else:
+                await driver.power_off()
+        except Exception as exc:
+            code = exc.code.value if isinstance(exc, NetcomplyError) else "COMMAND_REJECTED"
+            await self._fail_item(task, execution, item, code, str(exc)[:300])
+            return "failed"
+        await self._step(
+            execution, device.id, item.id, ExecutionStepStage.EXECUTION, ExecutionStepStatus.SUCCESS
+        )
+        item.status = ChangeItemStatus.APPLIED.value
+        await self.session.flush()
+        await self.audit.record(
+            AuditEventType.CHANGE_EXECUTED,
+            task_id=task.id,
+            execution_id=execution.id,
+            device_id=device.id,
+            metadata={"item": item.resource_id, "capability": capability},
+        )
+        try:
+            after = await driver.get_power_state()
+        except Exception as exc:
+            code = exc.code.value if isinstance(exc, NetcomplyError) else "INTERNAL_ERROR"
+            await self._fail_item(task, execution, item, code, str(exc)[:300])
+            return "failed"
+        if after.casefold() != desired.casefold():
+            await self._fail_item(
+                task,
+                execution,
+                item,
+                "VERIFICATION_FAILED",
+                f"Server power state is {after}; expected {desired}.",
+            )
+            await self.audit.record(
+                AuditEventType.EXECUTION_VERIFICATION_FAILED,
+                task_id=task.id,
+                execution_id=execution.id,
+                device_id=device.id,
+                metadata={"item": item.resource_id},
+            )
+            return "failed"
+        await self._step(
+            execution,
+            device.id,
+            item.id,
+            ExecutionStepStage.VERIFY,
+            ExecutionStepStatus.SUCCESS,
+            result={"observed": {"power_state": after}},
+        )
+        await self._snapshot(task, execution, device, item, "POST_CHANGE", {"power_state": after})
+        item.status = ChangeItemStatus.VERIFIED.value
+        await self.session.flush()
+        await self.audit.record(
+            AuditEventType.CHANGE_VERIFIED,
+            task_id=task.id,
+            execution_id=execution.id,
+            device_id=device.id,
+            metadata={"item": item.resource_id, "capability": capability},
+        )
+        return "verified"
 
     @staticmethod
     async def _apply(driver, capability: str, name: str, params: dict) -> None:

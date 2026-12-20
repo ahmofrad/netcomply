@@ -301,6 +301,7 @@ firewall
 wireless_controller
 load_balancer
 storage
+server
 out_of_band
 ```
 

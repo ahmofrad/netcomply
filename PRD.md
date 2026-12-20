@@ -801,8 +801,9 @@ Netcomply RBAC, approvals, or device control to a remote MCP server.
 **NBI-001a — Explicit commands only.** Switches and firewalls can be imported
 into local inventory from a registered NetBox MCP server. The workflow is
 deterministic and is entered only by explicit operator commands: **Import
-devices from NetBox** (preview) and **Confirm NetBox import** (confirm), or the
-two dedicated API endpoints (API.md §9.2c). The AI cannot import inventory on the user's behalf,
+devices from NetBox** (preview) and **Confirm NetBox import** (confirm), the
+switches/firewalls/servers selector on the Devices page (preview), or the two dedicated
+API endpoints (API.md §9.2c). The AI cannot import inventory on the user's behalf,
 cannot select the source server or tools, and cannot supply or alter device
 rows. These two commands are recognised by the backend before AI interpretation.
 
@@ -813,10 +814,11 @@ minutes, and can be confirmed once. Confirmation applies to the requester's most
 recent unexpired preview (chat) or an exact `preview_id` (API).
 
 **NBI-001c — Evidence over guessing.** A record is a candidate only on
-affirmative switch or firewall role evidence — a hostname is never used to infer
+affirmative switch, firewall, or server role evidence — a hostname is never used to infer
 a type. Only supported Cisco IOS/IOS-XE switches, Cisco Secure Firewall Threat
-Defense (FTD) firewalls, and Fortinet FortiOS firewalls are imported; other
-vendors and platforms are listed as `unsupported`, never guessed. A Cisco FTD
+Defense (FTD) firewalls, Fortinet FortiOS firewalls, and HPE ProLiant servers
+with iLO are imported; other vendors and platforms are
+listed as `unsupported`, never guessed. A Cisco FTD
 model is never mapped to IOS-XE. A primary management IP is required and its
 CIDR prefix is removed. More than 100 candidates produces an actionable error
 rather than a partial import.

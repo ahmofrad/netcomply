@@ -955,6 +955,21 @@ isolated PostgreSQL database. They must prove:
   disabled/in-flight states, errors, completion links, and no-credential/no-device
   connection messages. Migration 0016 is tested for upgrade/downgrade/re-upgrade.
 
+### 30d. HPE ProLiant iLO driver contracts
+
+`backend/tests/unit/test_hpe_ilo_driver.py` uses `httpx.MockTransport` with
+HPE iLO Redfish response shapes (ComputerSystem, Manager, Chassis Power/Thermal,
+EthernetInterfaces, ComputerSystem.Reset). It covers facts, NIC list/get, health,
+single-member system fallback, duplicate-system refusal, graceful power off/on
+polling, idempotent power actions, power timeout, authentication failure, HTTP
+error mapping, malformed JSON, TLS verification error, and a missing reset
+action. `backend/tests/integration/test_hpe_ilo_ops.py` covers device creation
+(`hpe`/`ilo`/`server`/https 443), `system.get_health` through an OBSERVE task,
+and the full `server.power_off` plan -> approval -> execute -> verify flow plus
+protected-device blocking, using the mock transport and never a real iLO.
+NetBox server import tests cover the `server` role preview/confirm flow and the
+HPE ProLiant mapping; non-HPE servers are reported as `unsupported`.
+
 ---
 
 # 31. Load Safety

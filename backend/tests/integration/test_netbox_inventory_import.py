@@ -658,6 +658,68 @@ async def test_per_row_create_failure_reports_partial_and_preserves_created_rows
         ).scalar_one()
 
 
+async def test_server_kind_preview_reads_server_role_and_imports_hpe_ilo(client, monkeypatch):
+    rows = [
+        {
+            "id": 201,
+            "name": "NB-SRV-01",
+            "primary_ip4": {"address": "10.250.4.10/24"},
+            "device_type": {
+                "model": "ProLiant DL380 Gen10",
+                "manufacturer": {"name": "HPE"},
+            },
+            "platform": None,
+            "role": {"slug": "server", "name": "Server"},
+            "site": {"name": "NetBox Lab"},
+        },
+        {
+            "id": 202,
+            "name": "NB-SRV-DELL",
+            "primary_ip4": {"address": "10.250.4.11/24"},
+            "device_type": {
+                "model": "PowerEdge R740",
+                "manufacturer": {"name": "Dell"},
+            },
+            "platform": None,
+            "role": {"slug": "server", "name": "Server"},
+            "site": {"name": "NetBox Lab"},
+        },
+    ]
+    calls = await _netbox(client, monkeypatch, rows)
+    queued = await client.post(
+        "/api/v1/devices/netbox-import/preview", json={"device_kind": "server"}
+    )
+    assert queued.status_code == 202, queued.text
+    task = await _wait(client, queued.json()["id"])
+    assert task["status"] == "SUCCESS", (task.get("error_code"), task.get("error_message"))
+    preview = (await client.get(f"/api/v1/tasks/{task['id']}/results")).json()["items"][0]["data"]
+    assert calls == [("netbox_device_by_role", {"role": "server"})]
+    assert preview["device_kind"] == "server"
+    assert preview["new_count"] == 1
+    assert preview["unsupported_count"] == 1
+    candidate = next(item for item in preview["candidates"] if item["hostname"] == "NB-SRV-01")
+    assert candidate["vendor"] == "hpe"
+    assert candidate["platform"] == "ilo"
+    assert candidate["device_type"] == "server"
+    assert candidate["role"] == "server"
+    assert (await client.get("/api/v1/devices?search=NB-SRV")).json()["page"]["total"] == 0
+
+    confirmed = await client.post(
+        "/api/v1/devices/netbox-import/confirm", json={"preview_id": preview["preview_id"]}
+    )
+    confirm_task = await _wait(client, confirmed.json()["id"])
+    assert confirm_task["status"] == "SUCCESS", confirm_task
+    devices = (await client.get("/api/v1/devices?search=NB-SRV-01")).json()
+    assert devices["page"]["total"] == 1
+    device = devices["items"][0]
+    assert device["vendor"] == "hpe"
+    assert device["platform"] == "ilo"
+    assert device["device_type"] == "server"
+    assert device["role"] == "server"
+    assert device["transport"] == {"type": "https", "port": 443}
+    assert device["credential_profile_id"] is None
+
+
 async def test_netbox_server_with_import_history_requires_disable_not_delete(client):
     async with get_sessionmaker()() as session:
         server_id = (

@@ -65,8 +65,8 @@ Invalid transitions are rejected server-side with `TASK_STATE_CONFLICT`.
 
 ## 4a. Device Role (predefined vocabulary, v0.10)
 
-`devices.role` is constrained to this enum (CHECK constraint in migration
-`0012`); NULL is allowed — a role is optional. The API rejects unknown roles
+`devices.role` is constrained to this enum (CHECK constraints in migrations
+`0012` and `0025`); NULL is allowed — a role is optional. The API rejects unknown roles
 and normalizes spelling ("Wireless Controller" → `wireless_controller`).
 
 | Value | Description |
@@ -79,6 +79,7 @@ and normalizes spelling ("Wireless Controller" → `wireless_controller`).
 | `wireless_controller` | WLC / wireless management. |
 | `load_balancer` | Traffic distribution appliances. |
 | `storage` | SAN/NAS switches and storage networking. |
+| `server` | Physical servers with a management controller (for example HPE ProLiant iLO). |
 | `out_of_band` | OOB management devices. |
 
 Sites (the former free-text `devices.site` column) are first-class objects —

@@ -87,12 +87,27 @@ First driver for a Cisco firewall that does not run IOS/IOS-XE.
 - [x] Docs: new `DEVICE_DRIVERS.md` section, `CAPABILITIES.md` support
       matrix, `SECURITY.md` TLS/auth notes, `TESTING.md`.
 
-### 2. HPE ProLiant servers (iLO / Redfish)
+### 2. HPE ProLiant servers (iLO / Redfish) — IMPLEMENTED (lab validation pending)
 
 Target: 42 devices, 35 with a management IP.
-Open questions: add `server` role/device type; choose Redfish endpoints for
-facts, health, NICs, and power; define which writes are safe (power actions
-need strict approval and protection rules).
+
+- [x] Research: choose Redfish endpoints for facts, health, NICs, and power;
+      document auth, TLS, and error handling.
+- [x] Add `server` role/device type, `vendor=hpe`, `platform=ilo`, and
+      `transport=https` (enum, migration 0025, schemas, frontend form).
+- [x] Driver module (`app/devices/hpe_ilo/`): Basic auth, TLS TOFU/CA, facts,
+      NIC list/get, health summary, graceful power on/off.
+- [x] Define safe writes: `server.power_on` (MEDIUM) and `server.power_off`
+      (HIGH, GracefulShutdown), approval required, protected devices blocked,
+      polling verification, inverse rollback metadata. Restart not supported.
+- [x] NetBox import: `device_kind=server` reads the `server` role, maps HPE/HP
+      ProLiant to `hpe`/`ilo`/`server`/`https` 443, and reports other servers
+      as unsupported.
+- [x] Unit fixtures and failure paths; integration tests for device create,
+      health read, power write flow, and protected-device block.
+- [ ] Live lab validation note in `DEVICE_DRIVERS.md`.
+- [x] Docs: `DEVICE_DRIVERS.md` §25i, `CAPABILITIES.md`, `SECURITY.md`,
+      `TESTING.md`, `STATES.md`, `DATA_MODEL.md`, `API.md`, `.env.example`.
 
 ### 3. HPE MSA storage
 
@@ -221,6 +236,72 @@ device write lock -> apply -> verify -> audit.
    response shapes. No live FTD/FMC validation was done in this change; a lab
    validation note is still required before production use.
 
+## Item 2 scope and write plan (researched 2026-12-17)
+
+Research sources: HPE iLO 5 Redfish API reference (ComputerSystem,
+ComputerSystem.Reset, Manager, Chassis Power/Thermal, EthernetInterface) and
+HPE Redfish authentication/session documentation. iLO supports HTTP Basic
+authentication and Redfish sessions; this change uses Basic auth over HTTPS to
+keep the client stateless.
+
+### Scope
+
+- Platform: `hpe` / `ilo`, device type `server`, role `server`, transport HTTPS
+  (default port 443). One iLO manages one ProLiant server.
+- Credentials: the device credential profile holds the iLO user name and
+  password. They are used only for HTTP Basic auth over HTTPS and are never
+  logged. A missing user name fails before any request.
+- TLS: verification is off by default for self-signed TOFU labs, with the peer
+  certificate SHA-256 fingerprint pinned through the existing host-key policy.
+  `NETCOMPLY_ILO_VERIFY_TLS=true` or `NETCOMPLY_ILO_CA_BUNDLE` enforces PKI
+  verification. Timeouts: `NETCOMPLY_ILO_TIMEOUT_SECONDS` (30); power polling:
+  `NETCOMPLY_ILO_POWER_TIMEOUT_SECONDS` (120) and
+  `NETCOMPLY_ILO_POWER_POLL_SECONDS` (2).
+
+### Redfish API calls used
+
+```text
+GET /redfish/v1/Systems/1/              fallback: /redfish/v1/Systems/ first
+                                        sole member; zero or multiple fail
+GET /redfish/v1/Managers/1/             FirmwareVersion (iLO), Status.Health
+GET /redfish/v1/Chassis/1/              fallback single member
+GET /redfish/v1/Chassis/1/Power/        PowerControl PowerConsumedWatts,
+                                        PowerSupplies (Name, Status, output W)
+GET /redfish/v1/Chassis/1/Thermal/      Temperatures (Name, ReadingCelsius, Status)
+GET /redfish/v1/Systems/1/EthernetInterfaces/
+GET /redfish/v1/Systems/1/EthernetInterfaces/{id}/
+     Fields: Id/Name, Description, InterfaceEnabled, LinkStatus, SpeedMbps,
+     Status.State
+POST /redfish/v1/Systems/1/Actions/ComputerSystem.Reset
+     Body: {"ResetType": "On"} or {"ResetType": "GracefulShutdown"}
+```
+
+### Read capabilities
+
+- `device.get_facts`: Model, SerialNumber, Manager FirmwareVersion (iLO).
+- `interface.list`, `interface.get`: system NICs with admin state from
+  InterfaceEnabled and Status.State, oper state from LinkStatus, speed.
+- `system.get_health` (new, LOW, permission `system.get_health`): overall
+  health, power state, BIOS and iLO firmware, memory/processor health rollup,
+  power draw, power supplies, temperatures.
+
+### Write plan
+
+Capabilities: `server.power_on` (MEDIUM) and `server.power_off` (HIGH), both
+approval-required, no parameters. They use the standard path: plan with current
+power state and rollback metadata -> human approval -> fresh pre-check ->
+device write lock -> graceful Redfish reset -> poll until the target PowerState
+-> read-back verification -> audit. Planning and execution pre-check block
+protected devices and refuse an action unless the current state is the expected
+opposite state (already-in-state is NO_CHANGE). `server.power_off` uses
+`GracefulShutdown` (not ForceOff). Rollback metadata is the inverse power
+capability and restores power state only, not OS state or workloads.
+
+`server.power_restart` is intentionally not implemented: a graceful restart
+cannot be verified reliably from PowerState alone and has no reliable inverse.
+Other writes (boot override, BIOS settings, iLO user management) are out of
+scope for this change.
+
 ## Progress log
 
 - 2026-12-16: Goal created from live NetBox reads.
@@ -237,3 +318,14 @@ device write lock -> apply -> verify -> audit.
 - 2026-12-16: NetBox import preview accepts `device_kind` (`switch` or
   `firewall`) from the API and chat wording, reads the matching NetBox role,
   and keeps the 100-candidate limit per preview.
+- 2026-12-17: Item 2 scope and write plan written. Implemented HPE ProLiant
+iLO driver (`app/devices/hpe_ilo/`), `hpe`/`ilo`/`server` platform and role
+(migration 0025), `system.get_health`, approval-gated `server.power_on` and
+`server.power_off` with protected-device blocks and polling verification,
+NetBox `device_kind=server` import mapping (HPE ProLiant -> hpe/ilo), frontend
+role/platform/selector updates, tests and docs. Remaining: live lab validation
+against a real iLO.
+- 2026-12-19: Item 2 integration tests rerun against the test Postgres:
+  `tests/integration/test_hpe_ilo_ops.py` and
+  `tests/integration/test_netbox_inventory_import.py` passed (16 passed).
+  Live lab validation against a real iLO is still pending.
