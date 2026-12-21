@@ -908,7 +908,10 @@ CONFIG_BACKUP
 OBSERVATION
 ```
 
-Large configuration snapshots may be stored externally.
+Large configuration snapshots may be stored externally. MikroTik RouterOS
+collection stores one redacted `/export` snapshot per sweep
+(`snapshot_type=CONFIG_BACKUP`, `resource_type=device`) with a content hash and
+a `drift` summary; `config.drift` compares the two latest stored snapshots.
 
 ---
 
@@ -1272,11 +1275,15 @@ Enough for polished UI and production behavior.
 
 Latest known state per (device, interface). `state_since` is the timestamp of
 the last admin/oper transition; it is only as old as actual observed evidence.
+`shutdown_block_reason` stores a platform topology/WAN block reason (for
+example a RouterOS bridge member) so saved observations keep the same block
+evidence as live planning. Migration `0026_iface_block_reason` adds it to both
+current state and history.
 
 ## 37.2 `interface_state_history`
 
-Append-only transition log (initial observation + every state change) with
-`detail_json` carrying the from/to pair.
+Append-only transition log (initial observation + every state change or
+`shutdown_block_reason` change) with `detail_json` carrying the from/to pair.
 
 ## 37.3 `collection_runs`
 

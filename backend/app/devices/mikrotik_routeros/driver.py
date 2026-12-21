@@ -12,6 +12,7 @@ import ipaddress
 import re
 from typing import Any
 
+from app.capabilities.cli_policy import validate_show_command
 from app.core.errors import (
     AuthenticationFailedError,
     CommandTimeoutError,
@@ -59,6 +60,25 @@ _UPTIME_UNITS = {"w": 604800, "d": 86400, "h": 3600, "m": 60, "s": 1}
 _MAX_RECURSION_DEPTH = 8
 _DEFAULT_DESTINATIONS = frozenset({"0.0.0.0/0", "::/0"})
 _BLACKHOLE_GATEWAYS = frozenset({"blackhole", "unreachable", "prohibit"})
+_BLOCKED_LOGICAL_TYPES = {
+    "wg": "a WireGuard interface",
+    "wireguard": "a WireGuard interface",
+    "pppoe-out": "a PPPoE client interface",
+    "lte": "an LTE interface",
+    "gre": "a GRE tunnel interface",
+    "gre-tunnel": "a GRE tunnel interface",
+    "eoip": "an EoIP tunnel interface",
+    "eoip-tunnel": "an EoIP tunnel interface",
+    "vxlan": "a VXLAN interface",
+    "vrrp": "a VRRP interface",
+    "ipip": "an IPIP tunnel interface",
+    "l2tp-out": "an L2TP client interface",
+    "sstp-out": "an SSTP client interface",
+    "ovpn-out": "an OpenVPN client interface",
+    "pptp-out": "a PPTP client interface",
+}
+
+_Networks = dict[str, list[ipaddress.IPv4Network | ipaddress.IPv6Network]]
 
 
 def _truthy(value: str | None) -> bool:
@@ -237,7 +257,7 @@ def _resolve_route(
     index: int,
     routes: list[dict[str, str]],
     known: set[str],
-    networks: dict[str, ipaddress.IPv4Network | ipaddress.IPv6Network],
+    networks: _Networks,
     depth: int,
     visited: frozenset[int],
 ) -> set[str]:
@@ -265,7 +285,7 @@ def _resolve_gateway_value(
     route: dict[str, str],
     routes: list[dict[str, str]],
     known: set[str],
-    networks: dict[str, ipaddress.IPv4Network | ipaddress.IPv6Network],
+    networks: _Networks,
     depth: int,
     visited: frozenset[int],
 ) -> set[str]:
@@ -285,7 +305,8 @@ def _resolve_gateway_value(
         gateway_ip = ipaddress.ip_address(address)
         direct = {
             name
-            for name, network in networks.items()
+            for name, iface_networks in networks.items()
+            for network in iface_networks
             if gateway_ip.version == network.version and gateway_ip in network
         }
         if direct:
@@ -304,7 +325,7 @@ def _resolve_address_via_routes(
     route: dict[str, str],
     routes: list[dict[str, str]],
     known: set[str],
-    networks: dict[str, ipaddress.IPv4Network | ipaddress.IPv6Network],
+    networks: _Networks,
     depth: int,
     visited: frozenset[int],
 ) -> set[str]:
@@ -347,7 +368,7 @@ def _resolve_address_via_routes(
 def _resolve_default_route_interfaces(
     routes: list[dict[str, str]],
     interface_names: set[str],
-    networks: dict[str, ipaddress.IPv4Network | ipaddress.IPv6Network],
+    networks: _Networks,
 ) -> tuple[set[str], bool]:
     """Return (protected interfaces, unresolved default route flag).
 
@@ -381,14 +402,23 @@ class MikroTikRouterOSDriver:
         "device.get_facts",
         "device.get_config",
         "config.backup",
+        "config.drift",
+        "cli.show",
         "interface.list",
         "interface.get",
         "interface.errors",
         "system.get_resources",
         "system.get_environment",
+        "system.get_services",
         "routing.get_routes",
         "arp.list",
         "neighbor.list",
+        "ip.address.list",
+        "firewall.filter.list",
+        "firewall.nat.list",
+        "bridge.host.list",
+        "dhcp.get_bindings",
+        "vpn.ipsec.list",
         "interface.shutdown",
         "interface.no_shutdown",
         "interface.set_description",
@@ -529,7 +559,7 @@ class MikroTikRouterOSDriver:
                 mgmt_ip = str(ipaddress.ip_address(self._target.host.strip()))
             except ValueError:
                 mgmt_ip = None
-        networks: dict[str, ipaddress.IPv4Network | ipaddress.IPv6Network] = {}
+        networks: _Networks = {}
         for row in addresses:
             iface = _get(row, "interface", "actual-interface")
             if not iface:
@@ -540,7 +570,7 @@ class MikroTikRouterOSDriver:
                     interface = ipaddress.ip_interface(address)
                     if mgmt_ip is not None and str(interface.ip) == mgmt_ip:
                         protected.add(iface.casefold())
-                    networks[iface.casefold()] = interface.network
+                    networks.setdefault(iface.casefold(), []).append(interface.network)
                 except ValueError:
                     pass
         default_protected, _ = _resolve_default_route_interfaces(
@@ -568,10 +598,11 @@ class MikroTikRouterOSDriver:
         vlans: list[dict[str, str]],
         bonds: list[dict[str, str]],
     ) -> dict[str, str]:
-        """Reasons that block shutdown on bridge, VLAN, and bond topology.
+        """Reasons that block shutdown on bridge, VLAN, bond, and tunnel topology.
 
-        Shutting down a member or a logical parent interface can cut many
-        services at once, so all of these stay blocked with no override.
+        Shutting down a member, a logical parent, or a WAN/overlay interface
+        can cut many services at once, so all of these stay blocked with no
+        override.
         """
         reasons: dict[str, str] = {}
 
@@ -591,6 +622,11 @@ class MikroTikRouterOSDriver:
                 add(name, f"Interface is a bond interface ({name}).")
             elif iface_type == "vlan":
                 add(name, f"Interface is a VLAN interface ({name}).")
+            elif iface_type in _BLOCKED_LOGICAL_TYPES:
+                add(
+                    name,
+                    f"Interface is {_BLOCKED_LOGICAL_TYPES[iface_type]} ({name}).",
+                )
         for row in bridge_ports:
             port = _get(row, "interface")
             bridge = _get(row, "bridge") or "a bridge"
@@ -619,7 +655,7 @@ class MikroTikRouterOSDriver:
                 add(slave, f"Interface is a member of bond {bond}.")
         return reasons
 
-    async def _interfaces(self) -> list[InterfaceState]:
+    async def _interfaces(self, *, include_monitor: bool = True) -> list[InterfaceState]:
         text = await self._send("/interface print as-value")
         rows = parse_as_value(text)
         if text.strip() and not rows:
@@ -627,7 +663,9 @@ class MikroTikRouterOSDriver:
         if not rows:
             return []
         address_text = await self._send("/ip address print as-value")
+        ipv6_address_text = await self._send_optional("/ipv6 address print as-value")
         route_text = await self._send("/ip route print as-value")
+        ipv6_route_text = await self._send_optional("/ipv6 route print as-value")
         routing_rules = parse_as_value(
             await self._send_optional("/routing rule print as-value")
         )
@@ -644,9 +682,11 @@ class MikroTikRouterOSDriver:
             await self._send("/interface bonding print as-value"), "bonding"
         )
         interface_names = {name for row in rows if (name := _get(row, "name"))}
+        addresses = parse_as_value(address_text) + parse_as_value(ipv6_address_text)
+        routes = parse_as_value(route_text) + parse_as_value(ipv6_route_text)
         protected = self._protected_interface_names(
-            parse_as_value(address_text),
-            parse_as_value(route_text),
+            addresses,
+            routes,
             routing_rules,
             interface_names,
         )
@@ -666,7 +706,8 @@ class MikroTikRouterOSDriver:
             speed: int | None = None
             duplex: str | None = None
             if (
-                (_get(row, "type") or "").lower() == "ether"
+                include_monitor
+                and (_get(row, "type") or "").lower() == "ether"
                 and monitored < _MAX_MONITOR_INTERFACES
             ):
                 monitored += 1
@@ -808,6 +849,9 @@ class MikroTikRouterOSDriver:
         rows = parse_as_value(text)
         if text.strip() and not rows:
             raise ParsingFailedError("RouterOS route output has an unexpected shape.")
+        rows += self._table_rows(
+            await self._send_optional("/ipv6 route print as-value"), "IPv6 route"
+        )
         out: list[Route] = []
         for row in rows[:_MAX_ROWS]:
             destination = _get(row, "dst-address")
@@ -890,6 +934,9 @@ class MikroTikRouterOSDriver:
         rows = parse_as_value(text)
         if text.strip() and not rows:
             raise ParsingFailedError("RouterOS neighbor output has an unexpected shape.")
+        rows += self._table_rows(
+            await self._send_optional("/ipv6 neighbor print as-value"), "IPv6 neighbor"
+        )
         out: list[Neighbor] = []
         for row in rows[:_MAX_ROWS]:
             local_interface = _get(row, "interface")
@@ -933,20 +980,34 @@ class MikroTikRouterOSDriver:
         rows = parse_as_value(text)
         if text.strip() and not rows:
             raise ParsingFailedError("RouterOS interface stats output is unexpected.")
-        by_name = {iface.name.casefold(): iface for iface in await self._interfaces()}
+        # Only read the plain interface table here. Topology reads and
+        # per-port monitor calls are not needed for error counters.
+        interface_rows = self._table_rows(
+            await self._send("/interface print as-value"), "interface"
+        )
+        basic: dict[str, tuple[str | None, str, str]] = {}
+        for iface_row in interface_rows:
+            iface_name = _get(iface_row, "name")
+            if not iface_name:
+                continue
+            disabled = _truthy(_get(iface_row, "disabled"))
+            running = _truthy(_get(iface_row, "running"))
+            admin = "down" if disabled else "up"
+            oper = "up" if running and admin == "up" else "down"
+            basic[iface_name.casefold()] = (_get(iface_row, "comment"), admin, oper)
         out: list[InterfaceErrors] = []
         for row in rows[:_MAX_ROWS]:
             name = _get(row, "name", "interface")
             if not name:
                 continue
-            iface = by_name.get(name.casefold())
+            iface = basic.get(name.casefold())
             out.append(
                 InterfaceErrors(
                     name=name,
                     short_name=name,
-                    description=iface.description if iface else None,
-                    admin_status=iface.admin_status if iface else "up",
-                    oper_status=iface.oper_status if iface else "down",
+                    description=iface[0] if iface else None,
+                    admin_status=iface[1] if iface else "up",
+                    oper_status=iface[2] if iface else "down",
                     input_errors=_int_or_none(_get(row, "rx-error", "rx-errors")) or 0,
                     output_errors=_int_or_none(_get(row, "tx-error", "tx-errors")) or 0,
                     crc_errors=_int_or_none(
@@ -954,6 +1015,191 @@ class MikroTikRouterOSDriver:
                     )
                     or 0,
                 )
+            )
+        return out
+
+    async def list_ip_addresses(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        sources = (
+            ("ipv4", "/ip address print as-value", False),
+            ("ipv6", "/ipv6 address print as-value", True),
+        )
+        for family, command, optional in sources:
+            text = (
+                await self._send_optional(command)
+                if optional
+                else await self._send(command)
+            )
+            for row in self._table_rows(text, f"{family} address"):
+                address = _get(row, "address")
+                iface = _get(row, "interface", "actual-interface")
+                if not address and not iface:
+                    continue
+                network = _get(row, "network")
+                if network is None and address:
+                    try:
+                        network = str(ipaddress.ip_interface(address).network)
+                    except ValueError:
+                        network = None
+                out.append(
+                    {
+                        "address": address,
+                        "network": network,
+                        "interface": iface,
+                        "family": family,
+                        "dynamic": _truthy(_get(row, "dynamic")),
+                        "disabled": _truthy(_get(row, "disabled")),
+                        "invalid": _truthy(_get(row, "invalid")),
+                        "comment": _get(row, "comment"),
+                    }
+                )
+                if len(out) >= _MAX_ROWS:
+                    return out
+        return out
+
+    async def list_firewall_filter(self) -> list[dict[str, Any]]:
+        rows = self._table_rows(
+            await self._send("/ip firewall filter print as-value"), "firewall filter"
+        )
+        return [
+            {
+                "chain": _get(row, "chain"),
+                "action": _get(row, "action"),
+                "protocol": _get(row, "protocol"),
+                "src_address": _get(row, "src-address"),
+                "dst_address": _get(row, "dst-address"),
+                "src_port": _get(row, "src-port"),
+                "dst_port": _get(row, "dst-port"),
+                "in_interface": _get(row, "in-interface"),
+                "out_interface": _get(row, "out-interface"),
+                "connection_state": _get(row, "connection-state"),
+                "packets": _int_or_none(_get(row, "packets")),
+                "bytes": _int_or_none(_get(row, "bytes")),
+                "comment": _get(row, "comment"),
+                "disabled": _truthy(_get(row, "disabled")),
+                "dynamic": _truthy(_get(row, "dynamic")),
+                "invalid": _truthy(_get(row, "invalid")),
+            }
+            for row in rows[:_MAX_ROWS]
+        ]
+
+    async def list_firewall_nat(self) -> list[dict[str, Any]]:
+        rows = self._table_rows(
+            await self._send("/ip firewall nat print as-value"), "firewall NAT"
+        )
+        return [
+            {
+                "chain": _get(row, "chain"),
+                "action": _get(row, "action"),
+                "protocol": _get(row, "protocol"),
+                "src_address": _get(row, "src-address"),
+                "dst_address": _get(row, "dst-address"),
+                "src_port": _get(row, "src-port"),
+                "dst_port": _get(row, "dst-port"),
+                "to_addresses": _get(row, "to-addresses"),
+                "to_ports": _get(row, "to-ports"),
+                "in_interface": _get(row, "in-interface"),
+                "out_interface": _get(row, "out-interface"),
+                "packets": _int_or_none(_get(row, "packets")),
+                "bytes": _int_or_none(_get(row, "bytes")),
+                "comment": _get(row, "comment"),
+                "disabled": _truthy(_get(row, "disabled")),
+                "dynamic": _truthy(_get(row, "dynamic")),
+                "invalid": _truthy(_get(row, "invalid")),
+            }
+            for row in rows[:_MAX_ROWS]
+        ]
+
+    async def get_dhcp_bindings(self) -> list[dict[str, Any]]:
+        rows = self._table_rows(
+            await self._send("/ip dhcp-server lease print as-value"), "DHCP lease"
+        )
+        out: list[dict[str, Any]] = []
+        for row in rows[:_MAX_ROWS]:
+            address = _get(row, "address")
+            if not address:
+                continue
+            dynamic = _truthy(_get(row, "dynamic"))
+            mac = _get(row, "mac-address")
+            out.append(
+                {
+                    "ip_address": address,
+                    "mac_address": mac,
+                    "client_id": _get(row, "client-id") or mac,
+                    "hostname": _get(row, "host-name", "hostname"),
+                    "server": _get(row, "server"),
+                    "lease_expiration": _get(row, "expires-after"),
+                    "binding_type": "dynamic" if dynamic else "static",
+                    "state": _get(row, "status"),
+                    "comment": _get(row, "comment"),
+                    "disabled": _truthy(_get(row, "disabled")),
+                }
+            )
+        return out
+
+    async def list_bridge_hosts(self) -> list[dict[str, Any]]:
+        rows = self._table_rows(
+            await self._send("/interface bridge host print as-value"), "bridge host"
+        )
+        return [
+            {
+                "mac_address": _get(row, "mac-address"),
+                "bridge": _get(row, "bridge"),
+                "port": _get(row, "port"),
+                "vlan_id": _int_or_none(_get(row, "vlan-id")),
+                "local": _truthy(_get(row, "local")),
+                "dynamic": _truthy(_get(row, "dynamic")),
+            }
+            for row in rows[:_MAX_ROWS]
+            if _get(row, "mac-address")
+        ]
+
+    async def get_ipsec_tunnels(
+        self, *, vdom: str | None = None
+    ) -> list[dict[str, Any]]:
+        rows = self._table_rows(
+            await self._send("/ip ipsec active-peers print as-value"),
+            "IPsec active peers",
+        )
+        out: list[dict[str, Any]] = []
+        for row in rows[:_MAX_ROWS]:
+            remote = _get(row, "remote-address", "remote-addr")
+            out.append(
+                {
+                    "name": _get(row, "name") or remote or "ipsec-peer",
+                    "phase1_name": _get(row, "identity", "side"),
+                    "remote_gateway": remote,
+                    "local_gateway": _get(row, "local-address"),
+                    "status": _get(row, "state"),
+                    "incoming_bytes": _int_or_none(
+                        _get(row, "rx-byte", "rx-bytes", "rx")
+                    ),
+                    "outgoing_bytes": _int_or_none(
+                        _get(row, "tx-byte", "tx-bytes", "tx")
+                    ),
+                    "uptime": _get(row, "uptime"),
+                }
+            )
+        return out
+
+    async def list_services(self) -> list[dict[str, Any]]:
+        rows = self._table_rows(
+            await self._send("/ip service print as-value"), "IP service"
+        )
+        out: list[dict[str, Any]] = []
+        for row in rows[:_MAX_ROWS]:
+            name = _get(row, "name")
+            if not name:
+                continue
+            out.append(
+                {
+                    "name": name,
+                    "port": _int_or_none(_get(row, "port")),
+                    "address": _get(row, "address") or "",
+                    "disabled": _truthy(_get(row, "disabled")),
+                    "invalid": _truthy(_get(row, "invalid")),
+                    "certificate": _get(row, "certificate"),
+                }
             )
         return out
 
@@ -979,8 +1225,7 @@ class MikroTikRouterOSDriver:
         await self._send(f"/interface set {_quote(name)} comment={_quote(description)}")
 
     async def run_show(self, command: str) -> str:
-        raise NetcomplyError(
-            "cli.show is not supported for RouterOS in this release.",
-            code=ErrorCode.UNSUPPORTED_CAPABILITY,
-            http_status=422,
-        )
+        # Validate again at the driver boundary even though the executor also
+        # checks the fixed RouterOS read-only allow-list.
+        allowed = validate_show_command(command, platform="routeros")
+        return await self._send(allowed)

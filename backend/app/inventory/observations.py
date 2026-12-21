@@ -79,6 +79,7 @@ class ObservationService:
                         "access_vlan": row.access_vlan,
                         "is_uplink": row.is_uplink,
                         "is_port_channel_member": row.is_port_channel_member,
+                        "shutdown_block_reason": row.shutdown_block_reason,
                         "state_since": row.state_since.isoformat(),
                         "first_seen_at": row.first_seen_at.isoformat(),
                         "observed_at": row.last_seen_at.isoformat(),

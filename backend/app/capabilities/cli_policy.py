@@ -89,6 +89,32 @@ _ALLOW_LIST_BY_PLATFORM: dict[str, list[re.Pattern[str]]] = {
 }
 _ALLOW_LIST_BY_PLATFORM["ios"] = _ALLOW_LIST_BY_PLATFORM["iosxe"]
 _ALLOW_LIST_BY_PLATFORM["fake"] = _ALLOW_LIST_BY_PLATFORM["iosxe"]
+_ALLOW_LIST_BY_PLATFORM["routeros"] = [
+    re.compile(r"^/system identity print$", re.IGNORECASE),
+    re.compile(r"^/system resource print$", re.IGNORECASE),
+    re.compile(r"^/system health print$", re.IGNORECASE),
+    re.compile(r"^/system routerboard print$", re.IGNORECASE),
+    re.compile(r"^/interface print( (brief|detail|stats))?$", re.IGNORECASE),
+    re.compile(r"^/interface ethernet print stats$", re.IGNORECASE),
+    re.compile(r"^/ip address print$", re.IGNORECASE),
+    re.compile(r"^/ipv6 address print$", re.IGNORECASE),
+    re.compile(r"^/ip route print( (detail|static|connected|dynamic))?$", re.IGNORECASE),
+    re.compile(r"^/ipv6 route print( (detail|static|connected|dynamic))?$", re.IGNORECASE),
+    re.compile(r"^/ip arp print$", re.IGNORECASE),
+    re.compile(r"^/ip neighbor print$", re.IGNORECASE),
+    re.compile(r"^/ipv6 neighbor print$", re.IGNORECASE),
+    re.compile(r"^/ip firewall filter print$", re.IGNORECASE),
+    re.compile(r"^/ip firewall nat print$", re.IGNORECASE),
+    re.compile(r"^/ip dhcp-server lease print$", re.IGNORECASE),
+    re.compile(r"^/ip ipsec active-peers print$", re.IGNORECASE),
+    re.compile(r"^/ip service print$", re.IGNORECASE),
+    re.compile(r"^/interface bridge host print$", re.IGNORECASE),
+    re.compile(r"^/interface bridge port print$", re.IGNORECASE),
+    re.compile(r"^/interface bridge vlan print$", re.IGNORECASE),
+    re.compile(r"^/interface vlan print$", re.IGNORECASE),
+    re.compile(r"^/interface bonding print$", re.IGNORECASE),
+    re.compile(r"^/routing rule print$", re.IGNORECASE),
+]
 
 _EXPENSIVE_RE = re.compile(r"^show tech-support", re.IGNORECASE)
 
@@ -126,9 +152,14 @@ def validate_show_command(command: str, *, platform: str = "iosxe") -> str:
             raise _reject(cmd, f"output modifier '| {modifier}' is not allow-listed")
 
     base = cmd.split("|", 1)[0].strip()
-    patterns = _COMMON_ALLOW_LIST + _ALLOW_LIST_BY_PLATFORM.get(
-        platform.lower(), _ALLOW_LIST_BY_PLATFORM["iosxe"]
-    )
+    platform_key = platform.lower()
+    if platform_key == "routeros":
+        # RouterOS commands start with '/'. Never mix in the Cisco common list.
+        patterns = _ALLOW_LIST_BY_PLATFORM["routeros"]
+    else:
+        patterns = _COMMON_ALLOW_LIST + _ALLOW_LIST_BY_PLATFORM.get(
+            platform_key, _ALLOW_LIST_BY_PLATFORM["iosxe"]
+        )
     if not any(p.match(base) for p in patterns):
         raise _reject(base, "command is not in the read-only allow-list")
     return cmd

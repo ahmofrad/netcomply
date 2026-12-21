@@ -1441,6 +1441,7 @@ class PlanningService:
                 "oper_status": interface.oper_status,
                 "mode": interface.mode,
                 "description": interface.description,
+                "shutdown_block_reason": interface.shutdown_block_reason,
             }
             if interface
             else None

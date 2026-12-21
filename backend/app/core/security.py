@@ -30,10 +30,23 @@ SENSITIVE_KEYS = frozenset(
         "encrypted_enable_secret",
         "authorization",
         "secret_encryption_key",
+        "community",
     }
 )
 
-# Cisco config/output patterns that embed secrets. Order matters.
+
+def _mask_quoted(match: re.Match[str]) -> str:
+    value = match.group(2)
+    if value.startswith('"'):
+        masked = json.dumps(REDACTED)
+    elif value.startswith("'"):
+        masked = f"'{REDACTED}'"
+    else:
+        masked = REDACTED
+    return match.group(1) + masked
+
+
+# Cisco and RouterOS config/output patterns that embed secrets. Order matters.
 _LINE_PATTERNS: list[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]]] = [
     (re.compile(r"(snmp-server community\s+)\S+", re.IGNORECASE), r"\1" + REDACTED),
     (re.compile(r"(tacacs-server (?:host \S+ )?key\s+)\S+", re.IGNORECASE), r"\1" + REDACTED),
@@ -44,6 +57,35 @@ _LINE_PATTERNS: list[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]
     ),
     (re.compile(r"(enable (?:secret|password)\s+\d?\s*)\S+", re.IGNORECASE), r"\1" + REDACTED),
     (re.compile(r"((?:pre-shared-key|psk)\s+)\S+", re.IGNORECASE), r"\1" + REDACTED),
+    # RouterOS export values use key=value, including hyphenated keys such as
+    # preshared-key, wpa2-pre-shared-key, and private-key.
+    (
+        re.compile(
+            r"\b((?:wpa2?-)?(?:pre-shared-key|pre-?shared-key|preshared-key|"
+            r"wpa2-psk|wpa-psk|private-key)\s*[=:]\s*)"
+            r"(\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s,;\"'}]+)",
+            re.IGNORECASE,
+        ),
+        _mask_quoted,
+    ),
+    (
+        re.compile(
+            r"\b((?:snmp[-_])?community\s*[=:]\s*)"
+            r"(\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s,;\"'}]+)",
+            re.IGNORECASE,
+        ),
+        _mask_quoted,
+    ),
+    # RouterOS /export writes SNMP communities as name= inside a /snmp block.
+    (
+        re.compile(r"(?ms)^(/snmp community[^\n]*\n)(.*?)(?=^/|\Z)"),
+        lambda match: match.group(1)
+        + re.sub(
+            r"(\bname=)(\"(?:\\.|[^\"\\])*\"|'[^']*'|\S+)",
+            _mask_quoted,
+            match.group(2),
+        ),
+    ),
     # Driver/DB exceptions are not necessarily Cisco configuration. Mask
     # structured key/value secrets and URL userinfo before persisting them.
     (

@@ -81,3 +81,34 @@ def test_redacts_complete_quoted_secrets_with_spaces_and_delimiters():
     assert "two words" not in out
     assert "quoted" not in out
     assert out.count(REDACTED) == 2
+
+
+def test_redacts_routeros_export_secrets():
+    text = "\n".join(
+        [
+            "/interface wireguard peers",
+            'add interface=wg1 public-key="pub-key-ok" preshared-key="wg-shared-secret"',
+            "/interface pppoe-client",
+            'add name=wan password="pppoe-secret"',
+            "/ip ipsec peer",
+            'add address=198.51.100.2 secret="ipsec-secret"',
+            "/interface wireless security-profiles",
+            'set [ find default=yes ] wpa2-pre-shared-key="wifi-secret"',
+            "/user",
+            'add name=admin password="user-hash-secret" group=full',
+            "/snmp community",
+            "add addresses=::/0 name=snmp-community-secret read-access=yes",
+        ]
+    )
+    out = redact_text(text)
+    for secret in (
+        "wg-shared-secret",
+        "pppoe-secret",
+        "ipsec-secret",
+        "wifi-secret",
+        "user-hash-secret",
+        "snmp-community-secret",
+    ):
+        assert secret not in out
+    assert "pub-key-ok" in out
+    assert out.count(REDACTED) >= 6

@@ -40,6 +40,29 @@ class _FakeRouterOSConnection:
         self.vlan_text = ""
         self.bonding_text = ""
         self.routing_rule_text = ""
+        self.ipv6_address_text = ""
+        self.ipv6_route_text = ""
+        self.ipv6_neighbor_text = ""
+        self.export_text = "# jan/01/2026 by RouterOS 7.16.1\n/interface ethernet\n"
+        self.filter_text = (
+            "chain=input action=accept protocol=tcp dst-port=22 disabled=false dynamic=false"
+        )
+        self.nat_text = (
+            "chain=srcnat action=masquerade out-interface=ether1 disabled=false"
+        )
+        self.lease_text = (
+            "address=10.80.0.50 mac-address=AA:BB:CC:00:00:50 host-name=laptop "
+            "server=dhcp1 status=bound expires-after=1d client-id=1:aa dynamic=true"
+        )
+        self.bridge_host_text = (
+            "mac-address=AA:BB:CC:00:00:51 bridge=bridge1 port=ether3 vlan-id=10 "
+            "local=false dynamic=true"
+        )
+        self.ipsec_text = (
+            "state=established remote-address=198.51.100.2 local-address=10.80.0.1 "
+            "side=responder rx-byte=100 tx-byte=200 uptime=1h"
+        )
+        self.service_text = "name=ssh port=22 address= disabled=false invalid=false"
 
     def _interface_lines(self) -> str:
         lines = []
@@ -71,6 +94,8 @@ class _FakeRouterOSConnection:
                 "address=10.80.0.2/24 network=10.80.0.0 interface=ether2 "
                 "actual-interface=ether2 dynamic=false disabled=false"
             )
+        if command == "/ipv6 address print as-value":
+            return self.ipv6_address_text
         if command == "/ip route print as-value":
             if self.route_text is not None:
                 return self.route_text
@@ -79,6 +104,8 @@ class _FakeRouterOSConnection:
                 f"dst-address=0.0.0.0/0 gateway={gateway} "
                 f"immediate-gw={gateway}%ether2 distance=1 static=true active=true"
             )
+        if command == "/ipv6 route print as-value":
+            return self.ipv6_route_text
         if command == "/interface bridge port print as-value":
             return self.bridge_port_text
         if command == "/interface bridge vlan print as-value":
@@ -89,6 +116,18 @@ class _FakeRouterOSConnection:
             return self.bonding_text
         if command == "/routing rule print as-value":
             return self.routing_rule_text
+        if command == "/ip firewall filter print as-value":
+            return self.filter_text
+        if command == "/ip firewall nat print as-value":
+            return self.nat_text
+        if command == "/ip dhcp-server lease print as-value":
+            return self.lease_text
+        if command == "/interface bridge host print as-value":
+            return self.bridge_host_text
+        if command == "/ip ipsec active-peers print as-value":
+            return self.ipsec_text
+        if command == "/ip service print as-value":
+            return self.service_text
         if command.startswith("/interface ethernet monitor "):
             return "status=link-ok auto-negotiation=true speed=1Gbps full-duplex=true"
         if command == "/system identity print":
@@ -116,6 +155,8 @@ class _FakeRouterOSConnection:
                 "interface=ether2 address=10.80.0.5 identity=CORE-01 platform=MikroTik "
                 "version=7.16.1 lldp=true"
             )
+        if command == "/ipv6 neighbor print as-value":
+            return self.ipv6_neighbor_text
         if command == "/interface print stats as-value":
             return (
                 "name=ether1 rx-byte=1000 tx-byte=2000 rx-error=1 tx-error=0 "
@@ -123,7 +164,14 @@ class _FakeRouterOSConnection:
                 "name=ether3 rx-byte=100 tx-byte=200 rx-error=0 tx-error=0 rx-fcs-error=2"
             )
         if command == "/export":
-            return "# jan/01/2026 by RouterOS 7.16.1\n/interface ethernet\n"
+            return self.export_text
+        if command == "/interface print":
+            return self._interface_lines()
+        if command == "/system resource print":
+            return (
+                "uptime=1d2h3m4s version=7.16.1 (stable) free-memory=1000 "
+                "total-memory=4000 cpu-load=5"
+            )
         if command.startswith("/interface set "):
             self.writes.append(command)
             if 'disabled=yes' in command:
@@ -671,3 +719,133 @@ async def test_routeros_blocks_recursive_vrf_and_policy_default_route_shutdown(
         ), (interface, item)
         assert item["rollback"] is None
     assert fake.writes == []
+
+
+async def test_routeros_inspection_reads_and_cli_show(client, monkeypatch):
+    fake = _FakeRouterOSConnection()
+    _patch_driver(monkeypatch, fake)
+    device_id = await _create_router_device(client, fake=fake)
+
+    async def observe(capability: str, parameters: dict | None = None) -> dict:
+        task = (
+            await client.post(
+                "/api/v1/tasks",
+                json={
+                    "type": "OBSERVE",
+                    "targets": {"device_ids": [device_id]},
+                    "actions": [
+                        {"capability": capability, "parameters": parameters or {}}
+                    ],
+                },
+            )
+        ).json()
+        final = await _wait(client, task["id"], {"SUCCESS", "FAILED", "UNSUPPORTED"})
+        assert final["status"] == "SUCCESS", (capability, final)
+        return (
+            await client.get(f"/api/v1/tasks/{task['id']}/results")
+        ).json()["items"][0]["data"]
+
+    addresses = await observe("ip.address.list")
+    assert addresses["ip_addresses"][0]["address"] == f"{fake.management_ip}/24"
+    assert addresses["ip_addresses"][0]["interface"] == "ether1"
+    filters = await observe("firewall.filter.list")
+    assert filters["filter_rules"][0]["dst_port"] == "22"
+    nats = await observe("firewall.nat.list")
+    assert nats["nat_rules"][0]["action"] == "masquerade"
+    leases = await observe("dhcp.get_bindings")
+    assert leases["bindings"][0]["ip_address"] == "10.80.0.50"
+    hosts = await observe("bridge.host.list")
+    assert hosts["bridge_hosts"][0]["vlan_id"] == 10
+    tunnels = await observe("vpn.ipsec.list")
+    assert tunnels["vpn_tunnels"][0]["status"] == "established"
+    services = await observe("system.get_services")
+    assert services["services"][0]["name"] == "ssh"
+    cli = await observe("cli.show", {"command": "/system identity print"})
+    assert "CCR-OPS-01" in cli["output"]
+
+    rejected = (
+        await client.post(
+            "/api/v1/tasks",
+            json={
+                "type": "OBSERVE",
+                "targets": {"device_ids": [device_id]},
+                "actions": [
+                    {
+                        "capability": "cli.show",
+                        "parameters": {"command": "/interface set ether1 disabled=yes"},
+                    }
+                ],
+            },
+        )
+    ).json()
+    rejected_final = await _wait(
+        client, rejected["id"], {"SUCCESS", "FAILED", "UNSUPPORTED"}
+    )
+    assert rejected_final["status"] != "SUCCESS"
+    assert fake.writes == []
+
+
+async def test_routeros_config_backup_redacts_and_config_drift_detects_changes(
+    client, monkeypatch
+):
+    from sqlalchemy import select
+
+    from app.database.session import get_sessionmaker
+    from app.models.execution import Snapshot
+
+    fake = _FakeRouterOSConnection()
+    fake.export_text = (
+        "# RouterOS 7.16.1\n/interface ethernet\nset ether1 comment=old\n"
+        '/user add name=admin password="top-secret"\n'
+    )
+    _patch_driver(monkeypatch, fake)
+    device_id = await _create_router_device(client, fake=fake)
+
+    async def observe(capability: str) -> dict:
+        task = (
+            await client.post(
+                "/api/v1/tasks",
+                json={
+                    "type": "OBSERVE",
+                    "targets": {"device_ids": [device_id]},
+                    "actions": [{"capability": capability, "parameters": {}}],
+                },
+            )
+        ).json()
+        final = await _wait(client, task["id"], {"SUCCESS", "FAILED"})
+        assert final["status"] == "SUCCESS", (capability, final)
+        return (
+            await client.get(f"/api/v1/tasks/{task['id']}/results")
+        ).json()["items"][0]["data"]
+
+    first_drift = await observe("config.drift")
+    assert first_drift["available"] is False
+    await observe("config.backup")
+    baseline = await observe("config.drift")
+    assert baseline["baseline"] is True
+    assert baseline["changed"] is False
+
+    fake.export_text = fake.export_text.replace("comment=old", "comment=new")
+    await observe("config.backup")
+    drift = await observe("config.drift")
+    assert drift["changed"] is True
+    assert drift["added_lines"] >= 1
+    assert drift["removed_lines"] >= 1
+    assert "top-secret" not in drift["diff"]
+    assert "comment=new" in drift["diff"]
+
+    async with get_sessionmaker()() as session:
+        snapshots = list(
+            (
+                await session.execute(
+                    select(Snapshot).where(
+                        Snapshot.device_id == uuid.UUID(device_id),
+                        Snapshot.snapshot_type == "CONFIG_BACKUP",
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert len(snapshots) >= 2
+    assert all("top-secret" not in str(row.data_json) for row in snapshots)

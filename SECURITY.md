@@ -932,17 +932,25 @@ Scrapli/asyncssh transport and SSH host-key TOFU policy
 read tasks, and `write` plus `test` policy for interface writes. Passwords are
 never logged; a missing username fails before connecting. The driver uses a
 fixed CLI read allow-list and never sends `/export show-sensitive` or
-interactive `monitor` commands. Interface writes (`interface.shutdown`,
-`interface.no_shutdown`, `interface.set_description`) require approval and
-block protected devices; shutdown hard-blocks the interface holding the
-device management IP, every default-route interface (including recursive,
-VRF, routing-table, routing-mark, and policy-rule interfaces), bridge,
-bridge-VLAN and bond member ports, and bridge, bond, and VLAN logical
-interfaces. Unresolved default-route gateways fail closed and block every
-interface. RouterOS applies
-changes immediately, so the pre-check, lock, verification, and rollback
-metadata are the only safety controls. No routing, firewall, bridge/VLAN,
-address, user, reboot, firmware, or file writes are supported.
+interactive `monitor` commands. `cli.show` for RouterOS requires the existing
+`cli.show` permission and uses a fixed read-only command allow-list; write
+verbs, chaining, output modifiers, `/export`, and `monitor` without `once`
+are rejected. RouterOS config backups and per-sweep collection snapshots are
+stored redacted; `config.drift` only compares redacted snapshots. Redaction
+covers RouterOS preshared-key, wpa2-pre-shared-key, private-key, password,
+secret, and `/snmp community` name values. Interface writes
+(`interface.shutdown`, `interface.no_shutdown`, `interface.set_description`)
+require approval and block protected devices; shutdown hard-blocks the
+IPv4/IPv6 interface holding the device management IP, every IPv4/IPv6
+default-route interface (including recursive, VRF, routing-table,
+routing-mark, and policy-rule interfaces), bridge, bridge-VLAN and bond
+member ports, bridge, bond, and VLAN logical interfaces, and WAN/tunnel
+interfaces (WireGuard, PPPoE, LTE, GRE, EoIP, VXLAN, VRRP, IPIP, L2TP, SSTP,
+OpenVPN, PPTP). Unresolved default-route gateways fail closed and block every
+interface. RouterOS applies changes immediately, so the pre-check, lock,
+verification, and rollback metadata are the only safety controls. No routing,
+firewall, bridge/VLAN, address, user, reboot, firmware, or file writes are
+supported.
 
 The notification stream (`GET /api/v1/notifications/stream`) uses the same
 login as other endpoints. EventSource cannot send headers, so it passes the

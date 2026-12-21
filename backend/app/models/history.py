@@ -67,6 +67,7 @@ class InterfaceStateCurrent(Base):
     description: Mapped[str | None] = mapped_column(String(256), nullable=True)
     is_uplink: Mapped[bool] = mapped_column(nullable=False, default=False)
     is_port_channel_member: Mapped[bool] = mapped_column(nullable=False, default=False)
+    shutdown_block_reason: Mapped[str | None] = mapped_column(String(256), nullable=True)
     state_since: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -89,6 +90,7 @@ class InterfaceStateHistory(UUIDPrimaryKeyMixin, Base):
     collection_run_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("collection_runs.id", ondelete="SET NULL"), nullable=True
     )
+    shutdown_block_reason: Mapped[str | None] = mapped_column(String(256), nullable=True)
     detail_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
 
 

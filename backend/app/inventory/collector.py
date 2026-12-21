@@ -8,13 +8,19 @@ via the TaskRunner lifecycle (ADR-0007) — no external scheduler.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import get_settings
-from app.core.enums import CollectionStage, ConnectivityStatus, DeviceCollectionStatus
+from app.core.enums import (
+    CollectionStage,
+    ConnectivityStatus,
+    DeviceCollectionStatus,
+    SnapshotType,
+)
 from app.core.errors import ErrorCode, NetcomplyError
 from app.core.logging import get_logger
 from app.core.security import redact_text
@@ -22,6 +28,7 @@ from app.database.session import get_sessionmaker
 from app.devices.connect import open_device_driver
 from app.execution.locks import DeviceLockService
 from app.models.collection_coordination import CollectionLease
+from app.models.execution import Snapshot
 from app.models.history import (
     CollectionRun,
     DeviceCollectionState,
@@ -390,6 +397,38 @@ class StateCollector:
                         partial = True
                     if sweep_owner is not None:
                         await self._assert_sweep_owner(run, owner=sweep_owner)
+                    supported = (
+                        driver.supported_capabilities()
+                        if hasattr(driver, "supported_capabilities")
+                        else set()
+                    )
+                    if (
+                        str(getattr(device, "platform", "") or "").lower() == "routeros"
+                        and "config.backup" in supported
+                    ):
+                        # Keep a redacted export snapshot per sweep so drift can
+                        # be compared later without storing credentials.
+                        try:
+                            config_text = await asyncio.wait_for(
+                                driver.get_config("running"),
+                                timeout=self._driver_timeout_seconds(),
+                            )
+                            if sweep_owner is not None:
+                                await self._assert_sweep_owner(run, owner=sweep_owner)
+                            await self._record_config_snapshot(device, config_text)
+                        except NetcomplyError as exc:
+                            if exc.code == ErrorCode.COLLECTION_ALREADY_RUNNING:
+                                raise
+                            log.warning(
+                                "collection_config_snapshot_failed",
+                                device_id=str(device.id),
+                                error_code=exc.code.value,
+                            )
+                        except Exception:
+                            log.warning(
+                                "collection_config_snapshot_failed",
+                                device_id=str(device.id),
+                            )
                     await self.session.commit()
                     return partial
                 finally:
@@ -468,6 +507,47 @@ class StateCollector:
             if state is not None and state.status == DeviceCollectionStatus.RUNNING:
                 await self._fail_stage(device, state, error)
 
+    async def _record_config_snapshot(self, device: Device, config: str) -> None:
+        """Store a redacted export snapshot and note drift from the previous one."""
+        redacted = redact_text(config)
+        content_hash = hashlib.sha256(redacted.encode()).hexdigest()
+        previous = (
+            await self.session.execute(
+                select(Snapshot)
+                .where(
+                    Snapshot.device_id == device.id,
+                    Snapshot.snapshot_type == SnapshotType.CONFIG_BACKUP.value,
+                    Snapshot.resource_type == "device",
+                )
+                .order_by(Snapshot.captured_at.desc(), Snapshot.id.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        self.session.add(
+            Snapshot(
+                device_id=device.id,
+                snapshot_type=SnapshotType.CONFIG_BACKUP.value,
+                resource_type="device",
+                resource_id=device.hostname,
+                captured_at=datetime.now(UTC),
+                data_json={
+                    "config": redacted,
+                    "redacted": True,
+                    "drift": {
+                        "previous_snapshot_id": (
+                            str(previous.id) if previous is not None else None
+                        ),
+                        "changed": (
+                            previous is not None
+                            and previous.content_hash != content_hash
+                        ),
+                    },
+                },
+                content_hash=content_hash,
+            )
+        )
+        await self.session.flush()
+
     async def _record_state(self, device: Device, iface, run: CollectionRun, now: datetime) -> None:
         existing = await self.session.get(InterfaceStateCurrent, (device.id, iface.name))
         if existing is None:
@@ -483,6 +563,7 @@ class StateCollector:
                     description=iface.description,
                     is_uplink=iface.is_uplink,
                     is_port_channel_member=iface.is_port_channel_member,
+                    shutdown_block_reason=iface.shutdown_block_reason,
                     state_since=now,
                     first_seen_at=now,
                     last_seen_at=now,
@@ -496,6 +577,7 @@ class StateCollector:
                     oper_status=iface.oper_status,
                     observed_at=now,
                     collection_run_id=run.id,
+                    shutdown_block_reason=iface.shutdown_block_reason,
                     detail_json={"initial_observation": True},
                 )
             )
@@ -504,14 +586,33 @@ class StateCollector:
         state_changed = (
             existing.admin_status != iface.admin_status or existing.oper_status != iface.oper_status
         )
+        reason_changed = existing.shutdown_block_reason != iface.shutdown_block_reason
         metadata_changed = (
             existing.mode != iface.mode
             or existing.access_vlan != iface.access_vlan
             or existing.description != iface.description
+            or existing.shutdown_block_reason != iface.shutdown_block_reason
         )
 
-        if state_changed:
-            existing.state_since = now
+        if state_changed or reason_changed:
+            previous_reason = existing.shutdown_block_reason
+            if state_changed:
+                existing.state_since = now
+            detail: dict = {}
+            if state_changed:
+                detail["from"] = {
+                    "admin_status": existing.admin_status,
+                    "oper_status": existing.oper_status,
+                }
+                detail["to"] = {
+                    "admin_status": iface.admin_status,
+                    "oper_status": iface.oper_status,
+                }
+            if reason_changed:
+                detail["shutdown_block_reason"] = {
+                    "from": previous_reason,
+                    "to": iface.shutdown_block_reason,
+                }
             self.session.add(
                 InterfaceStateHistory(
                     device_id=device.id,
@@ -520,16 +621,8 @@ class StateCollector:
                     oper_status=iface.oper_status,
                     observed_at=now,
                     collection_run_id=run.id,
-                    detail_json={
-                        "from": {
-                            "admin_status": existing.admin_status,
-                            "oper_status": existing.oper_status,
-                        },
-                        "to": {
-                            "admin_status": iface.admin_status,
-                            "oper_status": iface.oper_status,
-                        },
-                    },
+                    shutdown_block_reason=iface.shutdown_block_reason,
+                    detail_json=detail,
                 )
             )
 
@@ -540,6 +633,7 @@ class StateCollector:
         existing.description = iface.description
         existing.is_uplink = iface.is_uplink
         existing.is_port_channel_member = iface.is_port_channel_member
+        existing.shutdown_block_reason = iface.shutdown_block_reason
         existing.last_seen_at = now
         if not state_changed and not metadata_changed:
             return  # only timestamps updated

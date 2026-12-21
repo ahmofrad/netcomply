@@ -75,6 +75,18 @@ export default function TaskResultView({ item }: { item: TaskResultItem }) {
       return <GenericTable rows={item.data.groups} columns={REDUN_COLUMNS} />;
     case "config_diff":
       return <ConfigDiffView data={item.data} />;
+    case "config_drift":
+      return <ConfigDriftView data={item.data} />;
+    case "ip_addresses":
+      return <GenericTable rows={item.data.ip_addresses} columns={IP_ADDRESS_COLUMNS} mono />;
+    case "firewall_filter_rules":
+      return <GenericTable rows={item.data.filter_rules} columns={FIREWALL_FILTER_COLUMNS} />;
+    case "firewall_nat_rules":
+      return <GenericTable rows={item.data.nat_rules} columns={FIREWALL_NAT_COLUMNS} />;
+    case "bridge_hosts":
+      return <GenericTable rows={item.data.bridge_hosts} columns={BRIDGE_HOST_COLUMNS} mono />;
+    case "ip_services":
+      return <GenericTable rows={item.data.services} columns={IP_SERVICE_COLUMNS} />;
     case "services":
       return <ServicesCard services={(item.data.services as AnyRow) ?? {}} />;
     case "port_security":
@@ -490,6 +502,7 @@ function InterfaceErrorsTable({ rows }: { rows: AnyRow[] }) {
 function InterfacesTable({ rows }: { rows: AnyRow[] }) {
   const [showAll, setShowAll] = useState(false);
   const hasDownSince = rows.some((r) => r.state_since);
+  const hasBlockReason = rows.some((r) => r.shutdown_block_reason);
   const PREVIEW = 10;
   const visible = showAll ? rows : rows.slice(0, PREVIEW);
   const downCount = rows.filter((r) => r.oper_status === "down").length;
@@ -509,6 +522,7 @@ function InterfacesTable({ rows }: { rows: AnyRow[] }) {
               <th>Admin</th>
               <th>Oper</th>
               <th>VLAN</th>
+              {hasBlockReason && <th>Shutdown block</th>}
               {hasDownSince && <th>Down since</th>}
             </tr>
           </thead>
@@ -520,6 +534,11 @@ function InterfacesTable({ rows }: { rows: AnyRow[] }) {
                 <td>{String(iface.admin_status)}</td>
                 <td>{String(iface.oper_status)}</td>
                 <td>{iface.access_vlan ? String(iface.access_vlan) : "—"}</td>
+                {hasBlockReason && (
+                  <td className="small">
+                    {iface.shutdown_block_reason ? String(iface.shutdown_block_reason) : "—"}
+                  </td>
+                )}
                 {hasDownSince && (
                   <td className="small muted">
                     {iface.state_since
@@ -945,6 +964,53 @@ const SESSION_COLUMNS: Column[] = [
   { key: "dst_interface", label: "To" },
   { key: "bytes", label: "Bytes" },
 ];
+const IP_ADDRESS_COLUMNS: Column[] = [
+  { key: "address", label: "Address", mono: true },
+  { key: "network", label: "Network", mono: true },
+  { key: "interface", label: "Interface" },
+  { key: "family", label: "Family" },
+  { key: "dynamic", label: "Dynamic" },
+  { key: "disabled", label: "Disabled" },
+  { key: "comment", label: "Comment" },
+];
+const FIREWALL_FILTER_COLUMNS: Column[] = [
+  { key: "chain", label: "Chain" },
+  { key: "action", label: "Action" },
+  { key: "protocol", label: "Proto" },
+  { key: "src_address", label: "Source", mono: true },
+  { key: "dst_address", label: "Destination", mono: true },
+  { key: "dst_port", label: "Dst Port" },
+  { key: "in_interface", label: "In" },
+  { key: "out_interface", label: "Out" },
+  { key: "disabled", label: "Disabled" },
+  { key: "comment", label: "Comment" },
+];
+const FIREWALL_NAT_COLUMNS: Column[] = [
+  { key: "chain", label: "Chain" },
+  { key: "action", label: "Action" },
+  { key: "protocol", label: "Proto" },
+  { key: "src_address", label: "Source", mono: true },
+  { key: "dst_address", label: "Destination", mono: true },
+  { key: "to_addresses", label: "To Address", mono: true },
+  { key: "to_ports", label: "To Ports" },
+  { key: "out_interface", label: "Out" },
+  { key: "disabled", label: "Disabled" },
+  { key: "comment", label: "Comment" },
+];
+const BRIDGE_HOST_COLUMNS: Column[] = [
+  { key: "mac_address", label: "MAC", mono: true },
+  { key: "bridge", label: "Bridge" },
+  { key: "port", label: "Port" },
+  { key: "vlan_id", label: "VLAN" },
+  { key: "local", label: "Local" },
+  { key: "dynamic", label: "Dynamic" },
+];
+const IP_SERVICE_COLUMNS: Column[] = [
+  { key: "name", label: "Service" },
+  { key: "port", label: "Port" },
+  { key: "address", label: "Address", mono: true },
+  { key: "disabled", label: "Disabled" },
+];
 const VPN_COLUMNS: Column[] = [
   { key: "name", label: "Tunnel" },
   { key: "phase1_name", label: "Phase 1" },
@@ -1206,6 +1272,24 @@ function ConfigDiffView({ data }: { data: AnyRow }) {
       {sample.length > 0 && (
         <div className="console mt-2">{sample.join("\n")}</div>
       )}
+    </div>
+  );
+}
+
+function ConfigDriftView({ data }: { data: AnyRow }) {
+  const diff = typeof data.diff === "string" ? data.diff : "";
+  let message = "Configuration matches the previous snapshot.";
+  if (data.available === false) {
+    message = String(data.message ?? "No configuration snapshots stored yet.");
+  } else if (data.baseline) {
+    message = "First configuration snapshot stored. No earlier snapshot to compare.";
+  } else if (data.changed) {
+    message = `Configuration changed: +${String(data.added_lines ?? 0)} / -${String(data.removed_lines ?? 0)} line(s).`;
+  }
+  return (
+    <div className="mt-2">
+      <div className={data.changed ? "warnbox" : "infobox"}>{message}</div>
+      {diff && <div className="console mt-2">{diff}</div>}
     </div>
   );
 }

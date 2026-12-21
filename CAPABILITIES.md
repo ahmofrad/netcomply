@@ -542,7 +542,7 @@ Inputs:
 
 Security:
 
-This capability requires special validation. Do not assume commands are safe simply because they begin with `show`. Driver implementations validate the command against platform-specific policy.
+This capability requires special validation. Do not assume commands are safe simply because they begin with `show`. Driver implementations validate the command against platform-specific policy. MikroTik RouterOS uses a fixed allow-list of read-only `/... print` commands in `cli_policy.py`; it never shares the Cisco common allow-list.
 
 v0.1 policy (see SECURITY.md §11):
 
@@ -719,24 +719,31 @@ No `storage.*` write capability is registered.
   `device_type=router`, `role=edge` or `core`, `transport=ssh` port 22): reads
   `device.get_facts`, `interface.list`, `interface.get`,
   `system.get_resources`, `system.get_environment`, `routing.get_routes`,
-  `arp.list`, `neighbor.list`, `interface.errors`, `device.get_config`, and
-  `config.backup`. All are OBSERVE/read/LOW with no approval. The driver uses
-  fixed RouterOS CLI read commands and `print as-value` output; it never sends
-  `/export show-sensitive`.
+  `arp.list`, `neighbor.list`, `interface.errors`, `device.get_config`,
+  `config.backup`, `config.drift`, `ip.address.list`,
+  `firewall.filter.list`, `firewall.nat.list`, `dhcp.get_bindings`,
+  `bridge.host.list`, `vpn.ipsec.list`, `system.get_services`, and fixed
+  allow-listed `cli.show`. All are OBSERVE/read/LOW with no approval. The
+  driver uses fixed RouterOS CLI read commands and `print as-value` output;
+  it never sends `/export show-sensitive`. RouterOS config backups are stored
+  redacted, and collection stores one redacted export snapshot per sweep.
 - Approval-gated writes: `interface.shutdown` (MEDIUM),
   `interface.no_shutdown` (MEDIUM), and `interface.set_description` (LOW).
-  Shutdown hard-blocks the interface that holds the management IP, every
-  default-route interface (recursive gateways, VRF or routing-table defaults,
-  routing-mark routes, and default routing-rule interfaces), bridge, bridge-VLAN
-  and bond member ports, and bridge, bond, and VLAN logical interfaces; if a
-  default-route gateway cannot be resolved, every interface is blocked.
+  Shutdown hard-blocks the IPv4/IPv6 interface that holds the management IP,
+  every IPv4/IPv6 default-route interface (recursive gateways, VRF or
+  routing-table defaults, routing-mark routes, and default routing-rule
+  interfaces), bridge, bridge-VLAN and bond member ports, bridge, bond, and
+  VLAN logical interfaces, and WAN/tunnel interfaces (WireGuard, PPPoE, LTE,
+  GRE, EoIP, VXLAN, VRRP, IPIP, L2TP, SSTP, OpenVPN, PPTP); if a default-route
+  gateway cannot be resolved, every interface is blocked.
   Protected devices block all writes. Already
   in-state targets return NO_CHANGE. Description rollback is present only when
   the old comment is non-empty; an empty old comment reports no reliable
   inverse. No routing, firewall, bridge/VLAN, address, user, reboot, firmware,
   or file writes are supported.
-- `cli.show`, `cli.diagnostic`, `config.diff`, and `config.save` are not
-  supported on `routeros`.
+- `cli.show` is supported on `routeros` with a fixed read-only allow-list;
+  `cli.diagnostic`, `config.diff`, and `config.save` are not supported on
+  `routeros`.
 
 **RouterOS capabilities support matrix (platform `routeros` only):**
 
@@ -751,6 +758,10 @@ No `storage.*` write capability is registered.
 | `neighbor.list` | read | LOW | `routeros` (also other platforms) |
 | `interface.errors` | read | LOW | `routeros` (also other platforms) |
 | `device.get_config`, `config.backup` | read | LOW | `routeros` (also other platforms) |
+| `ip.address.list`, `firewall.filter.list`, `firewall.nat.list` | read | LOW | `routeros` |
+| `dhcp.get_bindings`, `bridge.host.list`, `vpn.ipsec.list` | read | LOW | `routeros` (also other platforms) |
+| `system.get_services`, `config.drift` | read | LOW | `routeros` |
+| `cli.show` | read | LOW | `routeros` (also other platforms; fixed allow-list) |
 | `interface.shutdown`, `interface.no_shutdown` | write | MEDIUM | `routeros` (also other platforms) |
 | `interface.set_description` | write | LOW | `routeros` (also other platforms) |
 

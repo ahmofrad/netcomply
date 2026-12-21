@@ -1086,9 +1086,18 @@ Commands used:
   /interface print stats as-value       (v7 fallback: /interface ethernet print stats)
   /system health print as-value         (empty list on models without sensors)
   /ip route print as-value
+  /ipv6 route print as-value             (optional; IPv6 package present)
+  /ipv6 address print as-value           (optional; IPv6 package present)
   /routing rule print as-value           (optional; v7 policy rules)
   /ip arp print as-value
   /ip neighbor print as-value
+  /ipv6 neighbor print as-value          (optional; IPv6 packet present)
+  /ip firewall filter print as-value
+  /ip firewall nat print as-value
+  /ip dhcp-server lease print as-value
+  /interface bridge host print as-value
+  /ip ipsec active-peers print as-value
+  /ip service print as-value
   /export                               (never /export show-sensitive)
   Write: /interface set "<name>" disabled=yes|no
          /interface set "<name>" comment="<text>"
@@ -1098,33 +1107,58 @@ Reads (OBSERVE/read/LOW, normalized):
                           architecture, uptime
   interface.list/get      name, type, admin/oper state, MTU, L2 MTU, MAC,
                           comment as description, speed/duplex; marks the
-                          management-IP interface and every default-route
-                          interface as is_uplink for shutdown safety (recursive
-                          gateways, VRF or routing-table defaults, routes with
-                          routing-mark, and default routing-rule interfaces);
-                          marks bridge, bridge-VLAN, VLAN, and bond members and
-                          their logical interfaces with shutdown_block_reason.
-                          If a default-route gateway cannot be resolved to an
-                          interface, every interface is marked is_uplink
-                          (fail closed)
+                          IPv4/IPv6 management-IP interface and every IPv4 or
+                          IPv6 default-route interface as is_uplink for shutdown
+                          safety (recursive gateways, VRF or routing-table
+                          defaults, routes with routing-mark, and default
+                          routing-rule interfaces); marks bridge, bridge-VLAN,
+                          VLAN, and bond members, their logical interfaces, and
+                          WireGuard, PPPoE, LTE, GRE, EoIP, VXLAN, VRRP, IPIP,
+                          L2TP, SSTP, OpenVPN, and PPTP interfaces with
+                          shutdown_block_reason. If a default-route gateway
+                          cannot be resolved to an interface, every interface
+                          is marked is_uplink (fail closed)
   system.get_resources    CPU load, memory used/free/total, disk space,
                           uptime, version
   system.get_environment  hardware health sensors (temperature, voltage,
                           current, fan, power) as sensor entries; empty on
                           models without sensors
-  routing.get_routes      destination, gateway, distance, protocol/flags,
-                          comment
+  routing.get_routes      IPv4 and IPv6 destination, gateway, distance,
+                          protocol/flags, comment
   arp.list                IP, MAC, interface, dynamic/complete
-  neighbor.list           LLDP/MNDP/CDP neighbors
-  interface.errors        per-interface rx/tx/CRC error counters
-  device.get_config, config.backup  /export output through the redaction path
+  neighbor.list           IPv4 and IPv6 LLDP/MNDP/CDP neighbors
+  interface.errors        per-interface rx/tx/CRC error counters from the
+                          stats table and one plain interface read (no per-port
+                          monitor or topology reads)
+  ip.address.list         IPv4 and IPv6 addresses with interface, network,
+                          family, dynamic/disabled flags, comment
+  firewall.filter.list    filter chain, action, protocol, addresses, ports,
+                          interfaces, connection state, counters, comment
+  firewall.nat.list       NAT chain, action, protocol, addresses, ports,
+                          translation, interfaces, counters, comment
+  dhcp.get_bindings       DHCP lease address, MAC/client ID, hostname, server,
+                          expiration, state, comment
+  bridge.host.list        bridge host MAC, bridge, port, VLAN, local/dynamic
+  vpn.ipsec.list          active IPsec peers with remote/local address, state,
+                          bytes, uptime
+  system.get_services     IP services with port, source address, disabled state
+  device.get_config, config.backup  /export output through the redaction path;
+                          config backup snapshots for routeros are stored redacted
+  config.drift            unified diff between the two most recent stored
+                          redacted export snapshots for the device (bounded)
+  cli.show                fixed RouterOS read-only command allow-list in
+                          cli_policy.py; write verbs, chaining, output modifiers,
+                          sensitive export, and monitor without once are rejected
 
 Writes (plan -> approval -> pre-check -> lock -> apply -> verify -> audit):
-  interface.shutdown (MEDIUM)      disabled=yes; blocks management-IP and
-                                   default-route interfaces, bridge/VLAN/bond
-                                   member ports, and bridge/bond/VLAN logical
-                                   interfaces; NO_CHANGE when already disabled;
-                                   rollback = no_shutdown
+  interface.shutdown (MEDIUM)      disabled=yes; blocks IPv4/IPv6
+                                   management-IP and default-route interfaces,
+                                   bridge/VLAN/bond member ports,
+                                   bridge/bond/VLAN logical interfaces, and
+                                   WAN/tunnel interfaces (WireGuard, PPPoE, LTE,
+                                   GRE, EoIP, VXLAN, VRRP, IPIP, L2TP, SSTP,
+                                   OpenVPN, PPTP); NO_CHANGE when already
+                                   disabled; rollback = no_shutdown
   interface.no_shutdown (MEDIUM)   disabled=no; NO_CHANGE when already up;
                                    rollback = shutdown
   interface.set_description (LOW)  comment="<text>"; NO_CHANGE when the comment
@@ -1133,9 +1167,14 @@ Writes (plan -> approval -> pre-check -> lock -> apply -> verify -> audit):
   Protected devices block writes. Missing interfaces block at planning.
   RouterOS applies changes immediately (no candidate config or commit step).
 
-Not supported for routeros: cli.show, cli.diagnostic, config.diff,
-config.save, routing/firewall/bridge/VLAN/address/user/reboot/firmware/file
-writes, and interactive commands such as monitor without once.
+RouterOS collection also stores one redacted /export snapshot per sweep
+(collection snapshot failures do not fail the interface stage). config.drift
+compares the two latest stored snapshots with a bounded unified diff.
+
+Not supported for routeros: cli.diagnostic, config.diff, config.save,
+routing/firewall/bridge/VLAN/address/user/reboot/firmware/file writes, and
+interactive commands such as monitor without once. cli.show is restricted to
+the fixed RouterOS command allow-list.
 
 Error mapping: auth failure -> AUTHENTICATION_FAILED; timeout ->
 COMMAND_TIMEOUT; unreachable or host-key failure -> DEVICE_UNREACHABLE;
@@ -1145,10 +1184,11 @@ Error text is redacted with redact_text.
 
 Status: implemented with RouterOS v6 and v7 `print as-value` fixtures
 (tests/unit/test_mikrotik_routeros_driver.py and
-integration/test_mikrotik_routeros_ops.py), including bridge/VLAN/bond
-member shutdown blocks and recursive, VRF, and policy default-route
-protection. NOT yet validated against a live CCR-1016; do that before
-production use.
+integration/test_mikrotik_routeros_ops.py), including IPv6 and tunnel/WAN
+shutdown blocks, bridge/VLAN/bond member blocks, recursive, VRF, and policy
+default-route protection, inspection reads, fixed cli.show, redacted export
+snapshots, and config drift. NOT yet validated against a live CCR-1016; do
+that before production use.
 
 ---
 

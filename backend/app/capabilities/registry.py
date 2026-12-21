@@ -720,6 +720,7 @@ _READ_PLATFORM_OVERRIDES: dict[str, frozenset[str]] = {
     "vlan.list": frozenset({"iosxe", "ios", "nxos", "fake", "fortios"}),
     "mac.list": frozenset({"iosxe", "ios", "nxos", "fake"}),
     "arp.list": frozenset({"iosxe", "ios", "nxos", "asa", "fake", "fortios", "routeros"}),
+    "dhcp.get_bindings": frozenset({"iosxe", "ios", "fake", "routeros"}),
     "system.get_resources": frozenset(
         {"iosxe", "ios", "nxos", "asa", "fake", "fortios", "fortiweb", "routeros"}
     ),
@@ -834,7 +835,9 @@ register(
         permission="cli.show",  # explicit permission, off by default (SECURITY.md §11)
         parameters_model=CliShowParams,
         approval_required=False,
-        supported_platforms=frozenset({"iosxe", "ios", "nxos", "asa", "ftd", "fake"}),
+        supported_platforms=frozenset(
+            {"iosxe", "ios", "nxos", "asa", "ftd", "fake", "routeros"}
+        ),
     )
 )
 
@@ -1393,7 +1396,7 @@ _FORTI_READ_SPECS: list[tuple[str, str, type[BaseModel], frozenset[str]]] = [
         "vpn.ipsec.list",
         "IPsec VPN Phase-1 / Phase-2 tunnel state and byte counters.",
         OptionalVdomParams,
-        frozenset({"fortios", "asa"}),
+        frozenset({"fortios", "asa", "routeros"}),
     ),
     (
         "firewall.vip.list",
@@ -1720,6 +1723,50 @@ for _name, _desc in _STORAGE_READ_SPECS:
             parameters_model=NoParams,
             approval_required=False,
             supported_platforms=frozenset({"msa"}),
+        )
+    )
+
+# MikroTik RouterOS read-only inspection and stored-export drift (item 4).
+_ROUTEROS_READ_SPECS: list[tuple[str, str]] = [
+    (
+        "ip.address.list",
+        "RouterOS IPv4 and IPv6 addresses assigned to interfaces.",
+    ),
+    (
+        "firewall.filter.list",
+        "RouterOS IP firewall filter rules (chain, action, match, counters).",
+    ),
+    (
+        "firewall.nat.list",
+        "RouterOS IP firewall NAT rules (chain, action, match, translation).",
+    ),
+    (
+        "bridge.host.list",
+        "RouterOS bridge host table (MAC, bridge, port, VLAN).",
+    ),
+    (
+        "system.get_services",
+        "RouterOS IP services and their ports, source addresses, and disabled state.",
+    ),
+    (
+        "config.drift",
+        "Compare the two most recent stored redacted RouterOS configuration exports.",
+    ),
+]
+
+for _name, _desc in _ROUTEROS_READ_SPECS:
+    register(
+        Capability(
+            name=_name,
+            version="1.0",
+            description=_desc,
+            operation_type="observe",
+            access="read",
+            risk=RiskLevel.LOW,
+            permission=_name,
+            parameters_model=NoParams,
+            approval_required=False,
+            supported_platforms=frozenset({"routeros"}),
         )
     )
 

@@ -58,3 +58,47 @@ def test_dangerous_commands_rejected(cmd):
 )
 def test_benign_filters_allowed(cmd):
     assert validate_show_command(cmd) == cmd
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "/system identity print",
+        "/system resource print",
+        "/interface print",
+        "/interface ethernet print stats",
+        "/ip address print",
+        "/ipv6 route print",
+        "/ip route print static",
+        "/ip firewall filter print",
+        "/ip firewall nat print",
+        "/ip dhcp-server lease print",
+        "/ip service print",
+        "/ip ipsec active-peers print",
+        "/interface bridge host print",
+        "/routing rule print",
+    ],
+)
+def test_routeros_allow_list_commands_accepted(cmd):
+    assert validate_show_command(cmd, platform="routeros") == cmd
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "/interface set ether1 disabled=yes",
+        "/system reboot",
+        "/export show-sensitive",
+        "/export",
+        "/interface print; /system reboot",
+        "/interface print | tee flash:out.txt",
+        "/interface ethernet monitor ether1 once",
+        "/ip firewall filter add chain=input action=drop",
+        "/system resource print where free-memory>0",
+        "show version",
+    ],
+)
+def test_routeros_writes_and_unlisted_commands_rejected(cmd):
+    with pytest.raises(NetcomplyError) as exc:
+        validate_show_command(cmd, platform="routeros")
+    assert exc.value.code == ErrorCode.COMMAND_REJECTED

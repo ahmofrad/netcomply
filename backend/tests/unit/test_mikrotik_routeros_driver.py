@@ -121,6 +121,16 @@ class FakeRouterOS:
         self.vlan_text = ""
         self.bonding_text = ""
         self.routing_rule_text = ""
+        self.ipv6_address_text = ""
+        self.ipv6_route_text = ""
+        self.ipv6_neighbor_text = ""
+        self.filter_text = ""
+        self.nat_text = ""
+        self.lease_text = ""
+        self.bridge_host_text = ""
+        self.ipsec_text = ""
+        self.service_text = ""
+        self.export_text = "# jan/01/2026 00:00:00 by RouterOS 7.16.1\n/interface ethernet\n"
         self.closed = False
         self.host_key: Any = None
 
@@ -129,8 +139,12 @@ class FakeRouterOS:
             return self.interfaces_text
         if command == "/ip address print as-value":
             return self.address_text
+        if command == "/ipv6 address print as-value":
+            return self.ipv6_address_text
         if command == "/ip route print as-value":
             return self.route_text
+        if command == "/ipv6 route print as-value":
+            return self.ipv6_route_text
         if command == "/interface bridge port print as-value":
             return self.bridge_port_text
         if command == "/interface bridge vlan print as-value":
@@ -141,6 +155,18 @@ class FakeRouterOS:
             return self.bonding_text
         if command == "/routing rule print as-value":
             return self.routing_rule_text
+        if command == "/ip firewall filter print as-value":
+            return self.filter_text
+        if command == "/ip firewall nat print as-value":
+            return self.nat_text
+        if command == "/ip dhcp-server lease print as-value":
+            return self.lease_text
+        if command == "/interface bridge host print as-value":
+            return self.bridge_host_text
+        if command == "/ip ipsec active-peers print as-value":
+            return self.ipsec_text
+        if command == "/ip service print as-value":
+            return self.service_text
         if command.startswith("/interface ethernet monitor "):
             if "ether3" in command:
                 return "status=link-ok auto-negotiation=true speed=100Mbps full-duplex=true"
@@ -168,6 +194,8 @@ class FakeRouterOS:
                 "identity=CORE-01 platform=MikroTik version=7.16.1 lldp=true\n"
                 "interface=ether1 address=10.0.0.8 identity=PEER-01 cdp=true"
             )
+        if command == "/ipv6 neighbor print as-value":
+            return self.ipv6_neighbor_text
         if command == "/interface print stats as-value":
             if self.stats_primary_fails:
                 raise NetcomplyError("rejected", code=ErrorCode.COMMAND_REJECTED)
@@ -183,7 +211,11 @@ class FakeRouterOS:
                 "name=ether3 rx-byte=100 tx-byte=200 rx-error=0 tx-error=0 rx-fcs-error=3"
             )
         if command == "/export":
-            return "# jan/01/2026 00:00:00 by RouterOS 7.16.1\n/interface ethernet\n"
+            return self.export_text
+        if command == "/interface print":
+            return self.interfaces_text
+        if command == "/system resource print":
+            return V6_RESOURCE if self.v6 else V7_RESOURCE
         if command.startswith("/interface set "):
             return ""
         return ""
@@ -233,14 +265,23 @@ def test_routeros_capabilities_are_scoped_to_the_plan():
         "device.get_facts",
         "device.get_config",
         "config.backup",
+        "config.drift",
+        "cli.show",
         "interface.list",
         "interface.get",
         "interface.errors",
         "system.get_resources",
         "system.get_environment",
+        "system.get_services",
         "routing.get_routes",
         "arp.list",
         "neighbor.list",
+        "ip.address.list",
+        "firewall.filter.list",
+        "firewall.nat.list",
+        "bridge.host.list",
+        "dhcp.get_bindings",
+        "vpn.ipsec.list",
         "interface.shutdown",
         "interface.no_shutdown",
         "interface.set_description",
@@ -260,7 +301,8 @@ def test_routeros_capabilities_are_scoped_to_the_plan():
             assert capability.access == "read"
             assert capability.operation_type == "observe"
             assert capability.approval_required is False
-    for name in ("cli.show", "cli.diagnostic", "config.diff", "config.save", "device.reload"):
+    assert "routeros" in capabilities.get("cli.show").supported_platforms
+    for name in ("cli.diagnostic", "config.diff", "config.save", "device.reload"):
         assert "routeros" not in capabilities.get(name).supported_platforms
     for forbidden in (
         "create_vlan",
@@ -554,7 +596,8 @@ async def test_routeros_config_type_and_host_key():
         assert await driver.get_host_key() is None
         with pytest.raises(NetcomplyError) as show_exc:
             await driver.run_show("show version")
-        assert show_exc.value.code == ErrorCode.UNSUPPORTED_CAPABILITY
+        assert show_exc.value.code == ErrorCode.COMMAND_REJECTED
+        assert (await driver.run_show("/system resource print")).startswith("uptime=")
 
         class _Key:
             def get_algorithm(self) -> str:
@@ -748,3 +791,183 @@ async def test_routeros_routing_rule_command_failure_is_optional():
     finally:
         await driver.close()
     assert len(interfaces) == 4
+
+
+async def test_routeros_ipv6_management_and_default_route_are_protected():
+    fake = FakeRouterOS()
+    fake.interfaces_text = _iface_lines(["ether1", "ether2", "ether3", "ether4"])
+    fake.address_text = (
+        "address=10.0.0.1/24 network=10.0.0.0 interface=ether1 "
+        "actual-interface=ether1 dynamic=false disabled=false"
+    )
+    fake.ipv6_address_text = (
+        "address=2001:db8::1/64 network=2001:db8::/64 interface=ether2 "
+        "actual-interface=ether2 dynamic=false disabled=false\n"
+        "address=2001:db8:3::2/64 network=2001:db8:3::/64 interface=ether4 "
+        "actual-interface=ether4 dynamic=false disabled=false"
+    )
+    fake.route_text = ""
+    # Recursive IPv6 default route resolved through the connected route on ether4.
+    fake.ipv6_route_text = (
+        "dst-address=::/0 gateway=2001:db8:3::1 distance=1 static=true active=true\n"
+        "dst-address=2001:db8:3::/64 gateway=ether4 connected=true active=true"
+    )
+    fake.ipv6_neighbor_text = (
+        "interface=ether2 address=2001:db8::5 mac-address=AA:BB:CC:00:00:15 "
+        "identity=IPV6-PEER platform=MikroTik lldp=true"
+    )
+    driver, _ = _driver(fake)
+    await driver.open(_target(host="2001:db8::1"), _secret())
+    try:
+        by_name = {iface.name: iface for iface in await driver.list_interfaces()}
+        routes = await driver.get_routes()
+        neighbors = await driver.get_neighbors()
+    finally:
+        await driver.close()
+
+    assert by_name["ether2"].is_uplink is True  # IPv6 management address
+    assert by_name["ether4"].is_uplink is True  # recursive IPv6 default route
+    assert by_name["ether1"].is_uplink is False
+    assert by_name["ether3"].is_uplink is False
+    assert any(route.network == "::" and route.prefix_length == 0 for route in routes)
+    assert any(route.network == "2001:db8:3::" for route in routes)
+    assert any(neighbor.neighbor_hostname == "IPV6-PEER" for neighbor in neighbors)
+
+
+async def test_routeros_tunnel_and_wan_logical_interfaces_are_blocked():
+    from app.models.inventory import Device
+    from app.safety.interface_safety import evaluate_interface_shutdown
+
+    fake = FakeRouterOS()
+    types = {
+        "wg1": "wg",
+        "pppoe1": "pppoe-out",
+        "lte1": "lte",
+        "gre1": "gre-tunnel",
+        "eoip1": "eoip",
+        "vx1": "vxlan",
+        "vrrp1": "vrrp",
+    }
+    fake.interfaces_text = "\n".join(
+        f"name={name} type={iface_type} running=true disabled=false"
+        for name, iface_type in types.items()
+    )
+    fake.address_text = ""
+    fake.route_text = ""
+    driver, _ = _driver(fake)
+    await driver.open(_target(host="2001:db8::1"), _secret())
+    try:
+        by_name = {iface.name: iface for iface in await driver.list_interfaces()}
+    finally:
+        await driver.close()
+
+    expected = {
+        "wg1": "WireGuard",
+        "pppoe1": "PPPoE client",
+        "lte1": "LTE",
+        "gre1": "GRE tunnel",
+        "eoip1": "EoIP tunnel",
+        "vx1": "VXLAN",
+        "vrrp1": "VRRP",
+    }
+    device = Device(
+        hostname="CCR-LAB-01",
+        management_ip="10.0.0.1",
+        vendor="mikrotik",
+        platform="routeros",
+        device_type="router",
+        role="edge",
+    )
+    for name, words in expected.items():
+        reason = by_name[name].shutdown_block_reason
+        assert reason is not None and words in reason, (name, reason)
+        assert evaluate_interface_shutdown(device, by_name[name]).blocked is True
+
+
+async def test_routeros_inspection_reads_and_dhcp_ipsec_services():
+    fake = FakeRouterOS()
+    fake.ipv6_address_text = (
+        "address=2001:db8::1/64 interface=ether1 dynamic=false disabled=false"
+    )
+    fake.filter_text = (
+        "chain=input action=accept protocol=tcp dst-port=22 comment=\"ssh\" "
+        "disabled=false dynamic=false"
+    )
+    fake.nat_text = (
+        "chain=srcnat action=masquerade out-interface=ether1 disabled=false"
+    )
+    fake.lease_text = (
+        "address=10.0.0.50 mac-address=AA:BB:CC:00:00:50 host-name=laptop "
+        "server=dhcp1 status=bound expires-after=1d client-id=1:aa dynamic=true"
+    )
+    fake.bridge_host_text = (
+        "mac-address=AA:BB:CC:00:00:51 bridge=bridge1 port=ether3 vlan-id=10 "
+        "local=false dynamic=true"
+    )
+    fake.ipsec_text = (
+        "state=established remote-address=198.51.100.2 local-address=10.0.0.1 "
+        "side=responder rx-byte=100 tx-byte=200 uptime=1h"
+    )
+    fake.service_text = (
+        "name=ssh port=22 address=10.0.0.0/24 disabled=false invalid=false\n"
+        "name=www port=80 address= disabled=true invalid=false"
+    )
+    driver, _ = _driver(fake)
+    await driver.open(_target(), _secret())
+    try:
+        addresses = await driver.list_ip_addresses()
+        filters = await driver.list_firewall_filter()
+        nats = await driver.list_firewall_nat()
+        leases = await driver.get_dhcp_bindings()
+        hosts = await driver.list_bridge_hosts()
+        tunnels = await driver.get_ipsec_tunnels()
+        services = await driver.list_services()
+    finally:
+        await driver.close()
+
+    assert {row["family"] for row in addresses} == {"ipv4", "ipv6"}
+    assert addresses[-1]["address"] == "2001:db8::1/64"
+    assert filters[0]["chain"] == "input"
+    assert filters[0]["dst_port"] == "22"
+    assert nats[0]["action"] == "masquerade"
+    assert leases[0]["ip_address"] == "10.0.0.50"
+    assert leases[0]["binding_type"] == "dynamic"
+    assert hosts[0]["vlan_id"] == 10
+    assert tunnels[0]["remote_gateway"] == "198.51.100.2"
+    assert tunnels[0]["status"] == "established"
+    assert services[0]["name"] == "ssh"
+    assert services[1]["disabled"] is True
+
+
+async def test_routeros_interface_errors_skip_topology_and_monitor_reads():
+    driver, conn = _driver()
+    await driver.open(_target(), _secret())
+    try:
+        errors = await driver.get_interface_errors()
+    finally:
+        await driver.close()
+    assert errors
+    assert conn.commands == [
+        "/interface print stats as-value",
+        "/interface print as-value",
+    ]
+
+
+async def test_routeros_cli_show_uses_fixed_read_only_allow_list():
+    driver, conn = _driver()
+    await driver.open(_target(), _secret())
+    try:
+        assert "version=7.16.1" in await driver.run_show("/system resource print")
+        for command in (
+            '/interface set "ether1" disabled=yes',
+            "/system reboot",
+            "/export show-sensitive",
+            "/interface print; /system reboot",
+            "/interface print | tee flash:out.txt",
+        ):
+            with pytest.raises(NetcomplyError) as exc:
+                await driver.run_show(command)
+            assert exc.value.code == ErrorCode.COMMAND_REJECTED, command
+    finally:
+        await driver.close()
+    assert conn.commands == ["/system resource print"]

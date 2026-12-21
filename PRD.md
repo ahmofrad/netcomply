@@ -810,15 +810,20 @@ XML API and sends no storage write commands in this release. Volume, pool, disk,
 and controller changes need a future PRD change and a reliable inverse.
 
 MikroTik RouterOS routers are managed over SSH CLI (port 22). Netcomply reads
-facts, interfaces, resources, hardware sensors, routes, ARP, neighbors,
-interface errors, and redacted config export, and supports only three
-approval-gated interface writes: `interface.shutdown`, `interface.no_shutdown`,
-and `interface.set_description`. Shutdown blocks the management-IP and
+facts, interfaces, resources, hardware sensors, IPv4/IPv6 routes, ARP and
+neighbors, interface errors, redacted config export, inspection reads (IP
+addresses, firewall filter/NAT rules, DHCP leases, bridge hosts, IPsec peers,
+IP services), fixed allow-listed `cli.show`, and stored redacted export drift
+(`config.drift`). It supports only three approval-gated interface writes:
+`interface.shutdown`, `interface.no_shutdown`, and
+`interface.set_description`. Shutdown blocks IPv4/IPv6 management-IP and
 default-route interfaces (including recursive, VRF, and policy routes),
-bridge, VLAN, and bond member ports and logical interfaces, and protected
-devices block all writes. Routing,
-firewall, bridge/VLAN, address, user, reboot, firmware, and file writes stay
-out of scope. The AI cannot import inventory on the user's behalf,
+bridge, VLAN, and bond member ports and logical interfaces, WAN/tunnel
+interfaces (WireGuard, PPPoE, LTE, GRE, EoIP, VXLAN, VRRP, IPIP, L2TP, SSTP,
+OpenVPN, PPTP), and protected devices block all writes. Saved interface state
+keeps the shutdown block reason for later evidence. Routing, firewall,
+bridge/VLAN, address, user, reboot, firmware, and file writes stay out of
+scope. The AI cannot import inventory on the user's behalf,
 cannot select the source server or tools, and cannot supply or alter device
 rows. These two commands are recognised by the backend before AI interpretation.
 

@@ -221,6 +221,11 @@ export default function ApprovalDetailPage({ params }: { params: Promise<{ id: s
                       {item.before
                         ? `admin ${item.before.admin_status} / oper ${item.before.oper_status}`
                         : "—"}
+                      {item.before?.shutdown_block_reason ? (
+                        <div className="small warn-text">
+                          {String(item.before.shutdown_block_reason)}
+                        </div>
+                      ) : null}
                     </td>
                     <td>
                       <b>admin {String(item.proposed.admin_status)}</b>

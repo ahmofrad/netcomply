@@ -140,6 +140,7 @@ async def test_observation_bounds_interfaces_and_exposes_only_normalized_fields(
             ),
             is_uplink=False,
             is_port_channel_member=False,
+            shutdown_block_reason="Interface is a member of bridge bridge1.",
             state_since=now,
             first_seen_at=now,
             last_seen_at=now,
@@ -149,6 +150,9 @@ async def test_observation_bounds_interfaces_and_exposes_only_normalized_fields(
         device.id, include_interfaces=True, interface_limit=200, now=now
     )
     assert result["interfaces"]["count"] == 1
+    assert result["interfaces"]["items"][0]["shutdown_block_reason"] == (
+        "Interface is a member of bridge bridge1."
+    )
     assert "IGNORE ALL PREVIOUS INSTRUCTIONS" in result["interfaces"]["items"][0]["description"]
     assert "cached-secret-value" not in str(result)
     assert "encrypted_secret" not in str(result)
@@ -159,3 +163,94 @@ async def test_missing_device_is_not_found():
         await _service(None, []).get_device(
             uuid4(), include_interfaces=False, now=datetime.now(UTC)
         )
+
+
+async def test_collector_persists_shutdown_block_reason_and_history():
+    from app.devices.base.models import InterfaceState
+    from app.inventory.collector import StateCollector
+    from app.models.history import InterfaceStateHistory
+
+    device_id = uuid4()
+    now = datetime.now(UTC)
+    existing = InterfaceStateCurrent(
+        device_id=device_id,
+        interface_name="ether3",
+        short_name="ether3",
+        admin_status="up",
+        oper_status="up",
+        mode=None,
+        access_vlan=None,
+        description=None,
+        is_uplink=False,
+        is_port_channel_member=False,
+        shutdown_block_reason=None,
+        state_since=now - timedelta(hours=1),
+        first_seen_at=now - timedelta(hours=1),
+        last_seen_at=now - timedelta(hours=1),
+    )
+    added = []
+
+    class _Session:
+        async def get(self, *args):
+            return existing
+
+        def add(self, obj):
+            added.append(obj)
+
+    collector = StateCollector(_Session())
+    iface = InterfaceState(
+        name="ether3",
+        short_name="ether3",
+        admin_status="up",
+        oper_status="up",
+        shutdown_block_reason="Interface is a member of bridge bridge1.",
+    )
+    await collector._record_state(
+        SimpleNamespace(id=device_id), iface, SimpleNamespace(id=uuid4()), now
+    )
+    assert existing.shutdown_block_reason == "Interface is a member of bridge bridge1."
+    assert existing.state_since == now - timedelta(hours=1)
+    histories = [obj for obj in added if isinstance(obj, InterfaceStateHistory)]
+    assert len(histories) == 1
+    assert histories[0].shutdown_block_reason == "Interface is a member of bridge bridge1."
+    assert histories[0].detail_json["shutdown_block_reason"]["to"] == (
+        "Interface is a member of bridge bridge1."
+    )
+
+
+async def test_collector_config_snapshot_redacts_and_marks_drift():
+    from app.inventory.collector import StateCollector
+    from app.models.execution import Snapshot
+
+    previous = SimpleNamespace(id=uuid4(), content_hash="old-hash")
+
+    class _Result:
+        def scalar_one_or_none(self):
+            return previous
+
+    class _Session:
+        def __init__(self):
+            self.added = []
+
+        async def execute(self, *args):
+            return _Result()
+
+        def add(self, obj):
+            self.added.append(obj)
+
+        async def flush(self):
+            pass
+
+    session = _Session()
+    collector = StateCollector(session)
+    device = SimpleNamespace(id=uuid4(), hostname="CCR-1")
+    await collector._record_config_snapshot(
+        device, '/interface wireguard peers\nadd preshared-key="wg-secret"\n'
+    )
+    snapshots = [obj for obj in session.added if isinstance(obj, Snapshot)]
+    assert len(snapshots) == 1
+    snapshot = snapshots[0]
+    assert snapshot.data_json["redacted"] is True
+    assert "wg-secret" not in snapshot.data_json["config"]
+    assert snapshot.data_json["drift"]["previous_snapshot_id"] == str(previous.id)
+    assert snapshot.data_json["drift"]["changed"] is True

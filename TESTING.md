@@ -992,25 +992,36 @@ D2700/D3610 enclosure and unsupported storage reporting as `unsupported`.
 `backend/tests/unit/test_mikrotik_routeros_driver.py` uses a fixture
 connection with sanitized RouterOS v6 and v7 `print as-value` output. It
 covers the scoped capability set and registry driver selection, quoted/escaped
-value parsing, facts, interfaces with management-IP/default-route `is_uplink` flags
-(recursive, VRF, routing-table, routing-mark, and routing-rule defaults),
-bridge/VLAN/bond member `shutdown_block_reason` flags, fail-closed behavior
-for unresolved default routes, optional routing-rule failure, speed/duplex
-monitor fallback, resources, environment sensors and the
-empty-sensor case, routes, ARP, neighbors, interface errors with the legacy
-stats fallback, config export without `show-sensitive`, exact write command
-formatting, timeout/auth/unreachable error mapping, command rejection with
-redacted text, parsing failures, config type rejection, and host-key
-fingerprint reading. `backend/tests/integration/test_mikrotik_routeros_ops.py`
-covers device creation (`mikrotik`/`routeros`/`router`/ssh 22), all read
-capabilities through OBSERVE tasks, the full `interface.shutdown` plan ->
-approval -> execute -> verify flow plus `interface.set_description` rollback
-metadata, empty-comment no-inverse planning, NO_CHANGE on an already-disabled
-port, management-IP/default-route, recursive/VRF/policy route,
-bridge/VLAN/bond member, and protected-device blocks, rejection of
-out-of-scope writes, viewer/operator permission checks, and audit events, using
-the fixture connection and never a real router. NetBox router import tests
-cover the `router` role preview/confirm flow, MikroTik RouterOS/CCR mapping to
+value parsing, facts, interfaces with IPv4/IPv6 management-IP/default-route
+`is_uplink` flags (recursive, VRF, routing-table, routing-mark, and
+routing-rule defaults), bridge/VLAN/bond member and WAN/tunnel
+`shutdown_block_reason` flags, fail-closed behavior for unresolved default
+routes, optional routing-rule failure, speed/duplex monitor fallback,
+resources, environment sensors and the empty-sensor case, IPv4/IPv6 routes,
+ARP, IPv4/IPv6 neighbors, inspection reads (addresses, firewall filter/NAT,
+DHCP leases, bridge hosts, IPsec peers, IP services), interface errors with
+the legacy stats fallback and no topology/monitor reads, fixed RouterOS
+`cli.show` allow-list acceptance and rejection, config export without
+`show-sensitive`, exact write command formatting, timeout/auth/unreachable
+error mapping, command rejection with redacted text, parsing failures, config
+type rejection, and host-key fingerprint reading.
+`backend/tests/unit/test_security.py` covers RouterOS export redaction for
+preshared keys, Wi-Fi pre-shared keys, PPPoE/user passwords, IPsec secrets,
+and `/snmp community` names. `test_cli_policy.py` covers the RouterOS
+allow-list. `test_observation_queries.py` covers saved
+`shutdown_block_reason` state/history and redacted collection config
+snapshots. `backend/tests/integration/test_mikrotik_routeros_ops.py` covers
+device creation (`mikrotik`/`routeros`/`router`/ssh 22), all read
+capabilities through OBSERVE tasks including new inspection reads and
+`cli.show`, redacted `config.backup` and `config.drift` change detection, the
+full `interface.shutdown` plan -> approval -> execute -> verify flow plus
+`interface.set_description` rollback metadata, empty-comment no-inverse
+planning, NO_CHANGE on an already-disabled port, IPv4/IPv6
+management/default-route, recursive/VRF/policy route, bridge/VLAN/bond member,
+and protected-device blocks, rejection of out-of-scope writes,
+viewer/operator permission checks, and audit events, using the fixture
+connection and never a real router. NetBox router import tests cover the
+`router` role preview/confirm flow, MikroTik RouterOS/CCR mapping to
 `mikrotik`/`routeros`/`router`/edge/ssh 22, and other router vendors and rows
 without a management IP reported as `unsupported`.
 

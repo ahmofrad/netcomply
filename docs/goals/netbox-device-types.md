@@ -180,10 +180,21 @@ Decisions:
       interfaces, resources, environment, routes, ARP, neighbors, interface
       errors, config export/backup.
 - [x] Define safe writes: `interface.shutdown`, `interface.no_shutdown`,
-      `interface.set_description`; block management and default-route
+      `interface.set_description`; block IPv4/IPv6 management and default-route
       interfaces (recursive, VRF, and policy routes), bridge, VLAN, and bond
-      member ports and logical interfaces, protected devices, and idempotent
-      NO_CHANGE states; fail closed on unresolved default-route gateways.
+      member ports and logical interfaces, WAN/tunnel interfaces (WireGuard,
+      PPPoE, LTE, GRE, EoIP, VXLAN, VRRP, IPIP, L2TP, SSTP, OpenVPN, PPTP),
+      protected devices, and idempotent NO_CHANGE states; fail closed on
+      unresolved default-route gateways.
+- [x] Persist `shutdown_block_reason` in collected interface state and history
+      (migration 0026), expose it in observations and planning evidence, and
+      show it in the approval and result UI.
+- [x] Follow-up reads and safety: IPv6 addresses/routes/neighbors, inspection
+      capabilities (`ip.address.list`, `firewall.filter.list`,
+      `firewall.nat.list`, `dhcp.get_bindings`, `bridge.host.list`,
+      `vpn.ipsec.list`, `system.get_services`), fixed allow-listed `cli.show`,
+      RouterOS export redaction patterns, lighter interface-error reads, and
+      redacted per-sweep export snapshots with `config.drift`.
 - [x] NetBox import: `device_kind=router` reads the `router` role and maps
       MikroTik routers to `mikrotik`/`routeros`/`router`/SSH 22; report other
       routers and rows without a management IP as unsupported.
@@ -757,3 +768,15 @@ against a real iLO.
   NetBox router test now uses distinct IPs (`10.250.9.10/.11`) so it does not
   collide with the existing partial-import test rows. Live lab validation
   against a real CCR-1016 is still pending.
+- 2026-12-21: Item 4 follow-ups implemented: IPv6 address/route/neighbor
+  reads and IPv6 management/default-route protection; shutdown blocks for
+  WireGuard, PPPoE, LTE, GRE, EoIP, VXLAN, VRRP, IPIP, L2TP, SSTP, OpenVPN,
+  and PPTP interfaces; `shutdown_block_reason` persisted in interface state
+  and history (migration `0026_iface_block_reason`) and shown in observations,
+  planning before-state, and UI; RouterOS export redaction patterns; new
+  read-only capabilities (`ip.address.list`, `firewall.filter.list`,
+  `firewall.nat.list`, `dhcp.get_bindings`, `bridge.host.list`,
+  `vpn.ipsec.list`, `system.get_services`); fixed allow-listed `cli.show`;
+  lighter interface-error reads; redacted per-sweep export snapshots and
+  `config.drift`. Unit, security, CLI policy, and RouterOS integration tests
+  passed; live lab validation against a real CCR-1016 is still pending.

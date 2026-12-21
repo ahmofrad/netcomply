@@ -6,6 +6,7 @@ never dispatched here.
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import uuid
 from dataclasses import asdict, is_dataclass
@@ -13,6 +14,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.capabilities import registry as capability_registry
@@ -225,6 +227,10 @@ async def execute_read_capability(
                 code=capability_registry.ErrorCode.INTERNAL_ERROR,
             )
         config = await driver.get_config("running")
+        # RouterOS export snapshots are stored redacted so a later drift view
+        # cannot expose credentials. Other platforms keep the existing path.
+        routeros = device.platform.lower() == "routeros"
+        stored = redact_text(config) if routeros else config
         snapshot = Snapshot(
             device_id=device.id,
             task_id=task_id,
@@ -232,9 +238,8 @@ async def execute_read_capability(
             resource_type="device",
             resource_id=device.hostname,
             captured_at=datetime.now(UTC),
-            # Raw config stays in controlled storage, never in audit rows.
-            data_json={"config": config},
-            content_hash=hashlib.sha256(config.encode()).hexdigest(),
+            data_json={"config": stored, **({"redacted": True} if routeros else {})},
+            content_hash=hashlib.sha256(stored.encode()).hexdigest(),
         )
         session.add(snapshot)
         await session.flush()
@@ -246,9 +251,17 @@ async def execute_read_capability(
                 "snapshot_id": str(snapshot.id),
                 "captured_at": snapshot.captured_at.isoformat(),
                 "config_hash": snapshot.content_hash,
-                "bytes": len(config),
+                "bytes": len(stored),
             },
         )
+
+    if capability_name == "config.drift":
+        if session is None:
+            raise NetcomplyError(
+                "config.drift requires a database session.",
+                code=capability_registry.ErrorCode.INTERNAL_ERROR,
+            )
+        return await _config_drift(session, device)
 
     # Registered read capability without a dedicated executor falls into the
     # Wave-1 dispatch table.
@@ -276,6 +289,11 @@ _WAVE1_DISPATCH: dict[str, str] = {
     "dhcp.get_bindings": "get_dhcp_bindings",
     "redundancy.list": "get_redundancy",
     "config.diff": "get_config_diff",
+    "ip.address.list": "list_ip_addresses",
+    "firewall.filter.list": "list_firewall_filter",
+    "firewall.nat.list": "list_firewall_nat",
+    "bridge.host.list": "list_bridge_hosts",
+    "system.get_services": "list_services",
     "ntp.get": "get_network_services",
     "dns.get": "get_network_services",
     "syslog.get_servers": "get_network_services",
@@ -380,6 +398,11 @@ _RESULT_KEYS: dict[str, str] = {
     "storage.list_pools": "pools",
     "storage.list_volumes": "volumes",
     "storage.list_disks": "disks",
+    "ip.address.list": "ip_addresses",
+    "firewall.filter.list": "filter_rules",
+    "firewall.nat.list": "nat_rules",
+    "bridge.host.list": "bridge_hosts",
+    "system.get_services": "services",
 }
 
 
@@ -493,6 +516,113 @@ def _dump(model: Any) -> dict[str, Any]:
     if is_dataclass(model) and not isinstance(model, type):
         return asdict(model)
     return dict(model)
+
+
+_MAX_DRIFT_LINES = 200
+_MAX_DRIFT_CHARS = 16000
+
+
+async def _config_drift(session: AsyncSession, device: Device) -> CapabilityResult:
+    """Compare the two most recent stored config export snapshots."""
+    snapshots = list(
+        (
+            await session.execute(
+                select(Snapshot)
+                .where(
+                    Snapshot.device_id == device.id,
+                    Snapshot.snapshot_type == SnapshotType.CONFIG_BACKUP.value,
+                    Snapshot.resource_type == "device",
+                )
+                .order_by(Snapshot.captured_at.desc(), Snapshot.id.desc())
+                .limit(2)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not snapshots:
+        return CapabilityResult(
+            capability="config.drift",
+            device_id=str(device.id),
+            status=CapabilityResultStatus.SUCCESS,
+            data={
+                "available": False,
+                "changed": False,
+                "baseline": False,
+                "message": "No configuration snapshots stored yet.",
+            },
+        )
+    current = snapshots[0]
+    current_config = str(
+        current.data_json.get("config", "") if isinstance(current.data_json, dict) else ""
+    )
+    base = {
+        "available": True,
+        "current_snapshot_id": str(current.id),
+        "current_captured_at": current.captured_at.isoformat(),
+        "config_redacted": True,
+    }
+    if len(snapshots) == 1:
+        return CapabilityResult(
+            capability="config.drift",
+            device_id=str(device.id),
+            status=CapabilityResultStatus.SUCCESS,
+            data={
+                **base,
+                "changed": False,
+                "baseline": True,
+                "previous_snapshot_id": None,
+                "previous_captured_at": None,
+                "added_lines": 0,
+                "removed_lines": 0,
+                "diff": "",
+                "truncated": False,
+                "message": "First configuration snapshot stored.",
+            },
+        )
+    previous = snapshots[1]
+    previous_config = str(
+        previous.data_json.get("config", "")
+        if isinstance(previous.data_json, dict)
+        else ""
+    )
+    diff_lines = list(
+        difflib.unified_diff(
+            previous_config.splitlines(),
+            current_config.splitlines(),
+            fromfile=f"snapshot-{str(previous.id)[:8]}",
+            tofile=f"snapshot-{str(current.id)[:8]}",
+            lineterm="",
+            n=2,
+        )
+    )
+    added = sum(
+        1 for line in diff_lines if line.startswith("+") and not line.startswith("+++")
+    )
+    removed = sum(
+        1 for line in diff_lines if line.startswith("-") and not line.startswith("---")
+    )
+    truncated = len(diff_lines) > _MAX_DRIFT_LINES
+    diff_text = "\n".join(diff_lines[:_MAX_DRIFT_LINES])
+    if len(diff_text) > _MAX_DRIFT_CHARS:
+        diff_text = diff_text[:_MAX_DRIFT_CHARS]
+        truncated = True
+    return CapabilityResult(
+        capability="config.drift",
+        device_id=str(device.id),
+        status=CapabilityResultStatus.SUCCESS,
+        data={
+            **base,
+            "changed": bool(diff_lines),
+            "baseline": False,
+            "previous_snapshot_id": str(previous.id),
+            "previous_captured_at": previous.captured_at.isoformat(),
+            "added_lines": added,
+            "removed_lines": removed,
+            "diff": diff_text,
+            "truncated": truncated,
+        },
+    )
 
 
 async def _unused_ports(session: AsyncSession, device: Device, min_days: int) -> CapabilityResult:
