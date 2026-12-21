@@ -73,6 +73,22 @@ def test_management_interface_blocked():
     assert ev.blocked is True
 
 
+def test_topology_block_reason_blocked():
+    ev = evaluate_interface_shutdown(
+        _device(),
+        _iface(
+            name="ether3",
+            short_name="ether3",
+            shutdown_block_reason="Interface is a member of bridge bridge1.",
+        ),
+    )
+    assert ev.blocked is True
+    assert any("bridge bridge1" in r for r in ev.block_reasons)
+    assert any(
+        p["name"] == "not_topology_member" and p["status"] == "FAIL" for p in ev.prechecks
+    )
+
+
 def test_multiple_reasons_combined():
     ev = evaluate_interface_shutdown(
         _device(protected=True), _iface(mode="trunk", is_port_channel_member=True)

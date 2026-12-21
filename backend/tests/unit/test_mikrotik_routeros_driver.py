@@ -116,6 +116,11 @@ class FakeRouterOS:
         self.interfaces_text = V6_INTERFACES if v6 else V7_INTERFACES
         self.address_text = V6_ADDRESSES if v6 else V7_ADDRESSES
         self.route_text = V6_ROUTES if v6 else V7_ROUTES
+        self.bridge_port_text = ""
+        self.bridge_vlan_text = ""
+        self.vlan_text = ""
+        self.bonding_text = ""
+        self.routing_rule_text = ""
         self.closed = False
         self.host_key: Any = None
 
@@ -126,6 +131,16 @@ class FakeRouterOS:
             return self.address_text
         if command == "/ip route print as-value":
             return self.route_text
+        if command == "/interface bridge port print as-value":
+            return self.bridge_port_text
+        if command == "/interface bridge vlan print as-value":
+            return self.bridge_vlan_text
+        if command == "/interface vlan print as-value":
+            return self.vlan_text
+        if command == "/interface bonding print as-value":
+            return self.bonding_text
+        if command == "/routing rule print as-value":
+            return self.routing_rule_text
         if command.startswith("/interface ethernet monitor "):
             if "ether3" in command:
                 return "status=link-ok auto-negotiation=true speed=100Mbps full-duplex=true"
@@ -557,3 +572,179 @@ async def test_routeros_config_type_and_host_key():
         assert host_key.fingerprint == "SHA256:testfingerprint"
     finally:
         await driver.close()
+
+
+def _iface_lines(names: list[str]) -> str:
+    lines = []
+    for name in names:
+        prefix = name.rstrip("0123456789")
+        iface_type = {"vlan": "vlan", "bridge": "bridge", "bond": "bonding"}.get(
+            prefix, "ether"
+        )
+        lines.append(
+            f"name={name} type={iface_type} actual-mtu=1500 l2mtu=1598 "
+            "running=true disabled=false"
+        )
+    return "\n".join(lines)
+
+
+async def test_routeros_bridge_vlan_and_bond_members_are_blocked_for_shutdown():
+    from app.models.inventory import Device
+    from app.safety.interface_safety import evaluate_interface_shutdown
+
+    fake = FakeRouterOS()
+    fake.interfaces_text = _iface_lines(
+        [
+            "ether1",
+            "ether2",
+            "ether3",
+            "ether4",
+            "ether5",
+            "ether6",
+            "bridge1",
+            "bond1",
+            "vlan10",
+        ]
+    )
+    fake.address_text = (
+        "address=10.0.0.1/24 network=10.0.0.0 interface=ether1 "
+        "actual-interface=ether1 dynamic=false disabled=false"
+    )
+    fake.route_text = ""
+    fake.bridge_port_text = "interface=ether3 bridge=bridge1 dynamic=false disabled=false"
+    fake.bridge_vlan_text = (
+        "vlan-ids=20 bridge=bridge1 tagged=ether2 current-tagged=ether2 "
+        "untagged=ether5 current-untagged=ether5"
+    )
+    fake.vlan_text = (
+        "name=vlan10 interface=ether5 vlan-id=10 dynamic=false disabled=false"
+    )
+    fake.bonding_text = "name=bond1 slaves=ether4,ether6 mode=802.3ad"
+    driver, _ = _driver(fake)
+    await driver.open(_target(), _secret())
+    try:
+        by_name = {iface.name: iface for iface in await driver.list_interfaces()}
+    finally:
+        await driver.close()
+
+    assert by_name["ether1"].is_uplink is True
+    assert by_name["ether3"].shutdown_block_reason == (
+        "Interface is a member of bridge bridge1."
+    )
+    assert by_name["ether2"].shutdown_block_reason == (
+        "Interface is a VLAN member of bridge bridge1."
+    )
+    assert by_name["ether5"].shutdown_block_reason == (
+        "Interface is a VLAN member of bridge bridge1."
+    )
+    assert by_name["ether4"].shutdown_block_reason == (
+        "Interface is a member of bond bond1."
+    )
+    assert by_name["ether6"].shutdown_block_reason == (
+        "Interface is a member of bond bond1."
+    )
+    assert by_name["bridge1"].shutdown_block_reason == (
+        "Interface is a bridge interface (bridge1)."
+    )
+    assert by_name["bond1"].shutdown_block_reason == (
+        "Interface is a bond interface (bond1)."
+    )
+    assert by_name["vlan10"].shutdown_block_reason == (
+        "Interface is a VLAN interface (vlan10)."
+    )
+
+    device = Device(
+        hostname="CCR-LAB-01",
+        management_ip="10.0.0.1",
+        vendor="mikrotik",
+        platform="routeros",
+        device_type="router",
+        role="edge",
+    )
+    for name in (
+        "ether1",
+        "ether2",
+        "ether3",
+        "ether4",
+        "ether5",
+        "ether6",
+        "bridge1",
+        "bond1",
+        "vlan10",
+    ):
+        evaluation = evaluate_interface_shutdown(device, by_name[name])
+        assert evaluation.blocked is True, name
+        if name != "ether1":
+            assert any(
+                p["name"] == "not_topology_member" and p["status"] == "FAIL"
+                for p in evaluation.prechecks
+            ), name
+
+
+async def test_routeros_recursive_vrf_policy_and_rule_default_routes_protect_interfaces():
+    fake = FakeRouterOS()
+    fake.interfaces_text = _iface_lines(["ether1", "ether2", "ether3", "ether4", "ether5"])
+    fake.address_text = "\n".join(
+        f"address=10.{index}.0.1/24 network=10.{index}.0.0 interface=ether{index + 1} "
+        f"actual-interface=ether{index + 1} dynamic=false disabled=false"
+        for index in range(5)
+    )
+    fake.route_text = "\n".join(
+        [
+            # Recursive main-table default route: gateway resolves via ether2.
+            "dst-address=0.0.0.0/0 gateway=192.0.2.1 distance=1 static=true active=true",
+            "dst-address=192.0.2.0/24 gateway=ether2 distance=0 connected=true active=true",
+            # VRF default route.
+            "dst-address=0.0.0.0/0 gateway=10.3.0.254 immediate-gw=10.3.0.254%ether4 "
+            "distance=1 static=true active=true vrf-interface=vrf-blue",
+            # Policy routing-table default route.
+            "dst-address=0.0.0.0/0 gateway=10.2.0.254 immediate-gw=10.2.0.254%ether3 "
+            "distance=1 static=true active=true routing-table=policy-wan",
+            # Blackhole defaults do not protect an interface.
+            "dst-address=0.0.0.0/0 gateway=blackhole blackhole=true distance=2",
+        ]
+    )
+    fake.routing_rule_text = (
+        "dst-address=0.0.0.0/0 action=lookup table=policy-wan interface=ether5 "
+        "disabled=false"
+    )
+    driver, _ = _driver(fake)
+    await driver.open(_target(host="10.0.0.1"), _secret())
+    try:
+        by_name = {iface.name: iface for iface in await driver.list_interfaces()}
+    finally:
+        await driver.close()
+
+    assert by_name["ether1"].is_uplink is True  # management IP
+    assert by_name["ether2"].is_uplink is True  # recursive gateway
+    assert by_name["ether3"].is_uplink is True  # policy routing table
+    assert by_name["ether4"].is_uplink is True  # VRF
+    assert by_name["ether5"].is_uplink is True  # routing rule interface
+    assert all(iface.shutdown_block_reason is None for iface in by_name.values())
+
+
+async def test_routeros_unresolved_default_route_protects_every_interface():
+    fake = FakeRouterOS()
+    fake.route_text = (
+        "dst-address=0.0.0.0/0 gateway=203.0.113.9 distance=1 static=true active=true"
+    )
+    driver, _ = _driver(fake)
+    await driver.open(_target(host="10.0.0.1"), _secret())
+    try:
+        interfaces = await driver.list_interfaces()
+    finally:
+        await driver.close()
+    assert interfaces
+    assert all(iface.is_uplink is True for iface in interfaces)
+
+
+async def test_routeros_routing_rule_command_failure_is_optional():
+    fake = FakeRouterOS()
+    fake.fail_commands["/routing rule print as-value"] = "bad command"
+    driver, _ = _driver(fake)
+    await driver.open(_target(), _secret())
+    try:
+        interfaces = await driver.list_interfaces()
+    finally:
+        await driver.close()
+    assert len(interfaces) == 4

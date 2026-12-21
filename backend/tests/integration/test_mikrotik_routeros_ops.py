@@ -33,6 +33,13 @@ class _FakeRouterOSConnection:
         self.management_ip = "10.80.0.1"
         self.disabled = {"ether4": True}
         self.comments = {"ether1": "WAN management", "ether3": "Server port"}
+        self.extra_interfaces: list[str] = []
+        self.route_text: str | None = None
+        self.bridge_port_text = ""
+        self.bridge_vlan_text = ""
+        self.vlan_text = ""
+        self.bonding_text = ""
+        self.routing_rule_text = ""
 
     def _interface_lines(self) -> str:
         lines = []
@@ -50,6 +57,7 @@ class _FakeRouterOSConnection:
                 f'name={name} type=ether actual-mtu=1500 l2mtu=1598 mac-address={mac} '
                 f"running={running} disabled={disabled}{suffix}"
             )
+        lines.extend(self.extra_interfaces)
         return "\n".join(lines)
 
     def _result(self, command: str) -> str:
@@ -64,11 +72,23 @@ class _FakeRouterOSConnection:
                 "actual-interface=ether2 dynamic=false disabled=false"
             )
         if command == "/ip route print as-value":
+            if self.route_text is not None:
+                return self.route_text
             gateway = self.management_ip.rsplit(".", 1)[0] + ".254"
             return (
                 f"dst-address=0.0.0.0/0 gateway={gateway} "
                 f"immediate-gw={gateway}%ether2 distance=1 static=true active=true"
             )
+        if command == "/interface bridge port print as-value":
+            return self.bridge_port_text
+        if command == "/interface bridge vlan print as-value":
+            return self.bridge_vlan_text
+        if command == "/interface vlan print as-value":
+            return self.vlan_text
+        if command == "/interface bonding print as-value":
+            return self.bonding_text
+        if command == "/routing rule print as-value":
+            return self.routing_rule_text
         if command.startswith("/interface ethernet monitor "):
             return "status=link-ok auto-negotiation=true speed=1Gbps full-duplex=true"
         if command == "/system identity print":
@@ -549,3 +569,105 @@ async def test_routeros_rejects_out_of_scope_writes_and_viewer_tasks(client, mon
     assert operator_task.status_code == 201, operator_task.text
     final = await _wait(client, operator_task.json()["id"], {"SUCCESS", "FAILED"})
     assert final["status"] == "SUCCESS", final.get("error_message")
+
+
+async def test_routeros_blocks_bridge_vlan_and_bond_member_shutdown(client, monkeypatch):
+    fake = _FakeRouterOSConnection()
+    fake.disabled = {}
+    fake.extra_interfaces = [
+        "name=vlan10 type=vlan actual-mtu=1500 l2mtu=1598 running=true disabled=false",
+        "name=bridge1 type=bridge actual-mtu=1500 l2mtu=1598 running=true disabled=false",
+        "name=bond1 type=bonding actual-mtu=1500 l2mtu=1598 running=true disabled=false",
+    ]
+    fake.bridge_port_text = "interface=ether3 bridge=bridge1 dynamic=false disabled=false"
+    fake.bonding_text = "name=bond1 slaves=ether4 mode=802.3ad"
+    fake.vlan_text = "name=vlan10 interface=ether2 vlan-id=10 dynamic=false disabled=false"
+    _patch_driver(monkeypatch, fake)
+    device_id = await _create_router_device(client, fake=fake)
+
+    for interface, reason in (
+        ("ether3", "member of bridge bridge1"),
+        ("ether4", "member of bond bond1"),
+        ("vlan10", "VLAN interface"),
+        ("bridge1", "bridge interface"),
+        ("bond1", "bond interface"),
+    ):
+        task = (
+            await client.post(
+                "/api/v1/tasks",
+                json={
+                    "type": "CHANGE",
+                    "targets": {"device_ids": [device_id]},
+                    "actions": [
+                        {
+                            "capability": "interface.shutdown",
+                            "parameters": {"interface": interface},
+                        }
+                    ],
+                },
+            )
+        ).json()
+        final = await _wait(client, task["id"], {"AWAITING_APPROVAL", "SUCCESS", "FAILED"})
+        assert final["status"] == "AWAITING_APPROVAL", (interface, final)
+        plan = (await client.get(f"/api/v1/tasks/{task['id']}/plan")).json()
+        item = plan["items"][0]
+        assert item["status"] == "BLOCKED", (interface, item)
+        assert reason in item["reason"], (interface, item)
+        assert item["risk"] == "HIGH", (interface, item)
+        assert any(
+            p["name"] == "not_topology_member" and p["status"] == "FAIL"
+            for p in item["prechecks"]
+        ), (interface, item)
+        assert item["rollback"] is None
+    assert fake.writes == []
+
+
+async def test_routeros_blocks_recursive_vrf_and_policy_default_route_shutdown(
+    client, monkeypatch
+):
+    fake = _FakeRouterOSConnection()
+    fake.disabled = {}
+    fake.route_text = "\n".join(
+        [
+            # Recursive default route: 192.0.2.1 resolves via the connected
+            # 192.0.2.0/24 route on ether3.
+            "dst-address=0.0.0.0/0 gateway=192.0.2.1 distance=1 static=true active=true",
+            "dst-address=192.0.2.0/24 gateway=ether3 distance=0 connected=true active=true",
+            # VRF default route on ether4.
+            "dst-address=0.0.0.0/0 gateway=10.80.0.253 immediate-gw=10.80.0.253%ether4 "
+            "distance=1 static=true active=true vrf-interface=vrf-blue",
+        ]
+    )
+    fake.routing_rule_text = (
+        "dst-address=0.0.0.0/0 action=lookup table=policy-wan interface=ether2 "
+        "disabled=false"
+    )
+    _patch_driver(monkeypatch, fake)
+    device_id = await _create_router_device(client, fake=fake)
+
+    for interface in ("ether2", "ether3", "ether4"):
+        task = (
+            await client.post(
+                "/api/v1/tasks",
+                json={
+                    "type": "CHANGE",
+                    "targets": {"device_ids": [device_id]},
+                    "actions": [
+                        {
+                            "capability": "interface.shutdown",
+                            "parameters": {"interface": interface},
+                        }
+                    ],
+                },
+            )
+        ).json()
+        final = await _wait(client, task["id"], {"AWAITING_APPROVAL", "SUCCESS", "FAILED"})
+        assert final["status"] == "AWAITING_APPROVAL", (interface, final)
+        plan = (await client.get(f"/api/v1/tasks/{task['id']}/plan")).json()
+        item = plan["items"][0]
+        assert item["status"] == "BLOCKED", (interface, item)
+        assert any(
+            p["name"] == "not_uplink" and p["status"] == "FAIL" for p in item["prechecks"]
+        ), (interface, item)
+        assert item["rollback"] is None
+    assert fake.writes == []

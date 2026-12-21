@@ -68,6 +68,13 @@ def evaluate_interface_shutdown(
     if mgmt:
         reasons.append("Interface is a management interface.")
 
+    topology = interface.shutdown_block_reason
+    prechecks.append(
+        {"name": "not_topology_member", "status": "FAIL" if topology else "PASS"}
+    )
+    if topology:
+        reasons.append(topology)
+
     return SafetyEvaluation(
         blocked=bool(reasons), block_reasons=tuple(reasons), prechecks=tuple(prechecks)
     )

@@ -814,7 +814,9 @@ facts, interfaces, resources, hardware sensors, routes, ARP, neighbors,
 interface errors, and redacted config export, and supports only three
 approval-gated interface writes: `interface.shutdown`, `interface.no_shutdown`,
 and `interface.set_description`. Shutdown blocks the management-IP and
-default-route interfaces, protected devices block all writes, and routing,
+default-route interfaces (including recursive, VRF, and policy routes),
+bridge, VLAN, and bond member ports and logical interfaces, and protected
+devices block all writes. Routing,
 firewall, bridge/VLAN, address, user, reboot, firmware, and file writes stay
 out of scope. The AI cannot import inventory on the user's behalf,
 cannot select the source server or tools, and cannot supply or alter device

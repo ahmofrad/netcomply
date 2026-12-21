@@ -935,7 +935,11 @@ fixed CLI read allow-list and never sends `/export show-sensitive` or
 interactive `monitor` commands. Interface writes (`interface.shutdown`,
 `interface.no_shutdown`, `interface.set_description`) require approval and
 block protected devices; shutdown hard-blocks the interface holding the
-device management IP and the active default-route interface. RouterOS applies
+device management IP, every default-route interface (including recursive,
+VRF, routing-table, routing-mark, and policy-rule interfaces), bridge,
+bridge-VLAN and bond member ports, and bridge, bond, and VLAN logical
+interfaces. Unresolved default-route gateways fail closed and block every
+interface. RouterOS applies
 changes immediately, so the pre-check, lock, verification, and rollback
 metadata are the only safety controls. No routing, firewall, bridge/VLAN,
 address, user, reboot, firmware, or file writes are supported.

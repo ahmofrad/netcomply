@@ -56,6 +56,9 @@ _MAX_ROWS = 4096
 _MAX_SENSORS = 128
 _MAX_MONITOR_INTERFACES = 64
 _UPTIME_UNITS = {"w": 604800, "d": 86400, "h": 3600, "m": 60, "s": 1}
+_MAX_RECURSION_DEPTH = 8
+_DEFAULT_DESTINATIONS = frozenset({"0.0.0.0/0", "::/0"})
+_BLACKHOLE_GATEWAYS = frozenset({"blackhole", "unreachable", "prohibit"})
 
 
 def _truthy(value: str | None) -> bool:
@@ -191,6 +194,186 @@ def _parse_identity(text: str) -> str | None:
     return None
 
 
+def _parse_gateway_token(token: str) -> tuple[str | None, str | None]:
+    """Split one RouterOS gateway token into (interface name, IP address)."""
+    part = token.strip()
+    if not part:
+        return None, None
+    interface: str | None = None
+    address_text = part
+    if "%" in part:
+        address_text, interface = part.split("%", 1)
+        interface = interface.strip() or None
+        address_text = address_text.strip()
+    if not address_text:
+        return interface, None
+    try:
+        address = str(ipaddress.ip_address(address_text))
+    except ValueError:
+        if interface is not None:
+            return interface, None
+        return part, None
+    return interface, address
+
+
+def _route_table_key(row: dict[str, str]) -> str:
+    return (
+        _get(row, "vrf-interface", "routing-table", "routing-mark") or "main"
+    ).casefold()
+
+
+def _is_blackhole_route(row: dict[str, str]) -> bool:
+    if _truthy(_get(row, "blackhole", "unreachable", "prohibit")):
+        return True
+    if (_get(row, "type") or "").lower() in _BLACKHOLE_GATEWAYS:
+        return True
+    gateways = _get(row, "immediate-gw", "gateway") or ""
+    tokens = [token.strip().casefold() for token in gateways.split(",") if token.strip()]
+    return bool(tokens) and all(token in _BLACKHOLE_GATEWAYS for token in tokens)
+
+
+def _resolve_route(
+    row: dict[str, str],
+    index: int,
+    routes: list[dict[str, str]],
+    known: set[str],
+    networks: dict[str, ipaddress.IPv4Network | ipaddress.IPv6Network],
+    depth: int,
+    visited: frozenset[int],
+) -> set[str]:
+    """Return the interface names that carry a route for a gateway."""
+    if depth >= _MAX_RECURSION_DEPTH or index in visited:
+        return set()
+    visited = visited | {index}
+    for key in ("immediate-gw", "gateway"):
+        value = _get(row, key)
+        if not value:
+            continue
+        resolved = _resolve_gateway_value(
+            value, row, routes, known, networks, depth, visited
+        )
+        if resolved:
+            return resolved
+    fallback = _get(row, "interface")
+    if fallback and fallback.casefold() in known:
+        return {fallback.casefold()}
+    return set()
+
+
+def _resolve_gateway_value(
+    value: str,
+    route: dict[str, str],
+    routes: list[dict[str, str]],
+    known: set[str],
+    networks: dict[str, ipaddress.IPv4Network | ipaddress.IPv6Network],
+    depth: int,
+    visited: frozenset[int],
+) -> set[str]:
+    out: set[str] = set()
+    for token in value.split(","):
+        token = token.strip()
+        if not token or token.casefold() in _BLACKHOLE_GATEWAYS:
+            continue
+        interface, address = _parse_gateway_token(token)
+        if interface is not None:
+            folded = interface.casefold()
+            if folded in known:
+                out.add(folded)
+            continue
+        if address is None:
+            continue
+        gateway_ip = ipaddress.ip_address(address)
+        direct = {
+            name
+            for name, network in networks.items()
+            if gateway_ip.version == network.version and gateway_ip in network
+        }
+        if direct:
+            out.update(direct)
+            continue
+        out.update(
+            _resolve_address_via_routes(
+                gateway_ip, route, routes, known, networks, depth, visited
+            )
+        )
+    return out
+
+
+def _resolve_address_via_routes(
+    gateway_ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
+    route: dict[str, str],
+    routes: list[dict[str, str]],
+    known: set[str],
+    networks: dict[str, ipaddress.IPv4Network | ipaddress.IPv6Network],
+    depth: int,
+    visited: frozenset[int],
+) -> set[str]:
+    """Resolve a recursive gateway through the best covering route."""
+    table = _route_table_key(route)
+    candidates: list[tuple[tuple, int, dict[str, str]]] = []
+    for index, candidate in enumerate(routes):
+        if index in visited or _truthy(_get(candidate, "disabled")):
+            continue
+        destination = _get(candidate, "dst-address")
+        if not destination or destination in _DEFAULT_DESTINATIONS:
+            continue
+        try:
+            network = ipaddress.ip_network(destination, strict=False)
+        except ValueError:
+            continue
+        if network.version != gateway_ip.version or gateway_ip not in network:
+            continue
+        distance = _int_or_none(_get(candidate, "distance"))
+        rank = (
+            _route_table_key(candidate) != table,
+            not _truthy(_get(candidate, "active")),
+            -network.prefixlen,
+            distance if distance is not None else 10**6,
+            index,
+        )
+        candidates.append((rank, index, candidate))
+    candidates.sort(key=lambda item: item[0])
+    for _, index, candidate in candidates:
+        if _is_blackhole_route(candidate):
+            continue
+        resolved = _resolve_route(
+            candidate, index, routes, known, networks, depth + 1, visited
+        )
+        if resolved:
+            return resolved
+    return set()
+
+
+def _resolve_default_route_interfaces(
+    routes: list[dict[str, str]],
+    interface_names: set[str],
+    networks: dict[str, ipaddress.IPv4Network | ipaddress.IPv6Network],
+) -> tuple[set[str], bool]:
+    """Return (protected interfaces, unresolved default route flag).
+
+    Every non-disabled default route counts, including backup routes, routes in
+    a VRF, routes in a policy routing table, and routes marked for policy
+    routing. If any gateway cannot be resolved to an interface, the caller
+    treats every interface as protected (fail closed).
+    """
+    known = {name.casefold() for name in interface_names}
+    protected: set[str] = set()
+    unresolved = False
+    for index, row in enumerate(routes):
+        if (_get(row, "dst-address") or "") not in _DEFAULT_DESTINATIONS:
+            continue
+        if _truthy(_get(row, "disabled")) or _is_blackhole_route(row):
+            continue
+        resolved = _resolve_route(row, index, routes, known, networks, 0, frozenset())
+        if not resolved:
+            unresolved = True
+            continue
+        protected.update(resolved)
+    if unresolved:
+        protected.update(known)
+    return protected, unresolved
+
+
 class MikroTikRouterOSDriver:
     platform = "routeros"
 
@@ -302,6 +485,20 @@ class MikroTikRouterOSDriver:
         if exc.code not in {ErrorCode.COMMAND_REJECTED, ErrorCode.PARSING_FAILED}:
             raise exc
 
+    async def _send_optional(self, command: str) -> str:
+        try:
+            return await self._send(command)
+        except NetcomplyError as exc:
+            self._allow_optional_failure(exc)
+            return ""
+
+    @staticmethod
+    def _table_rows(text: str, label: str) -> list[dict[str, str]]:
+        rows = parse_as_value(text)
+        if text.strip() and not rows:
+            raise ParsingFailedError(f"RouterOS {label} output has an unexpected shape.")
+        return rows
+
     # --------------------------------------------------------------- parsing
 
     async def _resource(self) -> dict[str, str]:
@@ -315,12 +512,14 @@ class MikroTikRouterOSDriver:
         self,
         addresses: list[dict[str, str]],
         routes: list[dict[str, str]],
+        routing_rules: list[dict[str, str]],
         interface_names: set[str],
     ) -> set[str]:
-        """Interfaces holding the management IP or the active default route.
+        """Interfaces holding the management IP or a default route.
 
         These mark ``is_uplink`` so the existing shutdown safety matrix blocks
-        them without any override path.
+        them without any override path. Default routes include recursive
+        gateways, VRF or routing-table defaults, and policy-routed defaults.
         """
         protected: set[str] = set()
         known = {name.casefold() for name in interface_names}
@@ -344,38 +543,81 @@ class MikroTikRouterOSDriver:
                     networks[iface.casefold()] = interface.network
                 except ValueError:
                     pass
-        default_routes = [
-            row
-            for row in routes
-            if (_get(row, "dst-address") or "") in {"0.0.0.0/0", "::/0"}
-        ]
-        active = [
-            row for row in default_routes if _truthy(_get(row, "active"))
-        ] or default_routes
-        for row in active:
-            for key in ("immediate-gw", "gateway", "interface"):
-                value = _get(row, key)
-                if not value:
-                    continue
-                candidates: list[str] = []
-                if "%" in value:
-                    after = value.split("%", 1)[1].strip()
-                    if after:
-                        candidates.append(after)
-                candidates.append(value)
-                for candidate in candidates:
-                    folded = candidate.casefold()
-                    if folded in known:
-                        protected.add(folded)
-                        continue
-                    try:
-                        gateway_ip = ipaddress.ip_address(candidate.split("%", 1)[0])
-                    except ValueError:
-                        continue
-                    for iface_key, network in networks.items():
-                        if gateway_ip in network:
-                            protected.add(iface_key)
+        default_protected, _ = _resolve_default_route_interfaces(
+            routes, interface_names, networks
+        )
+        protected.update(default_protected)
+        # Policy defaults live in routing rules. The default routes of every
+        # table are already protected above; also protect an explicit rule
+        # interface that carries any-destination or default traffic.
+        for row in routing_rules:
+            if _truthy(_get(row, "disabled")):
+                continue
+            rule_interface = _get(row, "interface")
+            if not rule_interface or rule_interface.casefold() not in known:
+                continue
+            if (_get(row, "dst-address") or "") in {"", "0.0.0.0/0", "::/0"}:
+                protected.add(rule_interface.casefold())
         return protected
+
+    @staticmethod
+    def _topology_block_reasons(
+        interfaces: list[dict[str, str]],
+        bridge_ports: list[dict[str, str]],
+        bridge_vlans: list[dict[str, str]],
+        vlans: list[dict[str, str]],
+        bonds: list[dict[str, str]],
+    ) -> dict[str, str]:
+        """Reasons that block shutdown on bridge, VLAN, and bond topology.
+
+        Shutting down a member or a logical parent interface can cut many
+        services at once, so all of these stay blocked with no override.
+        """
+        reasons: dict[str, str] = {}
+
+        def add(name: str | None, reason: str) -> None:
+            if not name:
+                return
+            reasons.setdefault(name.strip().casefold(), reason)
+
+        for row in interfaces:
+            name = _get(row, "name")
+            if not name:
+                continue
+            iface_type = (_get(row, "type") or "").lower()
+            if iface_type == "bridge":
+                add(name, f"Interface is a bridge interface ({name}).")
+            elif iface_type in {"bonding", "bond"}:
+                add(name, f"Interface is a bond interface ({name}).")
+            elif iface_type == "vlan":
+                add(name, f"Interface is a VLAN interface ({name}).")
+        for row in bridge_ports:
+            port = _get(row, "interface")
+            bridge = _get(row, "bridge") or "a bridge"
+            add(port, f"Interface is a member of bridge {bridge}.")
+        for row in bridge_vlans:
+            bridge = _get(row, "bridge") or "a bridge"
+            for key in ("tagged", "untagged", "current-tagged", "current-untagged"):
+                members = _get(row, key)
+                if not members:
+                    continue
+                for member in members.split(","):
+                    add(
+                        member,
+                        f"Interface is a VLAN member of bridge {bridge}.",
+                    )
+        for row in vlans:
+            name = _get(row, "name")
+            parent = _get(row, "interface")
+            add(name, f"Interface is a VLAN interface ({name}).")
+            if name and parent:
+                add(parent, f"Interface carries VLAN interface {name}.")
+        for row in bonds:
+            bond = _get(row, "name") or "a bond"
+            slaves = _get(row, "slaves") or ""
+            for slave in slaves.split(","):
+                add(slave, f"Interface is a member of bond {bond}.")
+        return reasons
 
     async def _interfaces(self) -> list[InterfaceState]:
         text = await self._send("/interface print as-value")
@@ -386,11 +628,30 @@ class MikroTikRouterOSDriver:
             return []
         address_text = await self._send("/ip address print as-value")
         route_text = await self._send("/ip route print as-value")
+        routing_rules = parse_as_value(
+            await self._send_optional("/routing rule print as-value")
+        )
+        bridge_ports = self._table_rows(
+            await self._send("/interface bridge port print as-value"), "bridge port"
+        )
+        bridge_vlans = self._table_rows(
+            await self._send("/interface bridge vlan print as-value"), "bridge VLAN"
+        )
+        vlans = self._table_rows(
+            await self._send("/interface vlan print as-value"), "VLAN"
+        )
+        bonds = self._table_rows(
+            await self._send("/interface bonding print as-value"), "bonding"
+        )
         interface_names = {name for row in rows if (name := _get(row, "name"))}
         protected = self._protected_interface_names(
             parse_as_value(address_text),
             parse_as_value(route_text),
+            routing_rules,
             interface_names,
+        )
+        topology_reasons = self._topology_block_reasons(
+            rows, bridge_ports, bridge_vlans, vlans, bonds
         )
         out: list[InterfaceState] = []
         monitored = 0
@@ -439,6 +700,7 @@ class MikroTikRouterOSDriver:
                     speed_mbps=speed,
                     duplex=duplex,
                     is_uplink=name.casefold() in protected,
+                    shutdown_block_reason=topology_reasons.get(name.casefold()),
                     mac_address=_get(row, "mac-address"),
                     mtu=_int_or_none(_get(row, "actual-mtu", "mtu")),
                     l2_mtu=_int_or_none(_get(row, "l2mtu", "l2-mtu")),

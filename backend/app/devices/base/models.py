@@ -135,6 +135,9 @@ class InterfaceState(BaseModel):
     is_port_channel_member: bool = False
     port_channel: str | None = None
     is_uplink: bool = False
+    # Platform-specific topology membership that blocks shutdown, for example
+    # a bridge, VLAN, or bond member port on RouterOS.
+    shutdown_block_reason: str | None = None
     input_errors: int | None = None
     output_errors: int | None = None
     crc_errors: int | None = None

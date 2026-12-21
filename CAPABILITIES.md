@@ -725,8 +725,12 @@ No `storage.*` write capability is registered.
   `/export show-sensitive`.
 - Approval-gated writes: `interface.shutdown` (MEDIUM),
   `interface.no_shutdown` (MEDIUM), and `interface.set_description` (LOW).
-  Shutdown hard-blocks the interface that holds the management IP and the
-  active default-route interface; protected devices block all writes. Already
+  Shutdown hard-blocks the interface that holds the management IP, every
+  default-route interface (recursive gateways, VRF or routing-table defaults,
+  routing-mark routes, and default routing-rule interfaces), bridge, bridge-VLAN
+  and bond member ports, and bridge, bond, and VLAN logical interfaces; if a
+  default-route gateway cannot be resolved, every interface is blocked.
+  Protected devices block all writes. Already
   in-state targets return NO_CHANGE. Description rollback is present only when
   the old comment is non-empty; an empty old comment reports no reliable
   inverse. No routing, firewall, bridge/VLAN, address, user, reboot, firmware,

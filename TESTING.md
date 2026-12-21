@@ -992,8 +992,11 @@ D2700/D3610 enclosure and unsupported storage reporting as `unsupported`.
 `backend/tests/unit/test_mikrotik_routeros_driver.py` uses a fixture
 connection with sanitized RouterOS v6 and v7 `print as-value` output. It
 covers the scoped capability set and registry driver selection, quoted/escaped
-value parsing, facts, interfaces with management-IP/default-route `is_uplink`
-flags, speed/duplex monitor fallback, resources, environment sensors and the
+value parsing, facts, interfaces with management-IP/default-route `is_uplink` flags
+(recursive, VRF, routing-table, routing-mark, and routing-rule defaults),
+bridge/VLAN/bond member `shutdown_block_reason` flags, fail-closed behavior
+for unresolved default routes, optional routing-rule failure, speed/duplex
+monitor fallback, resources, environment sensors and the
 empty-sensor case, routes, ARP, neighbors, interface errors with the legacy
 stats fallback, config export without `show-sensitive`, exact write command
 formatting, timeout/auth/unreachable error mapping, command rejection with
@@ -1003,7 +1006,8 @@ covers device creation (`mikrotik`/`routeros`/`router`/ssh 22), all read
 capabilities through OBSERVE tasks, the full `interface.shutdown` plan ->
 approval -> execute -> verify flow plus `interface.set_description` rollback
 metadata, empty-comment no-inverse planning, NO_CHANGE on an already-disabled
-port, management-IP/default-route and protected-device blocks, rejection of
+port, management-IP/default-route, recursive/VRF/policy route,
+bridge/VLAN/bond member, and protected-device blocks, rejection of
 out-of-scope writes, viewer/operator permission checks, and audit events, using
 the fixture connection and never a real router. NetBox router import tests
 cover the `router` role preview/confirm flow, MikroTik RouterOS/CCR mapping to

@@ -181,7 +181,9 @@ Decisions:
       errors, config export/backup.
 - [x] Define safe writes: `interface.shutdown`, `interface.no_shutdown`,
       `interface.set_description`; block management and default-route
-      interfaces, protected devices, and idempotent NO_CHANGE states.
+      interfaces (recursive, VRF, and policy routes), bridge, VLAN, and bond
+      member ports and logical interfaces, protected devices, and idempotent
+      NO_CHANGE states; fail closed on unresolved default-route gateways.
 - [x] NetBox import: `device_kind=router` reads the `router` role and maps
       MikroTik routers to `mikrotik`/`routeros`/`router`/SSH 22; report other
       routers and rows without a management IP as unsupported.

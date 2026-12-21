@@ -23,7 +23,11 @@ def assess_shutdown_item(device: Device, interface: InterfaceState | None) -> Ri
     risk = capability_registry.get("interface.shutdown").risk  # MEDIUM base
     if device.protected or (device.role or "").lower() == "core":
         risk = _max(risk, RiskLevel.HIGH)
-    if interface is not None and (interface.is_uplink or interface.mode == "trunk"):
+    if interface is not None and (
+        interface.is_uplink
+        or interface.mode == "trunk"
+        or interface.shutdown_block_reason
+    ):
         risk = _max(risk, RiskLevel.HIGH)
     return risk
 
