@@ -799,11 +799,11 @@ Netcomply RBAC, approvals, or device control to a remote MCP server.
 ## NBI-001 — Deterministic NetBox inventory import (implemented)
 
 **NBI-001a — Explicit commands only.** Switches, firewalls, servers, storage
-arrays, and routers can be imported into local inventory from a registered
-NetBox MCP server. The workflow is
+arrays, routers, and cameras can be imported into local inventory from a
+registered NetBox MCP server. The workflow is
 deterministic and is entered only by explicit operator commands: **Import
 devices from NetBox** (preview) and **Confirm NetBox import** (confirm), the
-switches/firewalls/servers/storage/routers selector on the Devices page (preview), or the two dedicated
+switches/firewalls/servers/storage/routers/cameras selector on the Devices page (preview), or the two dedicated
 API endpoints (API.md §9.2c). Storage arrays are inventory and monitoring only:
 Netcomply reads their health, pools, volumes, and disks over the HPE MSA HTTPS
 XML API and sends no storage write commands in this release. Volume, pool, disk,
@@ -823,9 +823,16 @@ interfaces (WireGuard, PPPoE, LTE, GRE, EoIP, VXLAN, VRRP, IPIP, L2TP, SSTP,
 OpenVPN, PPTP), and protected devices block all writes. Saved interface state
 keeps the shutdown block reason for later evidence. Routing, firewall,
 bridge/VLAN, address, user, reboot, firmware, and file writes stay out of
-scope. The AI cannot import inventory on the user's behalf,
-cannot select the source server or tools, and cannot supply or alter device
-rows. These two commands are recognised by the backend before AI interpretation.
+scope.
+
+Hikvision DS-2CD and Dahua cameras are managed read-only over HTTPS with HTTP
+Digest authentication. Netcomply reads facts, health, configured stream
+metadata, and storage device status; it never fetches video, audio, snapshots,
+or recordings. No camera write capability exists in this release. Privacy
+masks, lens/PTZ control, recording, stream disable, reboot, firmware, and user
+changes need a future PRD decision and safety design. The AI cannot import
+inventory on the user's behalf, cannot select the source server or tools, and
+cannot supply or alter device rows. These two commands are recognised by the backend before AI interpretation.
 
 **NBI-001b — Preview before create.** A preview reads NetBox and classifies every
 device candidate as `new`, `existing`, `conflict`, or `unsupported` without
@@ -834,15 +841,16 @@ minutes, and can be confirmed once. Confirmation applies to the requester's most
 recent unexpired preview (chat) or an exact `preview_id` (API).
 
 **NBI-001c — Evidence over guessing.** A record is a candidate only on
-affirmative switch, firewall, server, storage, or router role evidence — a hostname is never used to infer
+affirmative switch, firewall, server, storage, router, or camera role evidence — a hostname is never used to infer
 a type. Only supported Cisco IOS/IOS-XE switches, Cisco Secure Firewall Threat
 Defense (FTD) firewalls, Fortinet FortiOS firewalls, HPE ProLiant servers
-with iLO, HPE MSA 2040/2050/2060 storage arrays, and MikroTik RouterOS/CCR
-routers are imported; other vendors,
-platforms, other router vendors, MikroTik models that are not RouterOS/CCR,
-other MSA generations, and D2700/D3610 expansion enclosures are
-listed as `unsupported`, never guessed. NetBox role `router` maps to the
-existing `edge` role for MikroTik routers. A Cisco FTD
+with iLO, HPE MSA 2040/2050/2060 storage arrays, MikroTik RouterOS/CCR
+routers, Hikvision DS-2CD cameras, and Dahua cameras are imported; other
+vendors, platforms, other router vendors, MikroTik models that are not
+RouterOS/CCR, other MSA generations, D2700/D3610 expansion enclosures, other
+camera vendors, and non-DS-2CD Hikvision models are listed as `unsupported`,
+never guessed. NetBox role `router` maps to the existing `edge` role for
+MikroTik routers; role `camera` maps directly to `camera`. A Cisco FTD
 model is never mapped to IOS-XE. A primary management IP is required and its
 CIDR prefix is removed. More than 100 candidates produces an actionable error
 rather than a partial import.

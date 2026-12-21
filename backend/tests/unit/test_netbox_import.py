@@ -414,7 +414,85 @@ def test_router_without_management_ip_is_unsupported():
         )
 
 
-def test_intent_params_accept_switch_firewall_ftd_server_storage_or_router_only():
+def test_hikvision_and_dahua_cameras_map_to_https_camera_drivers():
+    hik = _mapping(
+        {
+            "id": 90,
+            "name": "CAM-FRONT-01",
+            "primary_ip4": {"address": "10.61.0.10/24"},
+            "device_type": {
+                "model": "DS-2CD2143G2-I",
+                "manufacturer": {"name": "Hikvision"},
+            },
+            "platform": None,
+            "role": {"slug": "camera", "name": "Camera"},
+            "site": {"name": "HQ"},
+        }
+    )
+    assert hik.vendor == "hikvision"
+    assert hik.platform == "isapi"
+    assert hik.device_type == "camera"
+    assert hik.role == "camera"
+    assert hik.transport.model_dump() == {"type": "https", "port": 443}
+    assert hik.credential_profile_id is None
+
+    dahua = _mapping(
+        {
+            "id": 91,
+            "name": "CAM-GATE-01",
+            "primary_ip4": {"address": "10.61.0.11/24"},
+            "device_type": {
+                "model": "IPC-HFW2431S-S-S2",
+                "manufacturer": {"name": "Dahua"},
+            },
+            "platform": None,
+            "role": {"slug": "camera", "name": "Camera"},
+        }
+    )
+    assert dahua.vendor == "dahua"
+    assert dahua.platform == "dahua"
+    assert dahua.device_type == "camera"
+    assert dahua.role == "camera"
+    assert dahua.transport.model_dump() == {"type": "https", "port": 443}
+
+
+def test_other_camera_vendors_and_non_ds2cd_hikvision_are_unsupported():
+    with pytest.raises(ValueError, match="Only supported"):
+        _mapping(
+            {
+                "name": "CAM-AXIS-01",
+                "primary_ip4": {"address": "10.61.0.12/24"},
+                "device_type": {"model": "P3265-LVE", "manufacturer": {"name": "Axis"}},
+                "role": {"slug": "camera", "name": "Camera"},
+            }
+        )
+    with pytest.raises(ValueError, match="Only Hikvision DS-2CD"):
+        _mapping(
+            {
+                "name": "NVR-HIK-01",
+                "primary_ip4": {"address": "10.61.0.13/24"},
+                "device_type": {
+                    "model": "DS-7608NI-K2",
+                    "manufacturer": {"name": "Hikvision"},
+                },
+                "role": {"slug": "camera", "name": "Camera"},
+            }
+        )
+    with pytest.raises(ValueError, match="role camera"):
+        _mapping(
+            {
+                "name": "HIK-NONCAM-01",
+                "primary_ip4": {"address": "10.61.0.14/24"},
+                "device_type": {
+                    "model": "DS-2CD2143G2-I",
+                    "manufacturer": {"name": "Hikvision"},
+                },
+                "role": {"slug": "switch", "name": "Switch"},
+            }
+        )
+
+
+def test_intent_params_accept_switch_firewall_ftd_server_storage_router_or_camera():
     assert NetboxImportParams.model_validate({}).device_kind == "switch"
     assert NetboxImportParams.model_validate({"device_kind": "switch"}).device_kind == "switch"
     assert NetboxImportParams.model_validate({"device_kind": "firewall"}).device_kind == "firewall"
@@ -422,6 +500,7 @@ def test_intent_params_accept_switch_firewall_ftd_server_storage_or_router_only(
     assert NetboxImportParams.model_validate({"device_kind": "server"}).device_kind == "server"
     assert NetboxImportParams.model_validate({"device_kind": "storage"}).device_kind == "storage"
     assert NetboxImportParams.model_validate({"device_kind": "router"}).device_kind == "router"
+    assert NetboxImportParams.model_validate({"device_kind": "camera"}).device_kind == "camera"
     with pytest.raises(ValidationError):
         NetboxImportParams.model_validate({"device_kind": "printer"})
 
@@ -442,6 +521,9 @@ def test_intent_params_accept_switch_firewall_ftd_server_storage_or_router_only(
         ("Add NetBox MSA arrays to devices", "storage"),
         ("Import routers from NetBox", "router"),
         ("Add NetBox MikroTik routers to devices", "router"),
+        ("Import cameras from NetBox", "camera"),
+        ("Add NetBox Hikvision cameras to devices", "camera"),
+        ("Add NetBox Dahua cameras to devices", "camera"),
         ("Confirm NetBox import", False),
         ("List devices from NetBox", None),
         ("Import switches from another CMDB", None),

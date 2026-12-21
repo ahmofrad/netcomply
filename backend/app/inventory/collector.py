@@ -377,31 +377,36 @@ class StateCollector:
                     await self.session.commit()
 
                     now = datetime.now(UTC)
-                    try:
-                        interfaces = await asyncio.wait_for(
-                            driver.list_interfaces(),
-                            timeout=self._driver_timeout_seconds(),
-                        )
-                        if sweep_owner is not None:
-                            await self._assert_sweep_owner(run, owner=sweep_owner)
-                        for iface in interfaces:
-                            await self._record_state(device, iface, run, now)
-                        self._succeed_stage(states[CollectionStage.INTERFACES], now)
-                    except NetcomplyError as exc:
-                        if exc.code == ErrorCode.COLLECTION_ALREADY_RUNNING:
-                            raise
-                        await self._fail_stage(device, states[CollectionStage.INTERFACES], exc)
-                        partial = True
-                    except Exception as exc:
-                        await self._fail_stage(device, states[CollectionStage.INTERFACES], exc)
-                        partial = True
-                    if sweep_owner is not None:
-                        await self._assert_sweep_owner(run, owner=sweep_owner)
                     supported = (
                         driver.supported_capabilities()
                         if hasattr(driver, "supported_capabilities")
-                        else set()
+                        else {"interface.list"}
                     )
+                    if "interface.list" not in supported:
+                        # Read-only device types such as cameras have no switch
+                        # interface stage; do not turn that into a partial sweep.
+                        self._succeed_stage(states[CollectionStage.INTERFACES], now)
+                    else:
+                        try:
+                            interfaces = await asyncio.wait_for(
+                                driver.list_interfaces(),
+                                timeout=self._driver_timeout_seconds(),
+                            )
+                            if sweep_owner is not None:
+                                await self._assert_sweep_owner(run, owner=sweep_owner)
+                            for iface in interfaces:
+                                await self._record_state(device, iface, run, now)
+                            self._succeed_stage(states[CollectionStage.INTERFACES], now)
+                        except NetcomplyError as exc:
+                            if exc.code == ErrorCode.COLLECTION_ALREADY_RUNNING:
+                                raise
+                            await self._fail_stage(device, states[CollectionStage.INTERFACES], exc)
+                            partial = True
+                        except Exception as exc:
+                            await self._fail_stage(device, states[CollectionStage.INTERFACES], exc)
+                            partial = True
+                    if sweep_owner is not None:
+                        await self._assert_sweep_owner(run, owner=sweep_owner)
                     if (
                         str(getattr(device, "platform", "") or "").lower() == "routeros"
                         and "config.backup" in supported

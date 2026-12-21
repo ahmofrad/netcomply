@@ -11,8 +11,9 @@ class TestRoleValidation:
     def test_roles_are_predefined_enum(self):
         assert DeviceRole.ACCESS == "access"
         assert DeviceRole.CORE == "core"
-        assert len(DEVICE_ROLES) == 10
+        assert len(DEVICE_ROLES) == 11
         assert DeviceRole.SERVER == "server"
+        assert DeviceRole.CAMERA == "camera"
 
     def test_valid_role_accepted_and_normalized(self):
         payload = DeviceCreate(

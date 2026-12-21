@@ -4,9 +4,9 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api } from "@/lib/api";
 
-type DeviceKind = "switch" | "firewall" | "server" | "storage" | "router";
+type DeviceKind = "switch" | "firewall" | "server" | "storage" | "router" | "camera";
 
-/** Starts a NetBox import preview for switches, firewalls, servers, or storage. */
+/** Starts a NetBox import preview for switches, firewalls, servers, storage, routers, or cameras. */
 export default function NetboxImportButton() {
   const router = useRouter();
   const [kind, setKind] = useState<DeviceKind>("switch");
@@ -43,6 +43,7 @@ export default function NetboxImportButton() {
         <option value="server">Servers</option>
         <option value="storage">Storage</option>
         <option value="router">Routers</option>
+        <option value="camera">Cameras</option>
       </select>
       <button className="btn btn-secondary" type="button" onClick={startPreview} disabled={busy}>
         {busy ? "Starting preview…" : "Import from NetBox"}

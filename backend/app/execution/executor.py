@@ -335,6 +335,9 @@ _WAVE1_DISPATCH: dict[str, str] = {
     "storage.list_pools": "list_pools",
     "storage.list_volumes": "list_volumes",
     "storage.list_disks": "list_disks",
+    "camera.get_health": "get_health",
+    "camera.list_streams": "list_streams",
+    "camera.list_storage": "list_storage",
 }
 
 _RESULT_KEYS: dict[str, str] = {
@@ -398,6 +401,9 @@ _RESULT_KEYS: dict[str, str] = {
     "storage.list_pools": "pools",
     "storage.list_volumes": "volumes",
     "storage.list_disks": "disks",
+    "camera.get_health": "camera_health",
+    "camera.list_streams": "camera_streams",
+    "camera.list_storage": "camera_storage",
     "ip.address.list": "ip_addresses",
     "firewall.filter.list": "filter_rules",
     "firewall.nat.list": "nat_rules",

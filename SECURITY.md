@@ -952,6 +952,22 @@ verification, and rollback metadata are the only safety controls. No routing,
 firewall, bridge/VLAN, address, user, reboot, firmware, or file writes are
 supported.
 
+Hikvision DS-2CD and Dahua cameras are monitored read-only over HTTPS on port
+443 with HTTP Digest authentication. Plain HTTP and Basic authentication are
+never used. Use a dedicated read-only camera account: a Hikvision Viewer or
+Operator user, or a Dahua user with System Info and the needed read
+permissions. Credentials and Digest headers are never logged. A failed 401 is
+never retried, to avoid camera account/source-IP lockout. TLS verification is
+off by default for self-signed camera certificates
+(`NETCOMPLY_HIKVISION_VERIFY_TLS=false`, `NETCOMPLY_DAHUA_VERIFY_TLS=false`)
+with the peer X.509 SHA-256 fingerprint pinned through DeviceHostKey; set the
+CA bundle or verify=true settings for PKI verification. The drivers send only
+GET metadata requests to fixed endpoints, bound responses to 2 MB, and never
+fetch video, audio, snapshots, or recordings. No camera write capability
+exists; privacy masks, lens/PTZ, recording, stream disable, reboot, firmware,
+and user changes need a future PRD decision and safety design. Error text is
+redacted.
+
 The notification stream (`GET /api/v1/notifications/stream`) uses the same
 login as other endpoints. EventSource cannot send headers, so it passes the
 token as the `token` query parameter; it returns only notifications visible

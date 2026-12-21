@@ -1192,6 +1192,86 @@ that before production use.
 
 ---
 
+## 25l. Hikvision and Dahua Camera Drivers (HTTPS, read-only)
+
+Hikvision DS-2CD and Dahua cameras are monitored read-only over their native
+HTTPS APIs. Both use HTTP Digest authentication, deterministic parsers, TLS
+TOFU pinning, and GET-only metadata requests. No video, audio, snapshot, or
+recording is fetched, and no camera write capability exists.
+
+```text
+Drivers:   HikvisionIsapiDriver (app/devices/hikvision/driver.py)
+           DahuaCgiDriver (app/devices/dahua/driver.py)
+Platform:  vendor hikvision / platform isapi
+           vendor dahua / platform dahua
+           device type camera, role camera, transport https (default port 443)
+
+Settings:
+  NETCOMPLY_HIKVISION_VERIFY_TLS     false by default (TOFU pinning)
+  NETCOMPLY_HIKVISION_CA_BUNDLE      optional CA bundle path
+  NETCOMPLY_HIKVISION_TIMEOUT_SECONDS 30
+  NETCOMPLY_DAHUA_VERIFY_TLS         false by default (TOFU pinning)
+  NETCOMPLY_DAHUA_CA_BUNDLE          optional CA bundle path
+  NETCOMPLY_DAHUA_TIMEOUT_SECONDS    30
+
+Credentials (credential profile):
+  username/password = dedicated camera read account, sent with HTTP Digest over
+  HTTPS (never Basic or plain HTTP). Use a Hikvision Viewer/Operator user or a
+  Dahua user with System Info and the needed read permissions. Never log
+  credentials or Digest headers. Do not retry a failed 401: both vendors lock
+  out accounts after repeated failed logins.
+  TLS: self-signed camera certificates are common. Default is SHA-256 X.509
+  certificate fingerprint pinning through DeviceHostKey; CA bundle or
+  verify=true enforces PKI verification.
+
+Hikvision ISAPI endpoints (GET, XML, bounded 2 MB / 64 streams / 32 storage):
+  /ISAPI/System/deviceInfo          model, serial, firmware version/date,
+                                    MAC, device name
+  /ISAPI/System/status              uptime, device time, CPU/memory use
+  /ISAPI/Streaming/channels         configured streams (channel, resolution,
+                                    codec, frame rate, bitrate)
+  /ISAPI/ContentMgmt/Storage        HDD/SD/NAS storage list
+  /ISAPI/Smart/storageDetection     optional health state (ignored when absent)
+
+Dahua CGI endpoints (GET, key=value, bounded 2 MB / 64 streams / 32 storage):
+  /cgi-bin/magicBox.cgi?action=getSystemInfoNew (fallback getSystemInfo),
+    getDeviceType, getSerialNo, getSoftwareVersion, getHardwareVersion,
+    getMachineName
+  /cgi-bin/global.cgi?action=getCurrentTime
+  /cgi-bin/configManager.cgi?action=getConfig&name=Encode
+  /cgi-bin/storageDevice.cgi?action=getDeviceAllInfo
+
+Reads (OBSERVE/read/LOW, no approval):
+  device.get_facts        model, serial, firmware/hardware versions, device
+                          name, MAC where reported
+  camera.get_health       uptime, current time, CPU/memory where reported,
+                          storage device count and problem count, health ok or
+                          warning
+  camera.list_streams     configured channel streams (main/sub on Dahua);
+                          configuration only, not proof of live video
+  camera.list_storage     SD card/HDD/NAS name, type, status, health, capacity
+                          in bytes where reported; empty list when no storage
+
+Writes: none. Privacy masks, lens/PTZ, recording, stream disable, reboot,
+handling firmware, and user changes need a separate PRD decision and safety
+design. Cameras also do not support interface.list, config backup/diff/save,
+cli.show, or switch/firewall capabilities. Collection saves facts only and
+skips the interface stage for platforms without interface.list.
+
+Error mapping: timeout -> COMMAND_TIMEOUT; TLS/DNS/connection failure ->
+DEVICE_UNREACHABLE; 401 -> AUTHENTICATION_FAILED (no retry loop); 403 or
+unsupported/disabled endpoint (404/405/501) -> COMMAND_REJECTED with a clear
+permission/support message; empty, malformed, oversized, or unrecognized
+body -> PARSING_FAILED. Error text is redacted with redact_text.
+
+Status: implemented with sanitized Hikvision XML and Dahua key=value fixtures
+(tests/unit/test_camera_drivers.py and tests/integration/test_camera_ops.py),
+including Digest auth, lockout-safe 401 handling, read-only enforcement,
+NetBox camera import, and permissions. NOT yet validated against real
+Hikvision or Dahua cameras; do that before production use.
+
+---
+
 ## 26. UI Relationship
 
 The device inventory and task views represented in:

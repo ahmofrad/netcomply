@@ -66,7 +66,7 @@ Invalid transitions are rejected server-side with `TASK_STATE_CONFLICT`.
 ## 4a. Device Role (predefined vocabulary, v0.10)
 
 `devices.role` is constrained to this enum (CHECK constraints in migrations
-`0012` and `0025`); NULL is allowed — a role is optional. The API rejects unknown roles
+`0012`, `0025`, and `0027`); NULL is allowed — a role is optional. The API rejects unknown roles
 and normalizes spelling ("Wireless Controller" → `wireless_controller`).
 
 | Value | Description |
@@ -80,6 +80,7 @@ and normalizes spelling ("Wireless Controller" → `wireless_controller`).
 | `load_balancer` | Traffic distribution appliances. |
 | `storage` | Storage arrays and storage networking (for example HPE MSA 2040/2050/2060, read-only monitoring). |
 | `server` | Physical servers with a management controller (for example HPE ProLiant iLO). |
+| `camera` | Physical security cameras monitored read-only (for example Hikvision DS-2CD and Dahua). |
 | `out_of_band` | OOB management devices. |
 
 MikroTik RouterOS routers use the existing `edge` or `core` roles. NetBox role

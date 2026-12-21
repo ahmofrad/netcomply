@@ -205,12 +205,46 @@ Decisions:
       are added.
 - [ ] Live lab validation note in `DEVICE_DRIVERS.md` against a real CCR-1016.
 
-### 5. Hikvision and Dahua cameras
+### 5. Hikvision and Dahua cameras — IMPLEMENTED (read-only; lab validation pending)
 
 Target: 100 devices returned, 95 with an IP.
-Open questions: PRD scope (physical security devices), read-only health and
-facts via ISAPI/ONVIF/HTTP API; write support needs explicit privacy/safety
-rules.
+Decisions (researched 2026-12-21):
+- Management path: vendor native HTTPS APIs. Hikvision cameras use ISAPI
+  (`hikvision`/`isapi`), Dahua cameras use the CGI HTTP API
+  (`dahua`/`dahua`). Both use HTTPS port 443 and HTTP Digest auth. ONVIF is
+  not the primary path because many cameras ship with it disabled.
+- Scope: **read-only inventory, health, streams, and storage monitoring**.
+  Physical security devices are added to PRD scope for read-only monitoring;
+  no camera write capability is included in this item. Privacy-affecting
+  writes (privacy mask, lens/PTZ, recording, stream disable, reboot, firmware,
+  users) need a separate PRD change and safety design.
+- Identity: add `device_type=camera` and a new predefined role `camera`
+  (migration `0027_device_role_camera`). Keep vendor values `hikvision` and
+  `dahua`.
+- NetBox import: add `device_kind=camera`; map role `camera` plus Hikvision
+  DS-2CD to `hikvision`/`isapi`/`camera`/`camera`/HTTPS 443 and Dahua to
+  `dahua`/`dahua`/`camera`/`camera`/HTTPS 443. Other vendors, non-DS-2CD
+  Hikvision models, and rows without a management IP stay unsupported.
+- Plan: item 5 scope plan below.
+
+- [x] Research: Hikvision ISAPI and Dahua CGI HTTP APIs, auth, TLS, health,
+      streams, storage, lockout behavior, and why ONVIF is not primary.
+- [x] Answer scope questions: native HTTPS APIs, read-only monitoring only,
+      new `camera` role and device type, no camera writes in this item.
+- [x] PRD/CAPABILITIES scope note for read-only physical security cameras.
+- [x] Add `vendor=hikvision`/`dahua`, `platform=isapi`/`dahua`,
+      `device_type=camera`, `role=camera` (migration 0027), API schemas,
+      driver registry, and frontend form options.
+- [x] Driver modules (`app/devices/hikvision/driver.py` and
+      `app/devices/dahua/driver.py`): HTTPS Digest auth, TLS TOFU/CA,
+      bounded XML/key=value parsers, facts, health, streams, and storage.
+- [x] Unit fixtures with sanitized Hikvision XML and Dahua key=value responses
+      and failure paths; integration tests for device create, reads, no-write
+      enforcement, NetBox camera preview/confirm, RBAC, and audit events.
+- [x] Docs: `DEVICE_DRIVERS.md` §25l, `CAPABILITIES.md`, `SECURITY.md`,
+      `TESTING.md`, `PRD.md`, `STATES.md`, `DATA_MODEL.md`, `API.md`,
+      `.env.example`.
+- [ ] Live lab validation against real Hikvision and Dahua cameras.
 
 ### 6. NVRs (Hikvision, Uniview, Dahua, Exsem)
 
@@ -696,6 +730,141 @@ Capabilities: existing `interface.shutdown` (MEDIUM), `interface.no_shutdown`
   `SECURITY.md` auth and host-key notes, `TESTING.md`, `PRD.md` scope note,
   `STATES.md`, `API.md`, and `.env.example` only if new settings are added.
 
+## Item 5 scope plan (researched 2026-12-21)
+
+Research sources: Hikvision ISAPI developer guide, network-camera user manual,
+and network security hardening guide; Dahua HTTP API 3.26/3.35, Dahua product
+security white paper, and community Dahua client notes (`rroller/dahua`).
+
+### Scope answers
+
+- **Management path: vendor native HTTPS APIs, not ONVIF or RTSP.**
+  - Hikvision cameras expose ISAPI under `/ISAPI/` on their HTTPS port
+    (default 443). The core identity and status endpoints use XML. A dedicated
+    Viewer/Operator account can read resources it is granted.
+  - Dahua cameras expose the classic CGI HTTP API under `/cgi-bin/` on HTTPS
+    port 443. Responses are `text/plain` `key=value` lines. Digest auth is
+    the current documented mechanism; older firmware also allowed Basic, but
+    this driver does not use Basic.
+  - ONVIF is a common standard but is off by default on many cameras and
+    needs WS-Security and media-profile setup. ISAPI and Dahua CGI are the
+    native management APIs and give richer health and storage data. ONVIF can
+    be added later only if a device needs it.
+  - Never use HTTP, RTSP, snapshot download, or video/audio streaming. This
+    driver reads metadata only and never pulls images or recordings.
+- **Scope: read-only monitoring only.** Add physical security cameras to the
+  PRD as read-only inventory and health devices. No camera write capability is
+  in item 5. Camera writes can affect privacy, recording, or physical security
+  and need a separate PRD decision, explicit safety rules, and a reliable
+  inverse. Reboot, firmware update, privacy masks, lens/PTZ control, stream or
+  recording changes, and user management stay unsupported.
+- **Device identity: new `camera` type and role.** Add `device_type=camera`
+  and predefined `role=camera` (migration `0027_device_role_camera`). The
+  current roles have no suitable camera value. Vendors are `hikvision` and
+  `dahua`; platforms are `isapi` and `dahua`.
+- **Collection:** cameras support `device.get_facts`; collection saves facts
+  only. The interface stage skips platforms that do not support
+  `interface.list`; do not invent a fake switch interface list.
+
+### Reads
+
+All reads are OBSERVE/read/LOW, need no approval, and use bounded row counts
+and response sizes. Absent or model-specific fields stay null or empty, not
+errors.
+
+- `device.get_facts` (LOW): model, serial number, hardware version, firmware
+  version and build date, MAC address, device name. Hikvision:
+  `GET /ISAPI/System/deviceInfo`. Dahua: `GET /cgi-bin/magicBox.cgi` actions
+  `getSystemInfoNew` (fallback `getSystemInfo`), `getDeviceType`,
+  `getSerialNo`, `getSoftwareVersion`, `getHardwareVersion`, and
+  `getMachineName`.
+- `camera.get_health` (LOW): reachability, uptime, current device time, CPU
+  and memory use where firmware reports them, and storage health summary
+  (device count and problem count). Hikvision:
+  `GET /ISAPI/System/status` plus an optional health read of
+  `/ISAPI/Smart/storageDetection` when the firmware returns it. Dahua:
+  `GET /cgi-bin/global.cgi?action=getCurrentTime` and
+  `/cgi-bin/magicBox.cgi?action=getSystemInfoNew`; uptime/CPU/memory stay null
+  when the firmware does not expose them. Clock drift can be computed against
+  `current_time`.
+- `camera.list_streams` (LOW): configured video stream channels with channel
+  ID, channel name, enabled state, resolution, codec, frame rate, and
+  bitrate where present. Hikvision: `GET /ISAPI/Streaming/channels`.
+  Dahua: `GET /cgi-bin/configManager.cgi?action=getConfig&name=Encode`
+  (channel index 0 is channel 1). This is stream configuration, not proof of
+  a live video stream.
+- `camera.list_storage` (LOW): storage devices (SD card, HDD, NAS) with
+  name, type, status, capacity, used/free bytes, and health where supplied.
+  Hikvision: `GET /ISAPI/ContentMgmt/Storage` (HDD/SD/NAS list). Dahua:
+  `GET /cgi-bin/storageDevice.cgi?action=getDeviceAllInfo`. A camera with no
+  storage returns an empty list.
+- No `device.get_config`, `config.backup`, `config.diff`, `cli.show`,
+  `interface.list`, or write capabilities on `isapi`/`dahua` in this item.
+
+### Transport, auth, TLS, and errors
+
+- HTTPS only, default port 443, registered for transport `https`. Credential
+  profile username/password uses HTTP Digest auth (`httpx.DigestAuth`). A
+  missing user name fails before connecting. Never log credentials or Digest
+  headers.
+- Use a dedicated read-only camera account: a Hikvision Viewer/Operator user
+  with permission for the read endpoints, or a Dahua `user`-group account with
+  System Info and the needed read permissions. Some Dahua read endpoints
+  (for example `configManager`) can return 403 for a restricted user; document
+  the needed permissions and show a clear permission error. Never retry a
+  failed 401, to avoid camera account/source-IP lockout. Hikvision and Dahua
+  both lock out accounts after repeated failed logins by default.
+- One HTTP client per task; close it after the read. Request timeout and
+  response size are bounded (for example 30 seconds and 2 MB). Cap stream rows
+  (64) and storage rows (32).
+- TLS: self-signed camera certificates are common. Default is TOFU pinning of
+  the SHA-256 X.509 certificate fingerprint through the existing
+  `device_host_keys` policy (`get_tls_host_key`), with optional CA-bundle or
+  `verify=true` PKI verification. Settings:
+  `NETCOMPLY_HIKVISION_VERIFY_TLS`/`CA_BUNDLE`/`TIMEOUT_SECONDS` and
+  `NETCOMPLY_DAHUA_VERIFY_TLS`/`CA_BUNDLE`/`TIMEOUT_SECONDS`.
+- Error mapping: timeout -> `COMMAND_TIMEOUT`; TLS, DNS, or connection
+  failure -> `DEVICE_UNREACHABLE`; 401 -> `AUTHENTICATION_FAILED`; 403 or
+  unsupported/disabled endpoint (404/501) -> `COMMAND_REJECTED` with a clear,
+  secret-free message; malformed, empty, non-XML/key=value, or oversized
+  response -> `PARSING_FAILED`.
+- Parsing is deterministic inside the driver. Hikvision XML uses a safe parser
+  such as `defusedxml`; Dahua parses `key=value` lines with explicit field
+  names. Never use an LLM as parser and never pass raw camera text as an
+  instruction.
+
+### NetBox and frontend mapping
+
+- Add NetBox import `device_kind=camera`. It reads role `camera` and maps
+  manufacturer Hikvision with a DS-2CD model to
+  `hikvision`/`isapi`/`camera`/`camera`/HTTPS 443, and manufacturer Dahua with
+  role `camera` to `dahua`/`dahua`/`camera`/`camera`/HTTPS 443. Other vendors,
+  Hikvision models that are not DS-2CD (for example NVRs), and rows without a
+  management IP stay `unsupported`. Never guess from a hostname.
+- Frontend: add Camera device type, `camera` role, Hikvision ISAPI (HTTPS) and
+  Dahua HTTP API (HTTPS) platform options, force HTTPS transport, and add the
+  Cameras option to the NetBox import selector.
+- Capability permissions `camera.get_health`, `camera.list_streams`, and
+  `camera.list_storage` are added to `ALL_PERMISSIONS` and read roles
+  (viewer/operator/engineer/approver) with no write permission.
+
+### Tests and docs at implementation
+
+- Unit fixtures with sanitized Hikvision XML and Dahua key=value responses for
+  each read, including a camera with no storage, a partial stream list, and
+  model-specific missing fields. Failure paths: Digest 401 (no retry),
+  403 permission error, 404/501 unsupported endpoint, timeout, TLS failure,
+  bad or oversized response, missing fields, and row caps.
+- Integration tests through the driver factory and mock HTTP transport:
+  device create for both vendors, facts/health/streams/storage reads, proof
+  that no POST/PUT/DELETE/write path and no video/snapshot path is called,
+  NetBox `device_kind=camera` preview/confirm, permission checks, and audit
+  events.
+- Docs: `DEVICE_DRIVERS.md` §25l (Hikvision ISAPI and Dahua CGI),
+  `CAPABILITIES.md` support matrix, `SECURITY.md` auth/TLS/lockout/privacy
+  notes, `TESTING.md`, `PRD.md` scope note, `STATES.md`, `DATA_MODEL.md`,
+  `API.md`, and `.env.example`.
+
 ## Progress log
 
 - 2026-12-16: Goal created from live NetBox reads.
@@ -768,6 +937,12 @@ against a real iLO.
   NetBox router test now uses distinct IPs (`10.250.9.10/.11`) so it does not
   collide with the existing partial-import test rows. Live lab validation
   against a real CCR-1016 is still pending.
+- 2026-12-21: Item 5 (Hikvision and Dahua cameras) scope plan written after
+  researching Hikvision ISAPI and Dahua CGI HTTP APIs, auth, TLS, storage,
+  streams, and lockout behavior. Decision: native HTTPS APIs with Digest auth,
+  new `camera` role/device type, read-only facts/health/streams/storage only,
+  no camera writes or video/audio access in this item, and NetBox
+  `device_kind=camera` mapping. Coding has not started.
 - 2026-12-21: Item 4 follow-ups implemented: IPv6 address/route/neighbor
   reads and IPv6 management/default-route protection; shutdown blocks for
   WireGuard, PPPoE, LTE, GRE, EoIP, VXLAN, VRRP, IPIP, L2TP, SSTP, OpenVPN,
@@ -780,3 +955,22 @@ against a real iLO.
   lighter interface-error reads; redacted per-sweep export snapshots and
   `config.drift`. Unit, security, CLI policy, and RouterOS integration tests
   passed; live lab validation against a real CCR-1016 is still pending.
+- 2026-12-21: Item 5 implemented (read-only): `HikvisionIsapiDriver`
+  (`app/devices/hikvision/driver.py`) and `DahuaCgiDriver`
+  (`app/devices/dahua/driver.py`) with HTTP Digest over HTTPS, TLS TOFU/CA
+  settings, bounded XML/key=value parsers, Digest lockout-safe 401 handling,
+  and GET-only metadata reads; vendor/platform `hikvision`/`isapi` and
+  `dahua`/`dahua`, device type and role `camera`, migration
+  `0027_device_role_camera`, `device.get_facts` plus `camera.get_health`,
+  `camera.list_streams`, `camera.list_storage` capabilities and read
+  permissions, collector interface-stage skip for platforms without
+  `interface.list`; NetBox `device_kind=camera` mapping (Hikvision DS-2CD and
+  Dahua to camera/HTTPS 443; non-DS-2CD Hikvision, other camera vendors, and
+  missing-IP rows unsupported); frontend camera role/platform/form options,
+  import selector entry, and task result rendering; unit and integration
+  tests, docs, `.env.example`. Checks passed: camera and NetBox unit tests
+  (60 passed), full backend unit suite, Ruff and mypy on changed files,
+  camera integration test and NetBox camera preview/confirm integration test
+  against test Postgres with migration 0027 applied, frontend typecheck and
+  Vitest (68 passed). Remaining: live lab validation against real Hikvision
+  and Dahua cameras.

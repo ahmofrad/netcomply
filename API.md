@@ -375,7 +375,7 @@ Request:
 
 - `role` must come from the predefined vocabulary (STATES.md §4a): `core`,
   `distribution`, `access`, `edge`, `firewall`, `wireless_controller`,
-  `load_balancer`, `storage`, `server`, `out_of_band` (case/space-insensitive, e.g.
+  `load_balancer`, `storage`, `server`, `camera`, `out_of_band` (case/space-insensitive, e.g.
   `"Wireless Controller"` normalizes). Unknown roles are rejected with `422
   VALIDATION_FAILED` and the allowed list in the message. `null` = no role.
 - `site` is an object reference, not a string. `create: true` provisions the
@@ -383,8 +383,8 @@ Request:
   existing site and rejects unknown names with `422 VALIDATION_FAILED`.
   `site: null` leaves the device unassigned.
 - `vdom` is an optional string for multi-VDOM FortiGate targets (null = default/root).
-- `platform` supports `ios`, `iosxe`, `nxos`, `asa`, `fortios`, `fortiweb`, `fortimanager`, `fortianalyzer`, `ftd`, `ilo`, `msa`, `routeros`, and `fake`.
-- `device_type` supports `switch`, `firewall`, `router`, `waf`, `management`, `server`, and `storage`.
+- `platform` supports `ios`, `iosxe`, `nxos`, `asa`, `fortios`, `fortiweb`, `fortimanager`, `fortianalyzer`, `ftd`, `ilo`, `msa`, `routeros`, `isapi`, `dahua`, and `fake`.
+- `device_type` supports `switch`, `firewall`, `router`, `waf`, `management`, `server`, `storage`, and `camera`.
 
 Response:
 
@@ -451,7 +451,7 @@ POST /api/v1/devices/netbox-import/preview     → 202; queue a preview task
 POST /api/v1/devices/netbox-import/confirm     → 202; queue a confirm task
 ```
 
-Preview request body — optional `device_kind`, `switch` (default), `firewall`, `ftd`, `server`, `storage`, or `router`; unknown fields are rejected. An empty body selects `switch`:
+Preview request body — optional `device_kind`, `switch` (default), `firewall`, `ftd`, `server`, `storage`, `router`, or `camera`; unknown fields are rejected. An empty body selects `switch`:
 
 ```json
 {"device_kind": "firewall"}

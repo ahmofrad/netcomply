@@ -20,6 +20,54 @@ class DeviceFacts(BaseModel):
     os_version: str | None = None
     architecture: str | None = None
     uptime_seconds: int | None = None
+    device_name: str | None = None
+    mac_address: str | None = None
+    hardware_version: str | None = None
+
+
+class CameraHealth(BaseModel):
+    """Read-only camera health summary (Hikvision ISAPI / Dahua CGI)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    vendor: str
+    platform: str
+    uptime_seconds: int | None = None
+    current_time: str | None = None
+    cpu_usage_percent: float | None = None
+    memory_usage_percent: float | None = None
+    storage_total: int = 0
+    storage_problems: int = 0
+    health: str | None = None
+
+
+class CameraStream(BaseModel):
+    """Configured camera video stream metadata (never live video)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    channel_id: str
+    name: str | None = None
+    stream_type: str | None = None
+    enabled: bool | None = None
+    resolution: str | None = None
+    codec: str | None = None
+    frame_rate: float | None = None
+    bitrate_kbps: int | None = None
+
+
+class CameraStorageDevice(BaseModel):
+    """Camera SD card, HDD, or NAS storage summary."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    type: str | None = None
+    status: str | None = None
+    health: str | None = None
+    total_bytes: int | None = None
+    used_bytes: int | None = None
+    free_bytes: int | None = None
 
 
 class ServerHealth(BaseModel):

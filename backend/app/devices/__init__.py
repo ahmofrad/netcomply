@@ -13,11 +13,13 @@ from app.devices.cisco_ios.driver import CiscoIOSDriver
 from app.devices.cisco_ios.netconf_driver import NetconfIOSXEDriver
 from app.devices.cisco_ios.restconf_driver import RestconfIOSXEDriver
 from app.devices.cisco_nxos.driver import CiscoNXOSDriver
+from app.devices.dahua.driver import DahuaCgiDriver
 from app.devices.fake.driver import FakeDriver
 from app.devices.fortianalyzer.driver import FortiAnalyzerDriver
 from app.devices.fortimanager.driver import FortiManagerDriver
 from app.devices.fortios.driver import FortiOSDriver
 from app.devices.fortiweb.driver import FortiWebDriver
+from app.devices.hikvision.driver import HikvisionIsapiDriver
 from app.devices.hpe_ilo.driver import HpeIloDriver
 from app.devices.hpe_msa.driver import HpeMsaDriver
 from app.devices.mikrotik_routeros.driver import MikroTikRouterOSDriver
@@ -65,6 +67,12 @@ registry.register("hpe", "msa", HpeMsaDriver)
 # MikroTik RouterOS routers over SSH CLI (DEVICE_DRIVERS.md §25k).
 registry.register("mikrotik", "routeros", MikroTikRouterOSDriver, transport="ssh")
 registry.register("mikrotik", "routeros", MikroTikRouterOSDriver)
+
+# Hikvision ISAPI and Dahua CGI cameras over HTTPS (DEVICE_DRIVERS.md §25l).
+registry.register("hikvision", "isapi", HikvisionIsapiDriver, transport="https")
+registry.register("hikvision", "isapi", HikvisionIsapiDriver)
+registry.register("dahua", "dahua", DahuaCgiDriver, transport="https")
+registry.register("dahua", "dahua", DahuaCgiDriver)
 
 # Development/test driver — enables E2E without lab hardware.
 registry.register("fake", "fake", FakeDriver)

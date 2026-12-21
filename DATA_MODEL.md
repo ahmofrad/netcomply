@@ -289,8 +289,8 @@ updated_at
 
 ## 9.2 Device roles (predefined vocabulary)
 
-`devices.role` is constrained to a predefined enum (STATES.md §4a, migration
-`0012` CHECK constraint; NULL allowed — role is optional):
+`devices.role` is constrained to a predefined enum (STATES.md §4a, migrations
+`0012` through `0027` CHECK constraint; NULL allowed — role is optional):
 
 ```text
 core
@@ -302,6 +302,7 @@ wireless_controller
 load_balancer
 storage
 server
+camera
 out_of_band
 ```
 

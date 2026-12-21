@@ -1032,6 +1032,9 @@ class TaskRunner:
             "waf.logs.attack": "waf_attack_logs",
             "waf.logs.traffic": "waf_traffic_logs",
             "waf.ip_list.list": "waf_ip_lists",
+            "camera.get_health": "camera_health",
+            "camera.list_streams": "camera_streams",
+            "camera.list_storage": "camera_storage",
         }.get(capability, "data")
 
     @staticmethod

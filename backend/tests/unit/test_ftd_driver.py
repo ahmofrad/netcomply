@@ -217,6 +217,9 @@ async def test_ftd_reads_facts_and_interfaces():
             "os_version": "7.4.2",
             "architecture": None,
             "uptime_seconds": None,
+            "device_name": None,
+            "mac_address": None,
+            "hardware_version": None,
         }
         interfaces = await driver.list_interfaces()
         by_name = {i.name: i for i in interfaces}

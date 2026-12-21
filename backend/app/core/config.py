@@ -136,6 +136,16 @@ class Settings(BaseSettings):
     msa_ca_bundle: str = ""
     msa_timeout_seconds: int = 30
 
+    # Hikvision ISAPI and Dahua CGI cameras (read-only) TLS + timeouts.
+    # Camera certificates are often self-signed; verify_tls stays False by
+    # default and the SHA-256 certificate fingerprint is pinned by DeviceHostKey.
+    hikvision_verify_tls: bool = False
+    hikvision_ca_bundle: str = ""
+    hikvision_timeout_seconds: int = 30
+    dahua_verify_tls: bool = False
+    dahua_ca_bundle: str = ""
+    dahua_timeout_seconds: int = 30
+
     # Fortinet FortiGate REST (FortiOS) TLS verification + timeouts.
     # verify_tls stays False by default for self-signed TOFU labs (SHA-256 cert
     # fingerprint is still pinned via DeviceHostKey); set True or supply a CA

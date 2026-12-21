@@ -573,6 +573,8 @@ register(
                 "ilo",
                 "routeros",
                 "msa",
+                "isapi",
+                "dahua",
             }
         ),
     )
@@ -1767,6 +1769,40 @@ for _name, _desc in _ROUTEROS_READ_SPECS:
             parameters_model=NoParams,
             approval_required=False,
             supported_platforms=frozenset({"routeros"}),
+        )
+    )
+
+# Hikvision ISAPI and Dahua CGI cameras (read-only, item 5).
+_CAMERA_READ_SPECS: list[tuple[str, str]] = [
+    (
+        "camera.get_health",
+        "Camera health summary: uptime, device time, CPU/memory where reported, "
+        "and storage health counts. Read-only metadata; no video or snapshots.",
+    ),
+    (
+        "camera.list_streams",
+        "Configured camera video streams with channel, resolution, codec, frame rate, "
+        "and bitrate. Configuration only; no video is fetched.",
+    ),
+    (
+        "camera.list_storage",
+        "Camera storage devices (SD card, HDD, NAS) with status, capacity, and health.",
+    ),
+]
+
+for _name, _desc in _CAMERA_READ_SPECS:
+    register(
+        Capability(
+            name=_name,
+            version="1.0",
+            description=_desc,
+            operation_type="observe",
+            access="read",
+            risk=RiskLevel.LOW,
+            permission=_name,
+            parameters_model=NoParams,
+            approval_required=False,
+            supported_platforms=frozenset({"isapi", "dahua"}),
         )
     )
 

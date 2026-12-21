@@ -87,6 +87,17 @@ export default function TaskResultView({ item }: { item: TaskResultItem }) {
       return <GenericTable rows={item.data.bridge_hosts} columns={BRIDGE_HOST_COLUMNS} mono />;
     case "ip_services":
       return <GenericTable rows={item.data.services} columns={IP_SERVICE_COLUMNS} />;
+    case "camera_health":
+      return (
+        <GenericTable
+          rows={[(item.data.camera_health as AnyRow) ?? {}]}
+          columns={CAMERA_HEALTH_COLUMNS}
+        />
+      );
+    case "camera_streams":
+      return <GenericTable rows={item.data.camera_streams} columns={CAMERA_STREAM_COLUMNS} />;
+    case "camera_storage":
+      return <GenericTable rows={item.data.camera_storage} columns={CAMERA_STORAGE_COLUMNS} />;
     case "services":
       return <ServicesCard services={(item.data.services as AnyRow) ?? {}} />;
     case "port_security":
@@ -1010,6 +1021,34 @@ const IP_SERVICE_COLUMNS: Column[] = [
   { key: "port", label: "Port" },
   { key: "address", label: "Address", mono: true },
   { key: "disabled", label: "Disabled" },
+];
+const CAMERA_HEALTH_COLUMNS: Column[] = [
+  { key: "health", label: "Health" },
+  { key: "uptime_seconds", label: "Uptime (s)" },
+  { key: "current_time", label: "Device time" },
+  { key: "cpu_usage_percent", label: "CPU %" },
+  { key: "memory_usage_percent", label: "Memory %" },
+  { key: "storage_total", label: "Storage" },
+  { key: "storage_problems", label: "Storage issues" },
+];
+const CAMERA_STREAM_COLUMNS: Column[] = [
+  { key: "channel_id", label: "Channel" },
+  { key: "name", label: "Name" },
+  { key: "stream_type", label: "Stream" },
+  { key: "enabled", label: "Enabled" },
+  { key: "resolution", label: "Resolution" },
+  { key: "codec", label: "Codec" },
+  { key: "frame_rate", label: "FPS" },
+  { key: "bitrate_kbps", label: "Bitrate (kbps)" },
+];
+const CAMERA_STORAGE_COLUMNS: Column[] = [
+  { key: "name", label: "Storage" },
+  { key: "type", label: "Type" },
+  { key: "status", label: "Status" },
+  { key: "health", label: "Health" },
+  { key: "total_bytes", label: "Total (bytes)" },
+  { key: "used_bytes", label: "Used (bytes)" },
+  { key: "free_bytes", label: "Free (bytes)" },
 ];
 const VPN_COLUMNS: Column[] = [
   { key: "name", label: "Tunnel" },

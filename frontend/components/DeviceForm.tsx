@@ -14,6 +14,7 @@ export const DEVICE_ROLES: { value: string; label: string }[] = [
   { value: "load_balancer", label: "Load Balancer" },
   { value: "storage", label: "Storage" },
   { value: "server", label: "Server" },
+  { value: "camera", label: "Camera" },
   { value: "out_of_band", label: "Out-of-Band Management" },
 ];
 
@@ -21,7 +22,7 @@ export interface DeviceFormValues {
   hostname: string;
   management_ip: string;
   platform: string;
-  device_type: "switch" | "firewall" | "router" | "waf" | "management" | "server" | "storage";
+  device_type: "switch" | "firewall" | "router" | "waf" | "management" | "server" | "storage" | "camera";
   transport: "ssh" | "https" | "netconf" | "restconf";
   role: string;
   vdom: string;
@@ -132,8 +133,11 @@ export default function DeviceForm({
                 platform === "fortimanager" ||
                 platform === "fortianalyzer" ||
                 platform === "ilo" ||
-                platform === "msa";
+                platform === "msa" ||
+                platform === "isapi" ||
+                platform === "dahua";
               const isSshOnly = platform === "routeros";
+              const isCameraPlatform = platform === "isapi" || platform === "dahua";
               const nextDeviceType: DeviceFormValues["device_type"] =
                 platform === "fmc" || platform === "fortimanager" || platform === "fortianalyzer"
                   ? "management"
@@ -145,6 +149,8 @@ export default function DeviceForm({
                         ? "server"
                         : platform === "msa"
                           ? "storage"
+                        : isCameraPlatform
+                          ? "camera"
                         : platform === "routeros"
                           ? "router"
                         : platform === "nxos"
@@ -155,6 +161,7 @@ export default function DeviceForm({
               setForm({
                 ...form,
                 platform,
+                role: isCameraPlatform ? "camera" : form.role,
                 device_type: nextDeviceType,
                 transport: isHttps
                   ? "https"
@@ -187,6 +194,8 @@ export default function DeviceForm({
             <option value="fmc">Cisco FMC (Firepower Management Center, REST)</option>
             <option value="ilo">HPE ProLiant (iLO Redfish)</option>
             <option value="msa">HPE MSA (XML API)</option>
+            <option value="isapi">Hikvision Camera (ISAPI HTTPS)</option>
+            <option value="dahua">Dahua Camera (CGI HTTPS)</option>
             <option value="routeros">MikroTik RouterOS (SSH)</option>
             <option value="fake">Fake (development)</option>
           </select>
@@ -207,7 +216,7 @@ export default function DeviceForm({
           </label>
         )}
         <label className="field">
-          {form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer" || form.platform === "ilo" || form.platform === "msa" ? "HTTPS port" : form.transport === "netconf" ? "NETCONF port" : form.transport === "restconf" ? "RESTCONF port" : "SSH port"}
+          {form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer" || form.platform === "ilo" || form.platform === "msa" || form.platform === "isapi" || form.platform === "dahua" ? "HTTPS port" : form.transport === "netconf" ? "NETCONF port" : form.transport === "restconf" ? "RESTCONF port" : "SSH port"}
           <input
             className="input"
             type="number"
@@ -223,8 +232,8 @@ export default function DeviceForm({
           Transport
           <select
             className="select"
-            value={form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer" || form.platform === "ilo" || form.platform === "msa" ? "https" : form.platform === "routeros" ? "ssh" : form.transport}
-            disabled={form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer" || form.platform === "ilo" || form.platform === "msa" || form.platform === "routeros"}
+            value={form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer" || form.platform === "ilo" || form.platform === "msa" || form.platform === "isapi" || form.platform === "dahua" ? "https" : form.platform === "routeros" ? "ssh" : form.transport}
+            disabled={form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer" || form.platform === "ilo" || form.platform === "msa" || form.platform === "isapi" || form.platform === "dahua" || form.platform === "routeros"}
             onChange={(e) => {
               const transport = e.target.value as "ssh" | "https" | "netconf" | "restconf";
               setForm({
@@ -246,6 +255,8 @@ export default function DeviceForm({
             {form.platform === "ftd" && <option value="https">HTTPS (FMC REST)</option>}
             {form.platform === "ilo" && <option value="https">HTTPS (Redfish)</option>}
             {form.platform === "msa" && <option value="https">HTTPS (XML API)</option>}
+            {form.platform === "isapi" && <option value="https">HTTPS (ISAPI)</option>}
+            {form.platform === "dahua" && <option value="https">HTTPS (CGI API)</option>}
           </select>
         </label>
         <label className="field">

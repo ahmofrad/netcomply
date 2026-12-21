@@ -1025,6 +1025,28 @@ connection and never a real router. NetBox router import tests cover the
 `mikrotik`/`routeros`/`router`/edge/ssh 22, and other router vendors and rows
 without a management IP reported as `unsupported`.
 
+### 30g. Hikvision ISAPI and Dahua CGI camera driver contracts
+
+`backend/tests/unit/test_camera_drivers.py` uses `httpx.MockTransport` with a
+Digest challenge and sanitized Hikvision XML and Dahua key=value responses. It
+covers facts, health, configured streams, storage (including a camera with no
+storage), optional endpoint fallback, duplicate-free stream parsing, capacity
+conversion, read-only GET-only endpoint checks, permission 403, unsupported
+404, timeout, TLS failure, malformed/oversized parsing failures, and that a
+bad 401 stops after one Digest attempt (no lockout loop).
+`backend/tests/unit/test_netbox_import.py` covers Hikvision DS-2CD and Dahua
+camera mapping, non-DS-2CD Hikvision and other camera vendors as unsupported,
+role evidence required, chat wording, and the `camera` device kind.
+`backend/tests/integration/test_camera_ops.py` covers device creation
+(`hikvision`/`isapi`/`camera` and `dahua`/`dahua`/`camera`, HTTPS 443), all
+four read capabilities through OBSERVE tasks, audit events, no write or
+video/snapshot requests, rejection of camera write capabilities, and
+viewer/operator permission checks, using the mock transport and never a real
+camera. NetBox camera import integration tests cover the `camera` role
+preview/confirm flow, both supported vendors, non-DS-2CD Hikvision, other
+camera vendors, and rows without a management IP as `unsupported`, and
+migration `0027_device_role_camera` allowing the `camera` role.
+
 ---
 
 # 31. Load Safety

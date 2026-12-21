@@ -493,3 +493,70 @@ async def test_scoped_observation_persists_normalized_evidence(monkeypatch):
     assert states[CollectionStage.INTERFACES].status == "SUCCESS"
     collector._record_state.assert_awaited_once()
     driver.close.assert_awaited_once()
+
+
+async def test_camera_collection_skips_interface_list_and_is_not_partial(monkeypatch):
+    from app.core.enums import CollectionStage
+    from app.devices.base.models import DeviceFacts
+
+    device = SimpleNamespace(
+        id=uuid4(),
+        platform="isapi",
+        device_type="camera",
+        role="camera",
+        model=None,
+        serial_number=None,
+        os_version=None,
+        connectivity_status="UNKNOWN",
+        last_seen_at=None,
+        facts_updated_at=None,
+    )
+    states = {
+        stage: SimpleNamespace(
+            stage=stage,
+            status="RUNNING",
+            latest_run_id=None,
+            last_attempted_at=None,
+            last_succeeded_at=None,
+            error_code=None,
+            error_message=None,
+        )
+        for stage in CollectionStage
+    }
+    collector = StateCollector(SimpleNamespace(commit=AsyncMock()))
+    collector._start_stage = AsyncMock(side_effect=lambda device, run, stage: states[stage])
+    collector._record_state = AsyncMock()
+    driver = SimpleNamespace(
+        supported_capabilities=lambda: {
+            "device.get_facts",
+            "camera.get_health",
+            "camera.list_streams",
+            "camera.list_storage",
+        },
+        get_facts=AsyncMock(
+            return_value=DeviceFacts(
+                hostname="CAM-TEST",
+                vendor="hikvision",
+                platform="isapi",
+                model="DS-2CD2143G2-I",
+            )
+        ),
+        list_interfaces=AsyncMock(side_effect=AssertionError("camera has no interface.list")),
+        close=AsyncMock(),
+    )
+    monkeypatch.setattr(
+        "app.inventory.collector.open_device_driver", AsyncMock(return_value=(driver, None))
+    )
+    monkeypatch.setattr("app.inventory.collector.DeviceLockService.acquire_collection", AsyncMock())
+    monkeypatch.setattr("app.inventory.collector.DeviceLockService.release_collection", AsyncMock())
+    monkeypatch.setattr("app.inventory.collector.DeviceLockService.renew_collection", AsyncMock())
+
+    partial = await collector._collect_device(device, SimpleNamespace(id=uuid4()))
+
+    assert partial is False
+    assert device.model == "DS-2CD2143G2-I"
+    assert states[CollectionStage.FACTS].status == "SUCCESS"
+    assert states[CollectionStage.INTERFACES].status == "SUCCESS"
+    driver.list_interfaces.assert_not_awaited()
+    collector._record_state.assert_not_awaited()
+    driver.close.assert_awaited_once()

@@ -889,6 +889,113 @@ async def test_storage_kind_preview_reads_storage_role_and_imports_hpe_msa(
     assert device["credential_profile_id"] is None
 
 
+async def test_camera_kind_preview_reads_camera_role_and_imports_hikvision_and_dahua(
+    client, monkeypatch
+):
+    rows = [
+        {
+            "id": 401,
+            "name": "NB-CAM-HIK-01",
+            "primary_ip4": {"address": "10.250.12.20/24"},
+            "device_type": {
+                "model": "DS-2CD2143G2-I",
+                "manufacturer": {"name": "Hikvision"},
+            },
+            "platform": None,
+            "role": {"slug": "camera", "name": "Camera"},
+            "site": {"name": "NetBox Lab"},
+        },
+        {
+            "id": 402,
+            "name": "NB-CAM-DH-01",
+            "primary_ip4": {"address": "10.250.12.21/24"},
+            "device_type": {
+                "model": "IPC-HFW2431S-S-S2",
+                "manufacturer": {"name": "Dahua"},
+            },
+            "platform": None,
+            "role": {"slug": "camera", "name": "Camera"},
+            "site": {"name": "NetBox Lab"},
+        },
+        {
+            "id": 403,
+            "name": "NB-NVR-HIK-01",
+            "primary_ip4": {"address": "10.250.12.22/24"},
+            "device_type": {
+                "model": "DS-7608NI-K2",
+                "manufacturer": {"name": "Hikvision"},
+            },
+            "platform": None,
+            "role": {"slug": "camera", "name": "Camera"},
+            "site": {"name": "NetBox Lab"},
+        },
+        {
+            "id": 404,
+            "name": "NB-CAM-AXIS-01",
+            "primary_ip4": {"address": "10.250.12.23/24"},
+            "device_type": {"model": "P3265-LVE", "manufacturer": {"name": "Axis"}},
+            "platform": None,
+            "role": {"slug": "camera", "name": "Camera"},
+            "site": {"name": "NetBox Lab"},
+        },
+        {
+            "id": 405,
+            "name": "NB-CAM-NOIP-01",
+            "primary_ip4": None,
+            "device_type": {
+                "model": "DS-2CD2143G2-I",
+                "manufacturer": {"name": "Hikvision"},
+            },
+            "platform": None,
+            "role": {"slug": "camera", "name": "Camera"},
+            "site": {"name": "NetBox Lab"},
+        },
+    ]
+    calls = await _netbox(client, monkeypatch, rows)
+    queued = await client.post(
+        "/api/v1/devices/netbox-import/preview", json={"device_kind": "camera"}
+    )
+    assert queued.status_code == 202, queued.text
+    task = await _wait(client, queued.json()["id"])
+    assert task["status"] == "SUCCESS", (task.get("error_code"), task.get("error_message"))
+    preview = (await client.get(f"/api/v1/tasks/{task['id']}/results")).json()["items"][0][
+        "data"
+    ]
+    assert calls[0] == ("netbox_device_by_role", {"role": "camera"})
+    assert ("netbox_device_full", {"identifier": "NB-CAM-NOIP-01"}) in calls
+    assert preview["device_kind"] == "camera"
+    assert preview["new_count"] == 2
+    assert preview["unsupported_count"] == 3
+    candidates = {item["hostname"]: item for item in preview["candidates"]}
+    assert candidates["NB-CAM-HIK-01"]["vendor"] == "hikvision"
+    assert candidates["NB-CAM-HIK-01"]["platform"] == "isapi"
+    assert candidates["NB-CAM-HIK-01"]["device_type"] == "camera"
+    assert candidates["NB-CAM-HIK-01"]["role"] == "camera"
+    assert candidates["NB-CAM-DH-01"]["vendor"] == "dahua"
+    assert candidates["NB-CAM-DH-01"]["platform"] == "dahua"
+    assert candidates["NB-NVR-HIK-01"]["status"] == "unsupported"
+    assert candidates["NB-CAM-AXIS-01"]["status"] == "unsupported"
+    assert candidates["NB-CAM-NOIP-01"]["status"] == "unsupported"
+
+    confirmed = await client.post(
+        "/api/v1/devices/netbox-import/confirm", json={"preview_id": preview["preview_id"]}
+    )
+    confirm_task = await _wait(client, confirmed.json()["id"])
+    assert confirm_task["status"] == "SUCCESS", confirm_task
+    hik = (await client.get("/api/v1/devices?search=NB-CAM-HIK-01")).json()["items"][0]
+    assert hik["vendor"] == "hikvision"
+    assert hik["platform"] == "isapi"
+    assert hik["device_type"] == "camera"
+    assert hik["role"] == "camera"
+    assert hik["transport"] == {"type": "https", "port": 443}
+    assert hik["credential_profile_id"] is None
+    dahua = (await client.get("/api/v1/devices?search=NB-CAM-DH-01")).json()["items"][0]
+    assert dahua["vendor"] == "dahua"
+    assert dahua["platform"] == "dahua"
+    assert dahua["device_type"] == "camera"
+    assert dahua["role"] == "camera"
+
+
 async def test_netbox_server_with_import_history_requires_disable_not_delete(client):
     async with get_sessionmaker()() as session:
         server_id = (

@@ -43,6 +43,7 @@ class DeviceRole(StrEnum):
     LOAD_BALANCER = "load_balancer"
     STORAGE = "storage"
     SERVER = "server"
+    CAMERA = "camera"
     OUT_OF_BAND = "out_of_band"
 
 

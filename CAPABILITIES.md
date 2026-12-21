@@ -765,6 +765,33 @@ No `storage.*` write capability is registered.
 | `interface.shutdown`, `interface.no_shutdown` | write | MEDIUM | `routeros` (also other platforms) |
 | `interface.set_description` | write | LOW | `routeros` (also other platforms) |
 
+**Hikvision and Dahua camera expansion (item 5, read-only):**
+
+- Hikvision (`vendor=hikvision`, `platform=isapi`, `device_type=camera`,
+  `role=camera`, `transport=https` 443) and Dahua (`vendor=dahua`,
+  `platform=dahua`, `device_type=camera`, `role=camera`, `transport=https` 443):
+  read `device.get_facts`, `camera.get_health`, `camera.list_streams`, and
+  `camera.list_storage`. All are OBSERVE/read/LOW with no approval. The
+  drivers use HTTP Digest over HTTPS, TLS certificate TOFU pinning, bounded
+  XML or key=value parsers, and GET-only metadata calls. They never fetch
+  video, audio, snapshots, or recordings and never retry a failed 401.
+- No camera write capability is registered. Privacy masks, lens/PTZ,
+  recording, stream disable, reboot, firmware, and user changes need a
+  separate PRD decision and safety design. Cameras do not support
+  `interface.list`, config backup/diff/save, or `cli.show`.
+- Permissions `camera.get_health`, `camera.list_streams`, and
+  `camera.list_storage` are added to `ALL_PERMISSIONS` and the
+  viewer/operator/engineer/approver read roles with no write permission.
+
+**Camera capabilities support matrix (platforms `isapi`, `dahua`):**
+
+| Capability | Access | Risk | Platforms |
+|---|---|---|---|
+| `device.get_facts` | read | LOW | `isapi`, `dahua` (also other platforms) |
+| `camera.get_health` | read | LOW | `isapi`, `dahua` |
+| `camera.list_streams` | read | LOW | `isapi`, `dahua` |
+| `camera.list_storage` | read | LOW | `isapi`, `dahua` |
+
 ## 7a. External MCP invocation (implemented)
 
 `external.mcp.invoke` is the fixed internal capability for one governed
@@ -816,17 +843,17 @@ generic MCP write capabilities and are not generally executable by the AI: the
 AI cannot select them as actions, supply rows, choose a server, or pick tools.
 The backend enters this workflow only from the explicit chat commands
 **Import devices from NetBox** (switches by default), **Import switches from
-NetBox**, **Import firewalls from NetBox**, **Import routers from NetBox**, and
-**Confirm NetBox import**, or
-from the switches/firewalls/servers/storage/routers selector on the Devices page, or from the two
-dedicated API endpoints (API.md §9.2c). Both are OBSERVE/read, LOW risk, no
+NetBox**, **Import firewalls from NetBox**, **Import routers from NetBox**,
+**Import cameras from NetBox**, and **Confirm NetBox import**, or
+from the switches/firewalls/servers/storage/routers/cameras selector on the
+Devices page, or from the two dedicated API endpoints (API.md §9.2c). Both are OBSERVE/read, LOW risk, no
 approval, no device driver, and an empty supported-platform set.
 
 | Field | `netbox.inventory_import` | `netbox.inventory_import_confirm` |
 |---|---|---|
 | Version | `1.0` | `1.0` |
 | Permission | `device.create` (plus `mcp.invoke` to queue; execution also requires `mcp.use`) | Same |
-| Input | `device_kind` — `switch` (default), `firewall`, `ftd`, `server`, `storage`, or `router`; unknown fields are rejected | `preview_id` (UUID) only; unknown fields rejected |
+| Input | `device_kind` — `switch` (default), `firewall`, `ftd`, `server`, `storage`, `router`, or `camera`; unknown fields are rejected | `preview_id` (UUID) only; unknown fields rejected |
 | Effect | Reads NetBox and creates an owner-bound preview; changes no inventory | Creates only the preview's `new` rows; never updates existing rows |
 | Target | One non-device target, `target_type: "netbox_inventory_import"` | Same, carrying `preview_id` |
 
@@ -840,17 +867,19 @@ tool's own schema. A missing required tool, unsupported argument schema, failed
 call, or unrecognized result shape fails the preview without adding devices.
 
 **Candidate rules.** A record is a candidate only on affirmative role evidence
-for the chosen device kind (switch, firewall, server, storage, or router: the
-role slug/name contains the kind, or is `access`, `distribution`, or `core` for
-switches); a hostname is never used to infer a device type.
+for the chosen device kind (switch, firewall, server, storage, router, or
+camera: the role slug/name contains the kind, or is `access`, `distribution`,
+or `core` for switches); a hostname is never used to infer a device type.
 The primary management IP is required and any CIDR prefix is stripped.
 Vendor/platform mapping is an allow-list: Cisco IOS/IOS-XE, Cisco Secure
 Firewall Threat Defense (Cisco FTD via FMC REST), Fortinet FortiOS, HPE
-ProLiant iLO servers, HPE MSA 2040/2050/2060 storage arrays, and MikroTik
-RouterOS/CCR routers only; anything else (including other router vendors,
-MikroTik models that are not RouterOS/CCR, other MSA generations, and
-D2700/D3610 expansion enclosures) is `unsupported`, never guessed. NetBox role
-`router` maps to the existing `edge` role for MikroTik routers. Within one NetBox result
+ProLiant iLO servers, HPE MSA 2040/2050/2060 storage arrays, MikroTik
+RouterOS/CCR routers, Hikvision DS-2CD cameras, and Dahua cameras only;
+anything else (including other router vendors, MikroTik models that are not
+RouterOS/CCR, other MSA generations, D2700/D3610 expansion enclosures, other
+camera vendors, and non-DS-2CD Hikvision models) is `unsupported`, never
+guessed. NetBox role `router` maps to the existing `edge` role for MikroTik
+routers; role `camera` maps directly to `camera`. Within one NetBox result
 only the first record for a hostname or management IP can be `new`; a later
 record repeating either is classified `conflict`, so a duplicated NetBox entry
 never yields two devices. Each candidate is classified as exactly one of:

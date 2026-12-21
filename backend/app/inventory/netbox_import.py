@@ -38,7 +38,9 @@ class NetboxImportParams(BaseModel):
     """Only a device-kind filter is accepted from interpreted intent."""
 
     model_config = ConfigDict(extra="forbid")
-    device_kind: Literal["switch", "firewall", "ftd", "server", "storage", "router"] = "switch"
+    device_kind: Literal[
+        "switch", "firewall", "ftd", "server", "storage", "router", "camera"
+    ] = "switch"
 
 
 class NetboxImportConfirmParams(BaseModel):
@@ -54,7 +56,7 @@ NETBOX_IMPORT_CAPABILITY_DEFINITION = Capability(
     description=(
         "Preview importing devices from the registered NetBox MCP server. "
         "Use for requests to list, synchronize, or add NetBox devices, firewalls, servers, "
-        "storage arrays, and MikroTik routers to local inventory. "
+        "storage arrays, MikroTik routers, and Hikvision and Dahua cameras to local inventory. "
         "This reads NetBox only; it never connects to network devices. New devices have no "
         "credential profile until an administrator assigns one."
     ),
@@ -181,6 +183,15 @@ def _router_record(row: dict[str, Any]) -> bool:
     return "router" in role
 
 
+def _camera_record(row: dict[str, Any]) -> bool:
+    """Require affirmative camera evidence; never infer it from a hostname."""
+    kind = (_text(_pick(row, "device_kind", "kind")) or "").lower()
+    if kind == "camera":
+        return True
+    role = (_text(_pick(row, "role", "device_role")) or "").lower().replace("-", "_")
+    return "camera" in role
+
+
 def _server_record(row: dict[str, Any]) -> bool:
     """Require affirmative server evidence; never infer it from a hostname."""
     kind = (_text(_pick(row, "device_kind", "kind")) or "").lower()
@@ -258,11 +269,38 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
         or "proliant" in search
         or platform == "ilo"
     )
-    vendor: Literal["cisco", "fortinet", "hpe", "mikrotik", "fake"]
+    vendor: Literal[
+        "cisco", "fortinet", "hpe", "mikrotik", "hikvision", "dahua", "fake"
+    ]
     is_mikrotik = "mikrotik" in manufacturer or "routeros" in search or re.search(
         r"\bccr\d", search
     ) is not None
-    if is_mikrotik:
+    is_camera = _camera_record(row)
+    is_hikvision = (
+        "hikvision" in manufacturer
+        or platform == "isapi"
+        or re.search(r"\bds-2cd[a-z0-9-]*", search) is not None
+    )
+    is_dahua = "dahua" in manufacturer or platform == "dahua"
+    if is_hikvision or is_dahua:
+        if not is_camera:
+            raise ValueError(
+                "Only role camera devices are supported for Hikvision and Dahua cameras."
+            )
+        if is_hikvision:
+            if "hikvision" not in manufacturer or re.search(
+                r"\bds-2cd[a-z0-9-]*", (model or "").lower()
+            ) is None:
+                raise ValueError(
+                    "Only Hikvision DS-2CD cameras are supported; other Hikvision models "
+                    "stay unsupported."
+                )
+            vendor, normalized_platform = "hikvision", "isapi"
+        else:
+            if "dahua" not in manufacturer:
+                raise ValueError("Only Dahua cameras are supported for the Dahua platform.")
+            vendor, normalized_platform = "dahua", "dahua"
+    elif is_mikrotik:
         if "mikrotik" not in manufacturer or not (
             platform == "routeros"
             or re.search(r"\bccr\d|\brouteros\b|\brouterboard\b", search) is not None
@@ -315,7 +353,8 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
         if is_firewall:
             raise ValueError(
                 "Only supported Cisco IOS/IOS-XE, NX-OS, ASA, FTD, FortiOS, FortiWeb, "
-                "HPE iLO, HPE MSA, and MikroTik RouterOS devices can be imported."
+                "HPE iLO, HPE MSA, MikroTik RouterOS, and Hikvision and Dahua cameras "
+                "can be imported."
             )
         vendor = "cisco"
         normalized_platform = (
@@ -324,12 +363,15 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
     else:
         raise ValueError(
             "Only supported Cisco IOS/IOS-XE, NX-OS, ASA, FTD, FortiOS, FortiWeb, "
-            "HPE iLO, HPE MSA, and MikroTik RouterOS devices can be imported."
+            "HPE iLO, HPE MSA, MikroTik RouterOS, and Hikvision and Dahua cameras "
+            "can be imported."
         )
     device_type_out: Literal[
-        "switch", "firewall", "router", "waf", "management", "server", "storage"
+        "switch", "firewall", "router", "waf", "management", "server", "storage", "camera"
     ] = (
-        "router"
+        "camera"
+        if normalized_platform in {"isapi", "dahua"}
+        else "router"
         if normalized_platform == "routeros"
         else (
             "server"
@@ -373,6 +415,7 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
         "load_balancer",
         "server",
         "storage",
+        "camera",
         "out_of_band",
     }:
         role = None
@@ -397,6 +440,8 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
             "fmc",
             "ilo",
             "msa",
+            "isapi",
+            "dahua",
         }
         else TransportSpec(type="ssh", port=22),
         credential_profile_id=None,
@@ -419,6 +464,7 @@ def normalize_candidates(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             or _router_record(row)
             or _server_record(row)
             or _storage_record(row)
+            or _camera_record(row)
             or _management_record(row)
         ) and _text(_pick(row, "name", "hostname")):
             selected.append(row)
@@ -506,7 +552,9 @@ async def preview_inventory(
     session: AsyncSession,
     actor,
     *,
-    device_kind: Literal["switch", "firewall", "ftd", "server", "storage", "router"] = "switch",
+    device_kind: Literal[
+        "switch", "firewall", "ftd", "server", "storage", "router", "camera"
+    ] = "switch",
 ) -> dict[str, Any]:
     """Fetch reviewed NetBox reads, classify every candidate, but change no inventory."""
     actor.require("mcp.invoke")
@@ -558,6 +606,8 @@ async def preview_inventory(
         candidates = [row for row in candidates if _storage_record(row)]
     elif device_kind == "router":
         candidates = [row for row in candidates if _router_record(row)]
+    elif device_kind == "camera":
+        candidates = [row for row in candidates if _camera_record(row)]
     if device_kind in ("firewall", "ftd"):
         fmc_rows = await _resolve_fmc_candidates(
             session, actor, server, descriptors, _ftd_fmc_ips(candidates)
