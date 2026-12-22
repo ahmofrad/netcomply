@@ -641,6 +641,16 @@ export interface CameraLinksResponse {
   drift_channels?: { nvr: CameraDeviceRef; channel: Record<string, unknown>; observed_at: string }[];
 }
 
+export interface CameraCooldown {
+  host: string;
+  blocked_until: string;
+  active: boolean;
+  remaining_seconds: number;
+  failure_count: number;
+  last_failure_at: string;
+  last_device_id: string | null;
+}
+
 export interface CameraThresholds {
   scope: string;
   scope_key: string;
@@ -834,9 +844,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   listCameraCooldowns: () =>
-    request<{ items: { host: string; active: boolean; remaining_seconds: number; failure_count: number }[] }>(
-      "/api/v1/cameras/cooldowns"
-    ),
+    request<{ items: CameraCooldown[] }>("/api/v1/cameras/cooldowns"),
   clearCameraCooldown: (host: string) =>
     request<void>(`/api/v1/cameras/cooldowns/${encodeURIComponent(host)}`, {
       method: "DELETE",

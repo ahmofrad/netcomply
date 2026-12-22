@@ -7,6 +7,7 @@ import LoadingSkeleton from "@/components/LoadingSkeleton";
 import PageHeader from "@/components/PageHeader";
 import {
   api,
+  type CameraCooldown,
   type CameraHealthItem,
   type CameraHealthResponse,
   type CameraLinksResponse,
@@ -38,6 +39,17 @@ function fmtBytes(value: unknown): string {
   return `${value} B`;
 }
 
+function fmtTimestamp(value: string | null): string {
+  if (!value) return "—";
+  return value.slice(0, 19).replace("T", " ");
+}
+
+function fmtRemaining(seconds: number): string {
+  if (seconds <= 0) return "—";
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}m ${seconds % 60}s`;
+}
+
 function csvEscape(value: unknown): string {
   const text = value === null || value === undefined ? "" : String(value);
   return `"${text.replaceAll('"', '""')}"`;
@@ -47,6 +59,8 @@ export default function CamerasPage() {
   const [health, setHealth] = useState<CameraHealthResponse | null>(null);
   const [links, setLinks] = useState<CameraLinksResponse | null>(null);
   const [unread, setUnread] = useState<CameraUnreadReport | null>(null);
+  const [cooldowns, setCooldowns] = useState<CameraCooldown[] | null>(null);
+  const [clearingCooldown, setClearingCooldown] = useState<string | null>(null);
   const [sites, setSites] = useState<Site[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -75,14 +89,16 @@ export default function CamerasPage() {
       if (site) params.site = site;
       if (search.trim()) params.search = search.trim();
       if (unreadOnly) params.unread_only = "true";
-      const [res, linkRes, unreadRes] = await Promise.all([
+      const [res, linkRes, unreadRes, cooldownRes] = await Promise.all([
         api.listCameraHealth(params),
         api.listCameraLinks().catch(() => null),
         api.getCameraUnreadReport().catch(() => null),
+        api.listCameraCooldowns().catch(() => null),
       ]);
       setHealth(res);
       if (linkRes) setLinks(linkRes);
       if (unreadRes) setUnread(unreadRes);
+      if (cooldownRes) setCooldowns(cooldownRes.items);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load camera health");
     } finally {
@@ -148,6 +164,21 @@ export default function CamerasPage() {
       await refreshHealth();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to update camera link");
+    }
+  }
+
+  async function clearCooldown(host: string) {
+    setClearingCooldown(host);
+    setError(null);
+    setNotice(null);
+    try {
+      await api.clearCameraCooldown(host);
+      setNotice(`Cooldown cleared for ${host}.`);
+      await refreshHealth();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to clear camera cooldown");
+    } finally {
+      setClearingCooldown(null);
     }
   }
 
@@ -431,9 +462,9 @@ export default function CamerasPage() {
                     </td>
                     <td className="small">
                       {item.unread.length > 0 && (
-                        <div className="mb-2">
+                        <div className="flex wrap mb-2" style={{ gap: 6 }}>
                           {item.unread.map((field) => (
-                            <span key={field} className="badge mr-1">
+                            <span key={field} className="badge">
                               unread: {field}
                             </span>
                           ))}
@@ -576,6 +607,62 @@ export default function CamerasPage() {
                   {row.missing_capabilities.join(", ")}
                 </div>
               ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {cooldowns !== null && (
+        <section className="card panel mt-6" aria-label="Camera login cooldowns">
+          <h2 className="card-title">Camera login cooldowns</h2>
+          <p className="small muted">
+            Shared login cooldowns from failed camera or NVR authentication. Active entries
+            block new requests until the time shown.
+          </p>
+          {cooldowns.length === 0 ? (
+            <p className="small muted mt-3">No camera login cooldowns.</p>
+          ) : (
+            <div className="table-wrap mt-3">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Host</th>
+                    <th>State</th>
+                    <th>Blocked until</th>
+                    <th>Remaining</th>
+                    <th>Failures</th>
+                    <th>Last failure</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {cooldowns.map((row) => (
+                    <tr key={row.host}>
+                      <td className="mono">{row.host}</td>
+                      <td>
+                        <span className={row.active ? "status amber" : "status grey"}>
+                          {row.active ? "active" : "expired"}
+                        </span>
+                      </td>
+                      <td className="small">{fmtTimestamp(row.blocked_until)}</td>
+                      <td className="small">
+                        {row.active ? fmtRemaining(row.remaining_seconds) : "—"}
+                      </td>
+                      <td>{row.failure_count}</td>
+                      <td className="small">{fmtTimestamp(row.last_failure_at)}</td>
+                      <td className="nowrap">
+                        <button
+                          className="btn btn-danger btn-compact"
+                          onClick={() => void clearCooldown(row.host)}
+                          disabled={!canUpdate || clearingCooldown === row.host}
+                        >
+                          {clearingCooldown === row.host ? "Clearing…" : "Clear"}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </section>
