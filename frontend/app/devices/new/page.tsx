@@ -32,13 +32,15 @@ export default function AddDevicePage() {
       const isMikroTik = values.platform === "routeros";
       const isHikvision = values.platform === "isapi";
       const isDahua = values.platform === "dahua";
-      const isCamera = isHikvision || isDahua;
+      const isNvr = values.platform === "nvr";
+      const isOnvif = values.platform === "onvif";
+      const isCamera = isHikvision || isDahua || isOnvif;
       const device = await api.createDevice({
         hostname: values.hostname,
         management_ip: values.management_ip,
-        vendor: values.platform === "fake" ? "fake" : isMikroTik ? "mikrotik" : isHikvision ? "hikvision" : isDahua ? "dahua" : isServer || isStorage ? "hpe" : isFortinet ? "fortinet" : "cisco",
+        vendor: values.platform === "fake" ? "fake" : isMikroTik ? "mikrotik" : isHikvision ? "hikvision" : isDahua ? "dahua" : isOnvif ? "generic" : isNvr ? values.nvr_vendor : isServer || isStorage ? "hpe" : isFortinet ? "fortinet" : "cisco",
         platform: values.platform,
-        device_type: isCamera ? "camera" : isMikroTik ? "router" : isServer
+        device_type: isCamera ? "camera" : isNvr ? "nvr" : isMikroTik ? "router" : isServer
           ? "server"
           : isStorage
             ? "storage"
@@ -76,7 +78,7 @@ export default function AddDevicePage() {
       <div className="topbar mt-4">
         <div className="title">
           <h1>Add Device</h1>
-          <p>Register a Cisco IOS / IOS-XE switch, a Cisco Secure Firewall (FTD), a FortiGate firewall, an HPE ProLiant server, an HPE MSA storage array, a MikroTik RouterOS router, or a Hikvision or Dahua camera for management.</p>
+          <p>Register a Cisco IOS / IOS-XE switch, a Cisco Secure Firewall (FTD), a FortiGate firewall, an HPE ProLiant server, an HPE MSA storage array, a MikroTik RouterOS router, a Hikvision or Dahua camera or NVR, or an optional read-only ONVIF camera for management.</p>
         </div>
       </div>
       <div className="card panel wide">

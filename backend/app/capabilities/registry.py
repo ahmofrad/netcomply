@@ -575,6 +575,8 @@ register(
                 "msa",
                 "isapi",
                 "dahua",
+                "nvr",
+                "onvif",
             }
         ),
     )
@@ -1788,6 +1790,11 @@ _CAMERA_READ_SPECS: list[tuple[str, str]] = [
         "camera.list_storage",
         "Camera storage devices (SD card, HDD, NAS) with status, capacity, and health.",
     ),
+    (
+        "camera.get_checks",
+        "Stored camera/NVR health checks: storage, streams, time sync, certificate "
+        "expiry, unread data, and NVR impact from the latest collection.",
+    ),
 ]
 
 for _name, _desc in _CAMERA_READ_SPECS:
@@ -1802,7 +1809,36 @@ for _name, _desc in _CAMERA_READ_SPECS:
             permission=_name,
             parameters_model=NoParams,
             approval_required=False,
-            supported_platforms=frozenset({"isapi", "dahua"}),
+                    supported_platforms=frozenset({"isapi", "dahua", "nvr", "onvif"}),
+    )
+)
+
+for _name, _desc, _platforms in (
+    (
+        "camera.get_recording",
+        "Optional camera/NVR recording state: active tracks and last recorded time. "
+        "Read-only metadata; no video or tracks are fetched.",
+        frozenset({"isapi", "dahua", "nvr"}),
+    ),
+    (
+        "camera.list_channels",
+        "NVR input channels with source IP/MAC metadata for camera link discovery. "
+        "Read-only metadata; no live video is fetched.",
+        frozenset({"nvr"}),
+    ),
+):
+    register(
+        Capability(
+            name=_name,
+            version="1.0",
+            description=_desc,
+            operation_type="observe",
+            access="read",
+            risk=RiskLevel.LOW,
+            permission=_name,
+            parameters_model=NoParams,
+            approval_required=False,
+            supported_platforms=_platforms,
         )
     )
 

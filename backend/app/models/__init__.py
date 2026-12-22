@@ -2,6 +2,12 @@
 
 from app.models.audit import AuditEvent
 from app.models.base import Base
+from app.models.cameras import (
+    CameraHostCooldown,
+    CameraLink,
+    CameraObservation,
+    CameraThreshold,
+)
 from app.models.capabilities import CapabilityMetadataOverride
 from app.models.chat import ChatMessage, ChatSession, TaskResult
 from app.models.collection_coordination import CollectionLease
@@ -38,6 +44,10 @@ __all__ = [
     "ApprovalDelegation",
     "AuditEvent",
     "Base",
+    "CameraHostCooldown",
+    "CameraLink",
+    "CameraObservation",
+    "CameraThreshold",
     "CapabilityMetadataOverride",
     "ChangeItem",
     "ChangePlan",

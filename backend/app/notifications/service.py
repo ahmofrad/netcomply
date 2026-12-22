@@ -106,6 +106,89 @@ async def _enqueue_external(
         )
 
 
+async def alert_recipient_ids(
+    session: AsyncSession, permission: str = "device.read"
+) -> list[uuid.UUID]:
+    result = await session.execute(
+        select(User.id)
+        .join(UserRole, UserRole.user_id == User.id)
+        .join(RolePermission, RolePermission.role_id == UserRole.role_id)
+        .join(Permission, Permission.id == RolePermission.permission_id)
+        .where(Permission.name == permission, User.enabled.is_(True))
+        .distinct()
+    )
+    return list(result.scalars().all())
+
+
+async def notify_alert(
+    session: AsyncSession,
+    *,
+    kind: str,
+    title: str,
+    body: str | None,
+    permission: str = "device.read",
+    task_id: uuid.UUID | None = None,
+) -> int:
+    """Create in-app alerts and queue external delivery for a device event."""
+    recipients = await alert_recipient_ids(session, permission)
+    title = title[:256]
+    body = body[:500] if body else body
+    if recipients:
+        for user_id in recipients:
+            session.add(
+                Notification(
+                    user_id=user_id, kind=kind, title=title, body=body, task_id=task_id
+                )
+            )
+    else:
+        session.add(
+            Notification(user_id=None, kind=kind, title=title, body=body, task_id=task_id)
+        )
+    await session.flush()
+    await _enqueue_external(
+        session,
+        recipients=recipients,
+        kind=kind,
+        title=title,
+        body=body,
+        task_id=task_id,
+    )
+    return len(recipients) or 1
+
+
+async def notify_camera_checks(
+    session: AsyncSession,
+    *,
+    device_id: uuid.UUID,
+    hostname: str,
+    previous: dict[str, str] | None,
+    checks: list[dict],
+) -> int:
+    """Notify only when a camera check is new or becomes worse."""
+    rank = {"ok": 0, "unknown": 1, "warning": 2, "critical": 3}
+    changed: list[dict] = []
+    for check in checks:
+        status = str(check.get("status") or "")
+        if status not in {"warning", "critical"}:
+            continue
+        before = (previous or {}).get(str(check.get("id")))
+        if before is None or rank.get(status, 0) > rank.get(before, 0):
+            changed.append(check)
+    if not changed:
+        return 0
+    worst = "critical" if any(c.get("status") == "critical" for c in changed) else "warning"
+    lines = [
+        f"{c.get('label') or c.get('id')}: {c.get('status')} - {c.get('message')}"
+        for c in changed
+    ]
+    return await notify_alert(
+        session,
+        kind="camera_check",
+        title=f"Camera alert ({worst}): {hostname}",
+        body=f"Device {device_id}: " + "; ".join(lines),
+    )
+
+
 async def notify_expiring_soon(session: AsyncSession) -> int:
     """Create warnings for plans that expire within five minutes.
 

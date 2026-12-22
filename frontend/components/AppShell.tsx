@@ -14,6 +14,7 @@ import { RUNNING_STATUSES } from "@/lib/status";
 const NAV = [
   { href: "/chat", label: "Chat", icon: "chat" },
   { href: "/devices", label: "Devices", icon: "devices" },
+  { href: "/cameras", label: "Cameras", icon: "camera" },
   { href: "/topology", label: "Topology", icon: "topology" },
   { href: "/tasks", label: "Tasks", icon: "tasks", badge: "running" as const },
   { href: "/approvals", label: "Approvals", icon: "approvals", badge: "approvals" as const },

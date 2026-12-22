@@ -21,7 +21,9 @@ class CollectionService:
         self.session = session
         self.runner = runner
 
-    async def request_run(self, *, trigger: str, actor: CurrentUser) -> CollectionRun:
+    async def request_run(
+        self, *, trigger: str, actor: CurrentUser, filters: dict | None = None
+    ) -> CollectionRun:
         actor.require("device.test")
         active = await self._active_lease()
         if active is not None:
@@ -33,7 +35,7 @@ class CollectionService:
                     details={"collection_run_id": str(active.run_id)},
                 )
             await self._recover_lease(active)
-        run = await self._create_run(trigger=trigger, actor_user_id=actor.id)
+        run = await self._create_run(trigger=trigger, actor_user_id=actor.id, filters=filters)
         await self._enqueue_run(run.id)
         return run
 
@@ -56,10 +58,18 @@ class CollectionService:
                 http_status=503,
             ) from exc
 
-    async def _create_run(self, *, trigger: str, actor_user_id: uuid.UUID | None) -> CollectionRun:
+    async def _create_run(
+        self,
+        *,
+        trigger: str,
+        actor_user_id: uuid.UUID | None,
+        filters: dict | None = None,
+    ) -> CollectionRun:
         now = datetime.now(UTC)
         lease_id = uuid.uuid4()
-        run = CollectionRun(id=lease_id, started_at=now, trigger=trigger)
+        run = CollectionRun(
+            id=lease_id, started_at=now, trigger=trigger, filters_json=filters or None
+        )
         self.session.add(run)
         # The lease references this run; flush it before table-ordered inserts.
         await self.session.flush()

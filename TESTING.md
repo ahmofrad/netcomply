@@ -1025,7 +1025,7 @@ connection and never a real router. NetBox router import tests cover the
 `mikrotik`/`routeros`/`router`/edge/ssh 22, and other router vendors and rows
 without a management IP reported as `unsupported`.
 
-### 30g. Hikvision ISAPI and Dahua CGI camera driver contracts
+### 30g. Hikvision ISAPI and Dahua CGI camera and NVR driver contracts
 
 `backend/tests/unit/test_camera_drivers.py` uses `httpx.MockTransport` with a
 Digest challenge and sanitized Hikvision XML and Dahua key=value responses. It
@@ -1034,18 +1034,29 @@ storage), optional endpoint fallback, duplicate-free stream parsing, capacity
 conversion, read-only GET-only endpoint checks, permission 403, unsupported
 404, timeout, TLS failure, malformed/oversized parsing failures, and that a
 bad 401 stops after one Digest attempt (no lockout loop).
-`backend/tests/unit/test_netbox_import.py` covers Hikvision DS-2CD and Dahua
-camera mapping, non-DS-2CD Hikvision and other camera vendors as unsupported,
-role evidence required, chat wording, and the `camera` device kind.
+`backend/tests/unit/test_camera_monitoring.py` covers deterministic camera
+checks (healthy data, problems, unknown/naive clock, unread data), shared
+request guard concurrency/cooldown/transient retry/no retry on 401 or 403,
+camera evidence persistence, auth-failure short-circuit, NVR driver platform,
+and the observation model defaults.
+`backend/tests/unit/test_netbox_import.py` covers Hikvision camera families
+DS-2CD/2DE/2DF/2DY/2XC, Dahua cameras, Hikvision/Dahua NVR mapping, explicit
+NVR link fields, unsupported models and vendors, role evidence required, chat
+wording, and `camera`/`nvr` device kinds. `tests/unit/test_collection_scheduler.py`
+covers role/site filter forwarding and scheduled camera/NVR sweep filters.
 `backend/tests/integration/test_camera_ops.py` covers device creation
-(`hikvision`/`isapi`/`camera` and `dahua`/`dahua`/`camera`, HTTPS 443), all
-four read capabilities through OBSERVE tasks, audit events, no write or
+(`hikvision`/`isapi`/`camera`, `dahua`/`dahua`/`camera`, and `nvr` role/platform
+HTTPS 443), all read capabilities through OBSERVE tasks, `camera.get_checks`
+before and after stored evidence, NVR impact links, audit events, no write or
 video/snapshot requests, rejection of camera write capabilities, and
 viewer/operator permission checks, using the mock transport and never a real
-camera. NetBox camera import integration tests cover the `camera` role
-preview/confirm flow, both supported vendors, non-DS-2CD Hikvision, other
-camera vendors, and rows without a management IP as `unsupported`, and
-migration `0027_device_role_camera` allowing the `camera` role.
+camera. NetBox camera/NVR integration tests cover the `camera` and `nvr` role
+preview/confirm flows, both supported vendors, expanded Hikvision families,
+unsupported models/vendors, rows without a management IP as `unsupported`,
+camera-to-NVR link creation, and `/devices/{id}/impact`. Migrations
+`0027_device_role_camera`, `0028_camera_monitoring`, and `0029_camera_followups` are applied by the
+test-database migration run. `test_camera_followups.py` unit and integration tests cover thresholds, retention forecast, change detection, recording/channel parsing, ONVIF read actions, fleet health, history, reports, links, cooldowns, and schedules. Live lab validation remains pending (blocked:
+no lab devices or credentials); see `DEVICE_DRIVERS.md` §25l for the checklist.
 
 ---
 

@@ -107,3 +107,4 @@ class CollectionRun(UUIDPrimaryKeyMixin, Base):
     devices_failed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     devices_partial: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     error_summary: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    filters_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)

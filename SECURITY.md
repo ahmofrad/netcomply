@@ -952,20 +952,34 @@ verification, and rollback metadata are the only safety controls. No routing,
 firewall, bridge/VLAN, address, user, reboot, firmware, or file writes are
 supported.
 
-Hikvision DS-2CD and Dahua cameras are monitored read-only over HTTPS on port
-443 with HTTP Digest authentication. Plain HTTP and Basic authentication are
-never used. Use a dedicated read-only camera account: a Hikvision Viewer or
-Operator user, or a Dahua user with System Info and the needed read
-permissions. Credentials and Digest headers are never logged. A failed 401 is
-never retried, to avoid camera account/source-IP lockout. TLS verification is
-off by default for self-signed camera certificates
-(`NETCOMPLY_HIKVISION_VERIFY_TLS=false`, `NETCOMPLY_DAHUA_VERIFY_TLS=false`)
-with the peer X.509 SHA-256 fingerprint pinned through DeviceHostKey; set the
-CA bundle or verify=true settings for PKI verification. The drivers send only
-GET metadata requests to fixed endpoints, bound responses to 2 MB, and never
-fetch video, audio, snapshots, or recordings. No camera write capability
-exists; privacy masks, lens/PTZ, recording, stream disable, reboot, firmware,
-and user changes need a future PRD decision and safety design. Error text is
+Hikvision DS-2CD and Dahua cameras and NVRs are monitored read-only over HTTPS
+on port 443 with HTTP Digest authentication. Plain HTTP and Basic
+authentication are never used. Use a dedicated read-only camera/NVR account:
+a Hikvision Viewer or Operator user, or a Dahua user with System Info and the
+needed read permissions. Credentials and Digest headers are never logged. A
+shared per-host request guard runs one request at a time by default, retries
+only transient HTTP 429/502/503/504 and network failures, and never retries
+HTTP 401 or 403, to avoid camera/NVR account and source-IP lockout. A failed
+401 starts a host cooldown (`NETCOMPLY_CAMERA_AUTH_FAILURE_COOLDOWN_SECONDS`,
+default 300). Process-local state is backed by the shared
+`camera_host_cooldowns` table and an audit event, so another worker also fails
+fast before opening a connection. TLS verification is off by default for
+self-signed camera certificates (`NETCOMPLY_HIKVISION_VERIFY_TLS=false`,
+`NETCOMPLY_DAHUA_VERIFY_TLS=false`, `NETCOMPLY_ONVIF_VERIFY_TLS=false`) with the
+peer X.509 SHA-256 fingerprint pinned through DeviceHostKey; set the CA bundle
+or verify=true settings for PKI verification. Hikvision/Dahua drivers send only
+GET metadata requests to fixed endpoints. The optional ONVIF driver sends only
+fixed read-only SOAP POST actions (GetDeviceInformation, GetSystemDateAndTime,
+GetProfiles) with no media, snapshot, PTZ, or configuration action. All drivers
+bound responses to 2 MB and never fetch video, audio, snapshots, or recording
+content. No camera or NVR write capability exists; privacy masks, lens/PTZ,
+recording configuration, stream disable, reboot, firmware, user changes, and
+NVR channel/recording writes need a future PRD decision and safety design.
+Stored observations keep only normalized monitoring data, checks, recording
+state metadata, channel IP/MAC metadata, changes, and unread field names;
+credentials, raw device responses, and video are not stored. Alarm bodies send
+device IDs, hostnames, and check messages to users with `device.read`; external
+email/webhook delivery uses the existing notification queue. Error text is
 redacted.
 
 The notification stream (`GET /api/v1/notifications/stream`) uses the same

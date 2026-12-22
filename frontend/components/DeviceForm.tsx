@@ -15,6 +15,7 @@ export const DEVICE_ROLES: { value: string; label: string }[] = [
   { value: "storage", label: "Storage" },
   { value: "server", label: "Server" },
   { value: "camera", label: "Camera" },
+  { value: "nvr", label: "NVR (recorder)" },
   { value: "out_of_band", label: "Out-of-Band Management" },
 ];
 
@@ -22,7 +23,8 @@ export interface DeviceFormValues {
   hostname: string;
   management_ip: string;
   platform: string;
-  device_type: "switch" | "firewall" | "router" | "waf" | "management" | "server" | "storage" | "camera";
+  device_type: "switch" | "firewall" | "router" | "waf" | "management" | "server" | "storage" | "camera" | "nvr";
+  nvr_vendor: "hikvision" | "dahua";
   transport: "ssh" | "https" | "netconf" | "restconf";
   role: string;
   vdom: string;
@@ -40,6 +42,7 @@ export const EMPTY_DEVICE_FORM: DeviceFormValues = {
   management_ip: "",
   platform: "iosxe",
   device_type: "switch",
+  nvr_vendor: "hikvision",
   transport: "ssh",
   role: "access",
   vdom: "",
@@ -135,9 +138,13 @@ export default function DeviceForm({
                 platform === "ilo" ||
                 platform === "msa" ||
                 platform === "isapi" ||
-                platform === "dahua";
+                platform === "dahua" ||
+                platform === "nvr" ||
+                platform === "onvif";
               const isSshOnly = platform === "routeros";
-              const isCameraPlatform = platform === "isapi" || platform === "dahua";
+              const isCameraPlatform =
+                platform === "isapi" || platform === "dahua" || platform === "onvif";
+              const isNvrPlatform = platform === "nvr";
               const nextDeviceType: DeviceFormValues["device_type"] =
                 platform === "fmc" || platform === "fortimanager" || platform === "fortianalyzer"
                   ? "management"
@@ -151,6 +158,8 @@ export default function DeviceForm({
                           ? "storage"
                         : isCameraPlatform
                           ? "camera"
+                        : isNvrPlatform
+                          ? "nvr"
                         : platform === "routeros"
                           ? "router"
                         : platform === "nxos"
@@ -161,7 +170,7 @@ export default function DeviceForm({
               setForm({
                 ...form,
                 platform,
-                role: isCameraPlatform ? "camera" : form.role,
+                role: isCameraPlatform ? "camera" : isNvrPlatform ? "nvr" : form.role,
                 device_type: nextDeviceType,
                 transport: isHttps
                   ? "https"
@@ -196,6 +205,8 @@ export default function DeviceForm({
             <option value="msa">HPE MSA (XML API)</option>
             <option value="isapi">Hikvision Camera (ISAPI HTTPS)</option>
             <option value="dahua">Dahua Camera (CGI HTTPS)</option>
+            <option value="nvr">Hikvision / Dahua NVR (HTTPS)</option>
+            <option value="onvif">ONVIF Camera (Read-only, HTTPS)</option>
             <option value="routeros">MikroTik RouterOS (SSH)</option>
             <option value="fake">Fake (development)</option>
           </select>
@@ -216,7 +227,7 @@ export default function DeviceForm({
           </label>
         )}
         <label className="field">
-          {form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer" || form.platform === "ilo" || form.platform === "msa" || form.platform === "isapi" || form.platform === "dahua" ? "HTTPS port" : form.transport === "netconf" ? "NETCONF port" : form.transport === "restconf" ? "RESTCONF port" : "SSH port"}
+          {form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer" || form.platform === "ilo" || form.platform === "msa" || form.platform === "isapi" || form.platform === "dahua" || form.platform === "nvr" || form.platform === "onvif" ? "HTTPS port" : form.transport === "netconf" ? "NETCONF port" : form.transport === "restconf" ? "RESTCONF port" : "SSH port"}
           <input
             className="input"
             type="number"
@@ -232,8 +243,8 @@ export default function DeviceForm({
           Transport
           <select
             className="select"
-            value={form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer" || form.platform === "ilo" || form.platform === "msa" || form.platform === "isapi" || form.platform === "dahua" ? "https" : form.platform === "routeros" ? "ssh" : form.transport}
-            disabled={form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer" || form.platform === "ilo" || form.platform === "msa" || form.platform === "isapi" || form.platform === "dahua" || form.platform === "routeros"}
+            value={form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer" || form.platform === "ilo" || form.platform === "msa" || form.platform === "isapi" || form.platform === "dahua" || form.platform === "nvr" || form.platform === "onvif" ? "https" : form.platform === "routeros" ? "ssh" : form.transport}
+            disabled={form.platform === "fortios" || form.platform === "fortiweb" || form.platform === "fmc" || form.platform === "fortimanager" || form.platform === "fortianalyzer" || form.platform === "ilo" || form.platform === "msa" || form.platform === "isapi" || form.platform === "dahua" || form.platform === "nvr" || form.platform === "onvif" || form.platform === "routeros"}
             onChange={(e) => {
               const transport = e.target.value as "ssh" | "https" | "netconf" | "restconf";
               setForm({
@@ -257,8 +268,25 @@ export default function DeviceForm({
             {form.platform === "msa" && <option value="https">HTTPS (XML API)</option>}
             {form.platform === "isapi" && <option value="https">HTTPS (ISAPI)</option>}
             {form.platform === "dahua" && <option value="https">HTTPS (CGI API)</option>}
+            {form.platform === "nvr" && <option value="https">HTTPS (ISAPI / CGI API)</option>}
+            {form.platform === "onvif" && <option value="https">HTTPS (ONVIF SOAP)</option>}
           </select>
         </label>
+        {form.platform === "nvr" && (
+          <label className="field">
+            NVR vendor
+            <select
+              className="select"
+              value={form.nvr_vendor}
+              onChange={(e) =>
+                setForm({ ...form, nvr_vendor: e.target.value as "hikvision" | "dahua" })
+              }
+            >
+              <option value="hikvision">Hikvision</option>
+              <option value="dahua">Dahua</option>
+            </select>
+          </label>
+        )}
         <label className="field">
           Credential profile
           <select

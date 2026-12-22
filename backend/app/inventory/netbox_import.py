@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.schemas import DeviceCreate, SiteRef, TransportSpec
 from app.audit.service import AuditService
 from app.capabilities.registry import Capability
+from app.core.config import get_settings
 from app.core.enums import AuditEventType, RiskLevel
 from app.core.errors import ErrorCode, NetcomplyError, ValidationFailedError
 from app.integrations.mcp_client import ExternalTool, invoke_tool
@@ -39,7 +40,7 @@ class NetboxImportParams(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     device_kind: Literal[
-        "switch", "firewall", "ftd", "server", "storage", "router", "camera"
+        "switch", "firewall", "ftd", "server", "storage", "router", "camera", "nvr"
     ] = "switch"
 
 
@@ -56,7 +57,8 @@ NETBOX_IMPORT_CAPABILITY_DEFINITION = Capability(
     description=(
         "Preview importing devices from the registered NetBox MCP server. "
         "Use for requests to list, synchronize, or add NetBox devices, firewalls, servers, "
-        "storage arrays, MikroTik routers, and Hikvision and Dahua cameras to local inventory. "
+        "storage arrays, MikroTik routers, Hikvision and Dahua cameras, and Hikvision and "
+        "Dahua NVRs to local inventory. "
         "This reads NetBox only; it never connects to network devices. New devices have no "
         "credential profile until an administrator assigns one."
     ),
@@ -189,7 +191,35 @@ def _camera_record(row: dict[str, Any]) -> bool:
     if kind == "camera":
         return True
     role = (_text(_pick(row, "role", "device_role")) or "").lower().replace("-", "_")
-    return "camera" in role
+    return "camera" in role and "nvr" not in role
+
+
+def _nvr_record(row: dict[str, Any]) -> bool:
+    """Require affirmative NVR/recorder evidence; never infer it from a hostname."""
+    kind = (_text(_pick(row, "device_kind", "kind")) or "").lower()
+    if kind in {"nvr", "recorder"}:
+        return True
+    role = (_text(_pick(row, "role", "device_role")) or "").lower().replace("-", "_")
+    return "nvr" in role or "recorder" in role
+
+
+_HIK_CAMERA_MODEL = re.compile(r"\b(?:i?ds-2(?:cd|de|df|dy|xc))[a-z0-9-]*")
+_HIK_NVR_MODEL = re.compile(r"\b(?:i?ds-(?:7\d{3}|8[6-9]\d{2}|9[6]\d{2}))[a-z0-9-]*")
+_DAHUA_NVR_MODEL = re.compile(r"(?:\bnvr\b|\bhcvr\b|dhi-nvr|dhi-hcvr|[a-z0-9-]*nvr[a-z0-9-]*)")
+
+
+def _nvr_hostname(row: dict[str, Any]) -> str | None:
+    """Read an explicit NVR link from reviewed NetBox fields only."""
+    raw = _pick(row, "nvr_hostname", "nvr")
+    if not raw:
+        cf = row.get("custom_fields")
+        if isinstance(cf, dict):
+            raw = _pick(cf, "nvr_hostname", "nvr")
+    if not raw:
+        parent = row.get("parent_device")
+        if isinstance(parent, dict) and _nvr_record(parent):
+            raw = _pick(parent, "name", "hostname")
+    return _text(raw, limit=253) if raw is not None else None
 
 
 def _server_record(row: dict[str, Any]) -> bool:
@@ -270,36 +300,62 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
         or platform == "ilo"
     )
     vendor: Literal[
-        "cisco", "fortinet", "hpe", "mikrotik", "hikvision", "dahua", "fake"
+        "cisco", "fortinet", "hpe", "mikrotik", "hikvision", "dahua", "generic", "fake"
     ]
     is_mikrotik = "mikrotik" in manufacturer or "routeros" in search or re.search(
         r"\bccr\d", search
     ) is not None
     is_camera = _camera_record(row)
+    is_nvr = _nvr_record(row)
     is_hikvision = (
         "hikvision" in manufacturer
         or platform == "isapi"
-        or re.search(r"\bds-2cd[a-z0-9-]*", search) is not None
+        or _HIK_CAMERA_MODEL.search(search) is not None
+        or _HIK_NVR_MODEL.search(search) is not None
     )
     is_dahua = "dahua" in manufacturer or platform == "dahua"
-    if is_hikvision or is_dahua:
+    if is_nvr:
+        if is_hikvision:
+            if "hikvision" not in manufacturer or _HIK_NVR_MODEL.search(
+                (model or "").lower()
+            ) is None:
+                raise ValueError(
+                    "Only Hikvision NVR models (DS-7xxx, DS-8xxx, DS-96xx) are supported; "
+                    "other Hikvision NVR models stay unsupported."
+                )
+            vendor, normalized_platform = "hikvision", "nvr"
+        elif is_dahua:
+            if "dahua" not in manufacturer or _DAHUA_NVR_MODEL.search(
+                (model or "").lower()
+            ) is None:
+                raise ValueError(
+                    "Only Dahua NVR models (NVR/HCVR) are supported; other Dahua models "
+                    "stay unsupported."
+                )
+            vendor, normalized_platform = "dahua", "nvr"
+        else:
+            raise ValueError("Only Hikvision and Dahua NVRs are supported for role nvr.")
+    elif is_hikvision or is_dahua:
         if not is_camera:
             raise ValueError(
                 "Only role camera devices are supported for Hikvision and Dahua cameras."
             )
         if is_hikvision:
-            if "hikvision" not in manufacturer or re.search(
-                r"\bds-2cd[a-z0-9-]*", (model or "").lower()
+            if "hikvision" not in manufacturer or _HIK_CAMERA_MODEL.search(
+                (model or "").lower()
             ) is None:
                 raise ValueError(
-                    "Only Hikvision DS-2CD cameras are supported; other Hikvision models "
-                    "stay unsupported."
+                    "Only supported Hikvision IP camera families (DS-2CD, DS-2DE, DS-2DF, "
+                    "DS-2DY, DS-2XC) are supported; other Hikvision models stay unsupported."
                 )
             vendor, normalized_platform = "hikvision", "isapi"
         else:
             if "dahua" not in manufacturer:
                 raise ValueError("Only Dahua cameras are supported for the Dahua platform.")
             vendor, normalized_platform = "dahua", "dahua"
+    elif is_camera and get_settings().camera_onvif_import_enabled:
+        # Opt-in coverage for other camera brands through the read-only ONVIF driver.
+        vendor, normalized_platform = "generic", "onvif"
     elif is_mikrotik:
         if "mikrotik" not in manufacturer or not (
             platform == "routeros"
@@ -353,8 +409,8 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
         if is_firewall:
             raise ValueError(
                 "Only supported Cisco IOS/IOS-XE, NX-OS, ASA, FTD, FortiOS, FortiWeb, "
-                "HPE iLO, HPE MSA, MikroTik RouterOS, and Hikvision and Dahua cameras "
-                "can be imported."
+                "HPE iLO, HPE MSA, MikroTik RouterOS, Hikvision and Dahua cameras, and "
+                "Hikvision and Dahua NVRs can be imported."
             )
         vendor = "cisco"
         normalized_platform = (
@@ -367,10 +423,12 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
             "can be imported."
         )
     device_type_out: Literal[
-        "switch", "firewall", "router", "waf", "management", "server", "storage", "camera"
+        "switch", "firewall", "router", "waf", "management", "server", "storage", "camera", "nvr"
     ] = (
-        "camera"
-        if normalized_platform in {"isapi", "dahua"}
+        "nvr"
+        if normalized_platform == "nvr"
+        else "camera"
+        if normalized_platform in {"isapi", "dahua", "onvif"}
         else "router"
         if normalized_platform == "routeros"
         else (
@@ -416,6 +474,7 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
         "server",
         "storage",
         "camera",
+        "nvr",
         "out_of_band",
     }:
         role = None
@@ -442,6 +501,8 @@ def _mapping(row: dict[str, Any]) -> DeviceCreate:
             "msa",
             "isapi",
             "dahua",
+            "nvr",
+            "onvif",
         }
         else TransportSpec(type="ssh", port=22),
         credential_profile_id=None,
@@ -465,6 +526,7 @@ def normalize_candidates(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             or _server_record(row)
             or _storage_record(row)
             or _camera_record(row)
+            or _nvr_record(row)
             or _management_record(row)
         ) and _text(_pick(row, "name", "hostname")):
             selected.append(row)
@@ -553,7 +615,7 @@ async def preview_inventory(
     actor,
     *,
     device_kind: Literal[
-        "switch", "firewall", "ftd", "server", "storage", "router", "camera"
+        "switch", "firewall", "ftd", "server", "storage", "router", "camera", "nvr"
     ] = "switch",
 ) -> dict[str, Any]:
     """Fetch reviewed NetBox reads, classify every candidate, but change no inventory."""
@@ -608,6 +670,8 @@ async def preview_inventory(
         candidates = [row for row in candidates if _router_record(row)]
     elif device_kind == "camera":
         candidates = [row for row in candidates if _camera_record(row)]
+    elif device_kind == "nvr":
+        candidates = [row for row in candidates if _nvr_record(row)]
     if device_kind in ("firewall", "ftd"):
         fmc_rows = await _resolve_fmc_candidates(
             session, actor, server, descriptors, _ftd_fmc_ips(candidates)
@@ -687,6 +751,9 @@ async def preview_inventory(
                 "status": status,
                 "reason": reason,
             }
+            nvr_hostname = _nvr_hostname(row)
+            if payload.device_type == "camera" and nvr_hostname:
+                item["nvr_hostname"] = nvr_hostname
             if status == "new":
                 item["device"] = payload.model_dump(mode="json")
         except (ValueError, ValidationError, NetcomplyError) as exc:

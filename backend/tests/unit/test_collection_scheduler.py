@@ -51,3 +51,68 @@ async def test_expired_collection_lease_is_recoverable_and_active_run_conflicts(
     service._recover_lease.assert_awaited_once_with(active)
     service._create_run.assert_awaited_once()
     assert service.runner.runs == [run.id]
+
+
+async def test_request_run_passes_camera_filters_to_new_run():
+    service = CollectionService(AsyncMock(), _Runner())
+    service._active_lease = AsyncMock(return_value=None)
+    run = SimpleNamespace(id=uuid4())
+    service._create_run = AsyncMock(return_value=run)
+    filters = {"device_types": ["camera", "nvr"], "role": "camera", "site": "HQ"}
+    result = await service.request_run(
+        trigger="manual",
+        actor=CurrentUser(None, frozenset({"device.test"})),
+        filters=filters,
+    )
+    assert result is run
+    assert service._create_run.await_args.kwargs["filters"] == filters
+
+
+async def test_camera_sweep_loop_uses_configured_role_and_site(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from app.inventory.collector import CollectionScheduler
+
+    settings = SimpleNamespace(
+        collection_enabled=True,
+        camera_sweep_enabled=True,
+        camera_sweep_interval_seconds=60,
+        camera_sweep_role="camera",
+        camera_sweep_site="HQ",
+    )
+
+    class _Ctx:
+        async def __aenter__(self):
+            return AsyncMock()
+
+        async def __aexit__(self, *args):
+            return False
+
+    requests = []
+
+    async def fake_request(self, *, trigger, actor, filters=None):
+        requests.append((trigger, filters))
+        return SimpleNamespace()
+
+    monkeypatch.setattr("app.inventory.collector.get_settings", lambda: settings)
+    monkeypatch.setattr(
+        "app.inventory.collection_service.CollectionService.request_run", fake_request
+    )
+    monkeypatch.setattr("app.execution.runner.get_runner", lambda: SimpleNamespace())
+
+    async def cancel_sleep(_seconds):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr("app.inventory.collector.asyncio.sleep", cancel_sleep)
+    scheduler = CollectionScheduler(lambda: _Ctx())
+    try:
+        await scheduler._camera_loop()
+    except asyncio.CancelledError:
+        pass
+    assert requests == [
+        (
+            "scheduled",
+            {"device_types": ["camera", "nvr"], "role": "camera", "site": "HQ"},
+        )
+    ]

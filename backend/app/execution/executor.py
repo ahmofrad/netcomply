@@ -49,6 +49,14 @@ async def execute_read_capability(
             code=capability_registry.ErrorCode.UNSUPPORTED_CAPABILITY,
             http_status=422,
         )
+    if capability_name == "camera.get_checks":
+        if session is None:
+            raise NetcomplyError(
+                "camera.get_checks requires a database session.",
+                code=capability_registry.ErrorCode.INTERNAL_ERROR,
+            )
+        return await _camera_checks(session, device)
+
     # Driver-level declaration (DEVICE_DRIVERS.md §21): no fallback guessing.
     if capability_name != "interface.unused_ports" and capability_name not in (
         driver.supported_capabilities() if driver is not None else set()
@@ -338,6 +346,8 @@ _WAVE1_DISPATCH: dict[str, str] = {
     "camera.get_health": "get_health",
     "camera.list_streams": "list_streams",
     "camera.list_storage": "list_storage",
+    "camera.get_recording": "get_recording",
+    "camera.list_channels": "list_channels",
 }
 
 _RESULT_KEYS: dict[str, str] = {
@@ -404,6 +414,8 @@ _RESULT_KEYS: dict[str, str] = {
     "camera.get_health": "camera_health",
     "camera.list_streams": "camera_streams",
     "camera.list_storage": "camera_storage",
+    "camera.get_recording": "camera_recording",
+    "camera.list_channels": "camera_channels",
     "ip.address.list": "ip_addresses",
     "firewall.filter.list": "filter_rules",
     "firewall.nat.list": "nat_rules",
@@ -447,11 +459,16 @@ async def _dispatch_read(
             data = [row for row in data if row.total_errors > 0]
 
     key = _RESULT_KEYS.get(capability_name, "items")
+    result_data: dict[str, Any] = {
+        key: [_dump(item) for item in data] if isinstance(data, list) else _dump(data)
+    }
+    if capability_name.startswith("camera."):
+        result_data["unread"] = list(getattr(driver, "last_unread", []))
     return CapabilityResult(
         capability=capability_name,
         device_id=str(device.id),
         status=CapabilityResultStatus.SUCCESS,
-        data={key: [_dump(item) for item in data] if isinstance(data, list) else _dump(data)},
+        data=result_data,
     )
 
 
@@ -526,6 +543,42 @@ def _dump(model: Any) -> dict[str, Any]:
 
 _MAX_DRIFT_LINES = 200
 _MAX_DRIFT_CHARS = 16000
+
+
+async def _camera_checks(session: AsyncSession, device: Device) -> CapabilityResult:
+    from app.inventory.camera_service import camera_impact, latest_camera_observation
+
+    observation = await latest_camera_observation(session, device.id)
+    impact = await camera_impact(session, device)
+    if observation is None:
+        return CapabilityResult(
+            capability="camera.get_checks",
+            device_id=str(device.id),
+            status=CapabilityResultStatus.SUCCESS,
+            data={
+                "available": False,
+                "observed_at": None,
+                "checks": [],
+                "unread": [],
+                "impact": impact,
+                "message": (
+                    "No camera observation is stored yet. Run a collection sweep first."
+                ),
+            },
+        )
+    return CapabilityResult(
+        capability="camera.get_checks",
+        device_id=str(device.id),
+        status=CapabilityResultStatus.SUCCESS,
+        data={
+            "available": True,
+            "observed_at": observation.observed_at.isoformat(),
+            "health": observation.health_json or {},
+            "checks": observation.checks_json or [],
+            "unread": observation.unread_json or [],
+            "impact": impact,
+        },
+    )
 
 
 async def _config_drift(session: AsyncSession, device: Device) -> CapabilityResult:

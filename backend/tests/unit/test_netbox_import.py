@@ -466,7 +466,7 @@ def test_other_camera_vendors_and_non_ds2cd_hikvision_are_unsupported():
                 "role": {"slug": "camera", "name": "Camera"},
             }
         )
-    with pytest.raises(ValueError, match="Only Hikvision DS-2CD"):
+    with pytest.raises(ValueError, match="Only supported Hikvision IP camera"):
         _mapping(
             {
                 "name": "NVR-HIK-01",
@@ -492,7 +492,64 @@ def test_other_camera_vendors_and_non_ds2cd_hikvision_are_unsupported():
         )
 
 
-def test_intent_params_accept_switch_firewall_ftd_server_storage_router_or_camera():
+def test_expanded_hikvision_camera_families_and_nvrs_map():
+    ptz = _mapping(
+        {
+            "name": "CAM-PTZ-01",
+            "primary_ip4": {"address": "10.61.0.20/24"},
+            "device_type": {
+                "model": "DS-2DE4425IW-DE",
+                "manufacturer": {"name": "Hikvision"},
+            },
+            "role": {"slug": "camera"},
+        }
+    )
+    assert ptz.platform == "isapi"
+    assert ptz.device_type == "camera"
+
+    hik_nvr = _mapping(
+        {
+            "name": "NVR-HQ-01",
+            "primary_ip4": {"address": "10.61.0.21/24"},
+            "device_type": {
+                "model": "DS-7608NI-K2",
+                "manufacturer": {"name": "Hikvision"},
+            },
+            "role": {"slug": "nvr"},
+        }
+    )
+    assert hik_nvr.vendor == "hikvision"
+    assert hik_nvr.platform == "nvr"
+    assert hik_nvr.device_type == "nvr"
+    assert hik_nvr.role == "nvr"
+    assert hik_nvr.transport.model_dump() == {"type": "https", "port": 443}
+
+    dahua_nvr = _mapping(
+        {
+            "name": "NVR-HQ-02",
+            "primary_ip4": {"address": "10.61.0.22/24"},
+            "device_type": {
+                "model": "DHI-NVR5216-16P-4KS2E",
+                "manufacturer": {"name": "Dahua"},
+            },
+            "role": {"slug": "nvr"},
+        }
+    )
+    assert dahua_nvr.vendor == "dahua"
+    assert dahua_nvr.platform == "nvr"
+    assert dahua_nvr.device_type == "nvr"
+
+
+def test_nvr_link_field_is_read_only_from_explicit_netbox_data():
+    from app.inventory.netbox_import import _nvr_hostname
+
+    assert _nvr_hostname({"name": "CAM-01"}) is None
+    assert _nvr_hostname({"custom_fields": {"nvr": "NVR-HQ-01"}}) == "NVR-HQ-01"
+    assert _nvr_hostname({"nvr_hostname": "NVR-HQ-02"}) == "NVR-HQ-02"
+    assert _nvr_hostname({"custom_fields": {"nvr": " "}}) is None
+
+
+def test_intent_params_accept_switch_firewall_ftd_server_storage_router_camera_or_nvr():
     assert NetboxImportParams.model_validate({}).device_kind == "switch"
     assert NetboxImportParams.model_validate({"device_kind": "switch"}).device_kind == "switch"
     assert NetboxImportParams.model_validate({"device_kind": "firewall"}).device_kind == "firewall"
@@ -501,6 +558,7 @@ def test_intent_params_accept_switch_firewall_ftd_server_storage_router_or_camer
     assert NetboxImportParams.model_validate({"device_kind": "storage"}).device_kind == "storage"
     assert NetboxImportParams.model_validate({"device_kind": "router"}).device_kind == "router"
     assert NetboxImportParams.model_validate({"device_kind": "camera"}).device_kind == "camera"
+    assert NetboxImportParams.model_validate({"device_kind": "nvr"}).device_kind == "nvr"
     with pytest.raises(ValidationError):
         NetboxImportParams.model_validate({"device_kind": "printer"})
 
@@ -524,6 +582,8 @@ def test_intent_params_accept_switch_firewall_ftd_server_storage_router_or_camer
         ("Import cameras from NetBox", "camera"),
         ("Add NetBox Hikvision cameras to devices", "camera"),
         ("Add NetBox Dahua cameras to devices", "camera"),
+        ("Import NVRs from NetBox", "nvr"),
+        ("Add NetBox recorders to devices", "nvr"),
         ("Confirm NetBox import", False),
         ("List devices from NetBox", None),
         ("Import switches from another CMDB", None),

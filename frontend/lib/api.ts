@@ -553,12 +553,108 @@ export interface HostKey {
   last_verified_at: string | null;
 }
 
+export interface CameraDeviceRef {
+  id: string;
+  hostname: string;
+  management_ip: string;
+  device_type: string;
+  role: string | null;
+  vendor: string;
+  platform: string;
+  model: string | null;
+  site: string | null;
+  connectivity_status: string;
+  enabled: boolean;
+}
+
+export interface CameraHealthItem {
+  device: CameraDeviceRef;
+  available: boolean;
+  observed_at: string | null;
+  status: "ok" | "warning" | "critical" | "unknown";
+  health_status: string | null;
+  uptime_seconds: number | null;
+  current_time: string | null;
+  cpu_usage_percent: number | null;
+  memory_usage_percent: number | null;
+  storage_total: number;
+  storage_problems: number;
+  stream_count: number;
+  enabled_stream_count: number;
+  cert_not_after: string | null;
+  checks: { id: string; label: string; status: string; message: string; passed: boolean | null }[];
+  unread: string[];
+  recording: { available?: boolean; recording?: boolean | null; message?: string | null } | null;
+  retention: { available?: boolean; estimated_days_left?: number | null; message?: string | null } | null;
+  changes: { field: string; from: unknown; to: unknown }[];
+  channels: Record<string, unknown>[];
+  network_context: { available: boolean; message?: string; likely_root_cause?: string };
+}
+
+export interface CameraHealthResponse {
+  items: CameraHealthItem[];
+  total: number;
+  limit: number;
+  offset: number;
+  summary: {
+    total: number;
+    ok: number;
+    warning: number;
+    critical: number;
+    unknown: number;
+    with_unread: number;
+    never_observed: number;
+  };
+  proposed_links: number;
+}
+
+export interface CameraUnreadReport {
+  summary: {
+    devices_covered: number;
+    devices_with_unread: number;
+    unread_field_count: number;
+    unsupported_device_count: number;
+  };
+  unread_fields: { field: string; device_count: number; devices: string[] }[];
+  unsupported_devices: { device: CameraDeviceRef; missing_capabilities: string[]; reason: string }[];
+}
+
+export interface CameraLinksResponse {
+  confirmed: {
+    id: string;
+    status: string;
+    source: string;
+    channel_id: string | null;
+    camera: CameraDeviceRef;
+    nvr: CameraDeviceRef;
+  }[];
+  proposed: {
+    id: string;
+    status: string;
+    source: string;
+    channel_id: string | null;
+    evidence: Record<string, unknown>;
+    camera: CameraDeviceRef;
+    nvr: CameraDeviceRef;
+  }[];
+  orphan_channels: { nvr: CameraDeviceRef; channel: Record<string, unknown>; observed_at: string }[];
+  drift_channels?: { nvr: CameraDeviceRef; channel: Record<string, unknown>; observed_at: string }[];
+}
+
+export interface CameraThresholds {
+  scope: string;
+  scope_key: string;
+  overrides: Record<string, number>;
+  thresholds: Record<string, number>;
+  defaults: Record<string, number>;
+}
+
 export interface DeviceCreatePayload {
   hostname: string;
   management_ip: string;
-  vendor: "cisco" | "fortinet" | "hpe" | "mikrotik" | "hikvision" | "dahua" | "fake";
+  vendor: "cisco" | "fortinet" | "hpe" | "mikrotik" | "hikvision" | "dahua" | "generic" | "fake";
   platform: string;
-  device_type: "switch" | "firewall" | "router" | "waf" | "management" | "server" | "storage" | "camera";
+  device_type: "switch" | "firewall" | "router" | "waf" | "management" | "server" | "storage" | "camera" | "nvr";
   role: string | null;
   vdom?: string | null;
   /** Site reference resolved server-side; create=true provisions inline. */
@@ -706,6 +802,45 @@ export const api = {
     return request<DeviceListResponse>(`/api/v1/devices${qs}`);
   },
   getDevice: (id: string) => request<Device>(`/api/v1/devices/${id}`),
+  listCameraHealth: (params?: Record<string, string>) => {
+    const qs = params ? "?" + new URLSearchParams(params).toString() : "";
+    return request<CameraHealthResponse>(`/api/v1/cameras/health${qs}`);
+  },
+  runCameraSweep: (payload: {
+    role?: string;
+    site?: string;
+    device_types?: ("camera" | "nvr")[];
+    device_ids?: string[];
+  }) =>
+    request<{ id: string; status: string }>("/api/v1/cameras/sweep", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getCameraUnreadReport: () => request<CameraUnreadReport>("/api/v1/cameras/unread-report"),
+  listCameraLinks: () => request<CameraLinksResponse>("/api/v1/cameras/links"),
+  confirmCameraLink: (id: string) =>
+    request<{ id: string; status: string }>(`/api/v1/cameras/links/${id}/confirm`, {
+      method: "POST",
+    }),
+  dismissCameraLink: (id: string) =>
+    request<void>(`/api/v1/cameras/links/${id}`, { method: "DELETE" }),
+  getCameraThresholds: (params?: { device_id?: string; site_id?: string }) => {
+    const qs = params ? "?" + new URLSearchParams(params).toString() : "";
+    return request<CameraThresholds>(`/api/v1/cameras/thresholds${qs}`);
+  },
+  putCameraThresholds: (payload: Record<string, number | string | null>) =>
+    request<CameraThresholds>("/api/v1/cameras/thresholds", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  listCameraCooldowns: () =>
+    request<{ items: { host: string; active: boolean; remaining_seconds: number; failure_count: number }[] }>(
+      "/api/v1/cameras/cooldowns"
+    ),
+  clearCameraCooldown: (host: string) =>
+    request<void>(`/api/v1/cameras/cooldowns/${encodeURIComponent(host)}`, {
+      method: "DELETE",
+    }),
   createDevice: (payload: DeviceCreatePayload) =>
     request<Device>(`/api/v1/devices`, {
       method: "POST",
@@ -713,7 +848,7 @@ export const api = {
       idempotent: true,
     }),
   previewNetboxImport: (
-    device_kind: "switch" | "firewall" | "ftd" | "server" | "storage" | "router" | "camera" = "switch"
+    device_kind: "switch" | "firewall" | "ftd" | "server" | "storage" | "router" | "camera" | "nvr" = "switch"
   ) =>
     request<Task>("/api/v1/devices/netbox-import/preview", {
       method: "POST",

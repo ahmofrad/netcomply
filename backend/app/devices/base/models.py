@@ -6,6 +6,8 @@ the driver boundary.
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from pydantic import BaseModel, ConfigDict
 
 
@@ -54,6 +56,32 @@ class CameraStream(BaseModel):
     codec: str | None = None
     frame_rate: float | None = None
     bitrate_kbps: int | None = None
+
+
+class CameraRecording(BaseModel):
+    """Optional camera/NVR recording status metadata (never video content)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    available: bool = False
+    supported: bool = True
+    recording: bool | None = None
+    tracks_total: int | None = None
+    tracks_recording: int | None = None
+    last_recorded_at: str | None = None
+    message: str | None = None
+
+
+class CameraChannel(BaseModel):
+    """NVR channel metadata used for camera link discovery."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    channel_id: str
+    name: str | None = None
+    source_ip: str | None = None
+    source_mac: str | None = None
+    enabled: bool | None = None
 
 
 class CameraStorageDevice(BaseModel):
@@ -162,6 +190,7 @@ class HostKeyInfo(BaseModel):
 
     key_type: str
     fingerprint: str  # e.g. "SHA256:..."
+    not_after: datetime | None = None
 
 
 class InterfaceState(BaseModel):

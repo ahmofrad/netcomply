@@ -145,6 +145,26 @@ class Settings(BaseSettings):
     dahua_verify_tls: bool = False
     dahua_ca_bundle: str = ""
     dahua_timeout_seconds: int = 30
+    onvif_verify_tls: bool = False
+    onvif_ca_bundle: str = ""
+    onvif_timeout_seconds: int = 30
+    camera_onvif_import_enabled: bool = False
+
+    # Shared camera/NVR HTTP safety and read-only sweep behavior. One login at
+    # a time per host protects small account lockout limits. Auth failures
+    # start a cooldown; later capability calls wait instead of retrying.
+    camera_max_concurrent_per_host: int = 1
+    camera_retry_attempts: int = 1
+    camera_retry_backoff_seconds: float = 1.0
+    camera_auth_failure_cooldown_seconds: int = 300
+    camera_sweep_enabled: bool = True
+    camera_sweep_interval_seconds: int = 3600
+    camera_sweep_role: str = ""  # empty = all camera and nvr devices
+    camera_sweep_site: str = ""
+    # JSON list of named schedules. Each item may set interval_seconds, role,
+    # site, and device_types. Empty uses the single legacy sweep settings.
+    camera_sweep_schedules_json: str = ""
+    camera_sweep_jitter_seconds: int = 0
 
     # Fortinet FortiGate REST (FortiOS) TLS verification + timeouts.
     # verify_tls stays False by default for self-signed TOFU labs (SHA-256 cert

@@ -290,7 +290,7 @@ updated_at
 ## 9.2 Device roles (predefined vocabulary)
 
 `devices.role` is constrained to a predefined enum (STATES.md §4a, migrations
-`0012` through `0027` CHECK constraint; NULL allowed — role is optional):
+`0012` through `0028` CHECK constraint; NULL allowed — role is optional):
 
 ```text
 core
@@ -303,6 +303,7 @@ load_balancer
 storage
 server
 camera
+nvr
 out_of_band
 ```
 
@@ -1292,7 +1293,9 @@ One row per collection sweep (`trigger`: scheduled/manual) or scoped observation
 (`observe_task`), with device totals — the evidence coverage record for
 time-based queries. `devices_partial` counts devices with mixed stage outcomes
 and is not folded into success or failure. Scoped observations do not create an
-inventory-wide sweep or evaluate policies.
+inventory-wide sweep or evaluate policies. Migration `0028_camera_monitoring`
+adds nullable `filters_json` so camera/NVR sweeps can record optional
+`device_types`, `role`, and `site` filters.
 
 ## 37.4 `device_collection_states`
 
@@ -1322,6 +1325,43 @@ execution or steals a valid write lock. Collection and write locks are renewed
 after bounded connection/driver operations; failed renewal fences the former
 owner. Expiry remains the crash-recovery path, and startup finalizes abandoned
 runs/stages rather than claiming unknown outcomes.
+
+## 37.6 Camera/NVR monitoring tables (migration 0028)
+
+`camera_observations` stores sweep evidence per camera or NVR: `device_id`,
+nullable `collection_run_id`, `observed_at`, summary health fields, certificate
+expiry, and JSONB `health_json`, `streams_json`, `storage_json`, `checks_json`,
+and `unread_json`. Index `ix_camera_observations_device_observed` supports latest
+observation reads for `camera.get_checks`.
+
+`camera_links` stores camera-to-NVR relationships: `camera_id`, `nvr_id`,
+`source`, and `created_at`, with a unique `(camera_id, nvr_id)` constraint and
+an index on `nvr_id`. NetBox confirmation creates links only from explicit
+reviewed fields (`nvr`, `nvr_hostname`, `custom_fields`, or an NVR parent) and
+resolves them after all imported devices exist, so preview order does not
+matter.
+
+## 37.7 Camera follow-up tables and columns (migration 0029)
+
+`camera_observations` adds `recording_json`, `channels_json`, `retention_json`,
+and `changes_json`. Rows remain append-only observation history: the latest row
+feeds checks and task results, while `/api/v1/cameras/devices/{id}/history`
+returns recent rows with stream/storage details and detected changes.
+
+`camera_links` adds `status` (`confirmed` default, or `proposed` from NVR
+channel discovery), `channel_id`, and `evidence_json`, plus an index on
+`status`. Impact queries use confirmed links only. Proposed links are confirmed
+or dismissed through the camera API; orphan channels stay in the observation.
+
+`camera_thresholds` stores per-scope check overrides keyed by unique
+`scope_key` (`global`, `site:<uuid>`, or `device:<uuid>`), with nullable
+`site_id`/`device_id` foreign keys and JSONB `thresholds_json`. Resolution order
+is defaults -> global -> site -> device.
+
+`camera_host_cooldowns` stores one shared authentication cooldown per lowercased
+camera/NVR host: `host` primary key, `blocked_until`, `failure_count`,
+`last_failure_at`, and nullable `last_device_id`. Auth failures upsert this row
+and record `camera.auth_cooldown`; connections check it before opening.
 
 # 38. Future Tables
 

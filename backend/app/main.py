@@ -14,6 +14,7 @@ from app.api.v1 import (
     approvals_history,
     audit,
     auth,
+    cameras,
     capabilities,
     chat,
     collection,
@@ -133,6 +134,7 @@ def create_app() -> FastAPI:
     app.include_router(audit.router, prefix="/api/v1")
     app.include_router(chat.router, prefix="/api/v1")
     app.include_router(collection.router, prefix="/api/v1")
+    app.include_router(cameras.router, prefix="/api/v1")
     app.include_router(runbooks.router, prefix="/api/v1")
     app.include_router(policies.router, prefix="/api/v1")
     app.include_router(capabilities.router, prefix="/api/v1")

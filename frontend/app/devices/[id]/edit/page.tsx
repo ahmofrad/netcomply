@@ -12,6 +12,7 @@ function toFormValues(d: Device): DeviceFormValues {
     management_ip: d.management_ip,
     platform: d.platform,
     device_type: (d.device_type as DeviceFormValues["device_type"]) ?? "switch",
+    nvr_vendor: d.vendor === "dahua" ? "dahua" : "hikvision",
     transport: d.transport.type as "ssh" | "https" | "netconf" | "restconf",
     role: d.role ?? "",
     vdom: d.vdom ?? "",

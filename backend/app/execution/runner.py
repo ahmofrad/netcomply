@@ -1035,6 +1035,9 @@ class TaskRunner:
             "camera.get_health": "camera_health",
             "camera.list_streams": "camera_streams",
             "camera.list_storage": "camera_storage",
+            "camera.get_checks": "camera_checks",
+            "camera.get_recording": "camera_recording",
+            "camera.list_channels": "camera_channels",
         }.get(capability, "data")
 
     @staticmethod

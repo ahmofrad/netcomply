@@ -950,6 +950,31 @@ async def test_camera_kind_preview_reads_camera_role_and_imports_hikvision_and_d
             "role": {"slug": "camera", "name": "Camera"},
             "site": {"name": "NetBox Lab"},
         },
+        {
+            "id": 406,
+            "name": "NB-NVR-HIK-VALID",
+            "primary_ip4": {"address": "10.250.12.24/24"},
+            "device_type": {
+                "model": "DS-7608NI-K2",
+                "manufacturer": {"name": "Hikvision"},
+            },
+            "platform": None,
+            "role": {"slug": "nvr", "name": "NVR"},
+            "site": {"name": "NetBox Lab"},
+        },
+        {
+            "id": 407,
+            "name": "NB-CAM-LINK-01",
+            "primary_ip4": {"address": "10.250.12.25/24"},
+            "custom_fields": {"nvr_hostname": "NB-NVR-HIK-VALID"},
+            "device_type": {
+                "model": "DS-2DE4425IW-DE",
+                "manufacturer": {"name": "Hikvision"},
+            },
+            "platform": None,
+            "role": {"slug": "camera", "name": "Camera"},
+            "site": {"name": "NetBox Lab"},
+        },
     ]
     calls = await _netbox(client, monkeypatch, rows)
     queued = await client.post(
@@ -964,7 +989,7 @@ async def test_camera_kind_preview_reads_camera_role_and_imports_hikvision_and_d
     assert calls[0] == ("netbox_device_by_role", {"role": "camera"})
     assert ("netbox_device_full", {"identifier": "NB-CAM-NOIP-01"}) in calls
     assert preview["device_kind"] == "camera"
-    assert preview["new_count"] == 2
+    assert preview["new_count"] == 3
     assert preview["unsupported_count"] == 3
     candidates = {item["hostname"]: item for item in preview["candidates"]}
     assert candidates["NB-CAM-HIK-01"]["vendor"] == "hikvision"
@@ -976,6 +1001,31 @@ async def test_camera_kind_preview_reads_camera_role_and_imports_hikvision_and_d
     assert candidates["NB-NVR-HIK-01"]["status"] == "unsupported"
     assert candidates["NB-CAM-AXIS-01"]["status"] == "unsupported"
     assert candidates["NB-CAM-NOIP-01"]["status"] == "unsupported"
+    assert candidates["NB-CAM-LINK-01"]["nvr_hostname"] == "NB-NVR-HIK-VALID"
+
+    nvr_queued = await client.post(
+        "/api/v1/devices/netbox-import/preview", json={"device_kind": "nvr"}
+    )
+    assert nvr_queued.status_code == 202, nvr_queued.text
+    nvr_task = await _wait(client, nvr_queued.json()["id"])
+    assert nvr_task["status"] == "SUCCESS", nvr_task
+    nvr_preview = (await client.get(f"/api/v1/tasks/{nvr_task['id']}/results")).json()[
+        "items"
+    ][0]["data"]
+    assert ("netbox_device_by_role", {"role": "nvr"}) in calls
+    assert nvr_preview["device_kind"] == "nvr"
+    assert nvr_preview["new_count"] == 1
+    nvr_candidates = {item["hostname"]: item for item in nvr_preview["candidates"]}
+    assert nvr_candidates["NB-NVR-HIK-VALID"]["vendor"] == "hikvision"
+    assert nvr_candidates["NB-NVR-HIK-VALID"]["platform"] == "nvr"
+    assert nvr_candidates["NB-NVR-HIK-VALID"]["device_type"] == "nvr"
+    assert nvr_candidates["NB-NVR-HIK-VALID"]["role"] == "nvr"
+    nvr_confirmed = await client.post(
+        "/api/v1/devices/netbox-import/confirm",
+        json={"preview_id": nvr_preview["preview_id"]},
+    )
+    nvr_confirm_task = await _wait(client, nvr_confirmed.json()["id"])
+    assert nvr_confirm_task["status"] == "SUCCESS", nvr_confirm_task
 
     confirmed = await client.post(
         "/api/v1/devices/netbox-import/confirm", json={"preview_id": preview["preview_id"]}
@@ -994,6 +1044,20 @@ async def test_camera_kind_preview_reads_camera_role_and_imports_hikvision_and_d
     assert dahua["platform"] == "dahua"
     assert dahua["device_type"] == "camera"
     assert dahua["role"] == "camera"
+    nvr = (await client.get("/api/v1/devices?search=NB-NVR-HIK-VALID")).json()["items"][0]
+    assert nvr["vendor"] == "hikvision"
+    assert nvr["platform"] == "nvr"
+    assert nvr["device_type"] == "nvr"
+    assert nvr["role"] == "nvr"
+    linked = (await client.get("/api/v1/devices?search=NB-CAM-LINK-01")).json()["items"][0]
+    assert linked["device_type"] == "camera"
+
+    nvr_impact = (await client.get(f"/api/v1/devices/{nvr['id']}/impact")).json()
+    assert nvr_impact["affected_cameras"] == 1
+    assert nvr_impact["cameras"][0]["hostname"] == "NB-CAM-LINK-01"
+    camera_impact = (await client.get(f"/api/v1/devices/{linked['id']}/impact")).json()
+    assert camera_impact["affected_nvrs"] == 1
+    assert camera_impact["nvrs"][0]["hostname"] == "NB-NVR-HIK-VALID"
 
 
 async def test_netbox_server_with_import_history_requires_disable_not_delete(client):

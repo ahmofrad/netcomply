@@ -89,15 +89,30 @@ export default function TaskResultView({ item }: { item: TaskResultItem }) {
       return <GenericTable rows={item.data.services} columns={IP_SERVICE_COLUMNS} />;
     case "camera_health":
       return (
-        <GenericTable
-          rows={[(item.data.camera_health as AnyRow) ?? {}]}
-          columns={CAMERA_HEALTH_COLUMNS}
-        />
+        <>
+          <GenericTable
+            rows={[(item.data.camera_health as AnyRow) ?? {}]}
+            columns={CAMERA_HEALTH_COLUMNS}
+          />
+          <UnreadNotice unread={item.data.unread} />
+        </>
       );
     case "camera_streams":
-      return <GenericTable rows={item.data.camera_streams} columns={CAMERA_STREAM_COLUMNS} />;
+      return (
+        <>
+          <GenericTable rows={item.data.camera_streams} columns={CAMERA_STREAM_COLUMNS} />
+          <UnreadNotice unread={item.data.unread} />
+        </>
+      );
     case "camera_storage":
-      return <GenericTable rows={item.data.camera_storage} columns={CAMERA_STORAGE_COLUMNS} />;
+      return (
+        <>
+          <GenericTable rows={item.data.camera_storage} columns={CAMERA_STORAGE_COLUMNS} />
+          <UnreadNotice unread={item.data.unread} />
+        </>
+      );
+    case "camera_checks":
+      return <CameraChecksView data={item.data} />;
     case "services":
       return <ServicesCard services={(item.data.services as AnyRow) ?? {}} />;
     case "port_security":
@@ -176,6 +191,45 @@ export default function TaskResultView({ item }: { item: TaskResultItem }) {
     default:
       return null;
   }
+}
+
+function UnreadNotice({ unread }: { unread: unknown }) {
+  const values = Array.isArray(unread) ? unread.map(String).filter(Boolean) : [];
+  if (values.length === 0) return null;
+  return (
+    <div className="warnbox mt-2">
+      Not reported: <span className="mono">{values.join(", ")}</span>. Unknown data is not shown as healthy.
+    </div>
+  );
+}
+
+function CameraChecksView({ data }: { data: Record<string, unknown> }) {
+  const impact = (data.impact as AnyRow | undefined) ?? {};
+  const available = data.available !== false;
+  const checks = (Array.isArray(data.checks) ? data.checks : []) as AnyRow[];
+  return (
+    <div className="mt-2">
+      {!available && (
+        <p className="small muted">
+          {String(data.message ?? "No camera observation is stored yet. Run a collection sweep first.")}
+        </p>
+      )}
+      {available && (
+        <p className="small muted mb-2">
+          Latest observation: <span className="mono">{String(data.observed_at ?? "unknown")}</span>
+        </p>
+      )}
+      {impact.message ? (
+        <div className="infobox mb-2">
+          <b>NVR impact:</b> {String(impact.message)}
+        </div>
+      ) : null}
+      {checks.length > 0 && (
+        <GenericTable rows={checks} columns={CAMERA_CHECK_COLUMNS} />
+      )}
+      <UnreadNotice unread={data.unread} />
+    </div>
+  );
 }
 
 function McpObservationView({ data }: { data: Record<string, unknown> }) {
@@ -1040,6 +1094,11 @@ const CAMERA_STREAM_COLUMNS: Column[] = [
   { key: "codec", label: "Codec" },
   { key: "frame_rate", label: "FPS" },
   { key: "bitrate_kbps", label: "Bitrate (kbps)" },
+];
+const CAMERA_CHECK_COLUMNS: Column[] = [
+  { key: "label", label: "Check" },
+  { key: "status", label: "Status" },
+  { key: "message", label: "Result" },
 ];
 const CAMERA_STORAGE_COLUMNS: Column[] = [
   { key: "name", label: "Storage" },

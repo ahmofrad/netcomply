@@ -36,6 +36,7 @@ _ALLOWED_CONDITIONS = {
     "ntp.get",
     "syslog.get_servers",
     "ha.status",
+    "camera.get_checks",
 }
 _ALLOWED_REMEDIATIONS = {
     "interface.shutdown",
@@ -168,7 +169,7 @@ class PolicyService:
         open_keys: set[tuple[uuid.UUID, str]] = set()
 
         for device in devices:
-            if cap == "interface.unused_ports":
+            if cap in {"interface.unused_ports", "camera.get_checks"}:
                 result = await execute_read_capability(
                     driver=None,  # DB-backed history query
                     device=device,
@@ -177,6 +178,25 @@ class PolicyService:
                     session=self.session,
                     task_id=None,
                 )
+                if cap == "camera.get_checks":
+                    for check in (result.data or {}).get("checks", []):
+                        if check.get("status") not in {"warning", "critical"}:
+                            continue
+                        open_keys.add((device.id, f"camera:{check.get('id')}"))
+                        await self._record_finding(
+                            policy,
+                            run,
+                            device,
+                            resource_type="camera_check",
+                            resource_id=f"camera:{check.get('id')}",
+                            detail={
+                                "check": check.get("id"),
+                                "status": check.get("status"),
+                                "message": check.get("message"),
+                            },
+                        )
+                    run.findings_count = len(open_keys)
+                    continue
                 for iface in (result.data or {}).get("interfaces", []):
                     open_keys.add((device.id, iface["name"]))
                     await self._record_finding(
@@ -399,7 +419,9 @@ class PolicyService:
             )
         ).scalar_one_or_none()
         now = datetime.now(UTC)
+        opened = False
         if existing is None:
+            opened = True
             self.session.add(
                 Finding(
                     policy_id=policy.id,
@@ -422,9 +444,29 @@ class PolicyService:
             if existing.status == "RESOLVED":
                 existing.status = "OPEN"
                 existing.resolved_at = None
+                opened = True
             existing.last_seen_at = now
             existing.detail_json = detail
             existing.policy_run_id = run.id
+        if opened and resource_type == "camera_check":
+            from app.notifications.service import notify_alert
+
+            try:
+                await notify_alert(
+                    self.session,
+                    kind="camera_finding",
+                    title=f"Policy camera finding: {device.hostname}",
+                    body=(
+                        f"Policy {policy.name} opened camera check "
+                        f"{detail.get('check') or resource_id}: "
+                        f"{detail.get('message') or detail.get('status')}"
+                    ),
+                )
+            except Exception as exc:
+                log.warning(
+                    "camera_policy_alert_failed",
+                    error=str(exc)[:200],
+                )
 
     async def _resolve_closed_findings(
         self, policy: Policy, open_keys: set[tuple[uuid.UUID, str]]

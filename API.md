@@ -375,7 +375,7 @@ Request:
 
 - `role` must come from the predefined vocabulary (STATES.md §4a): `core`,
   `distribution`, `access`, `edge`, `firewall`, `wireless_controller`,
-  `load_balancer`, `storage`, `server`, `camera`, `out_of_band` (case/space-insensitive, e.g.
+  `load_balancer`, `storage`, `server`, `camera`, `nvr`, `out_of_band` (case/space-insensitive, e.g.
   `"Wireless Controller"` normalizes). Unknown roles are rejected with `422
   VALIDATION_FAILED` and the allowed list in the message. `null` = no role.
 - `site` is an object reference, not a string. `create: true` provisions the
@@ -383,8 +383,8 @@ Request:
   existing site and rejects unknown names with `422 VALIDATION_FAILED`.
   `site: null` leaves the device unassigned.
 - `vdom` is an optional string for multi-VDOM FortiGate targets (null = default/root).
-- `platform` supports `ios`, `iosxe`, `nxos`, `asa`, `fortios`, `fortiweb`, `fortimanager`, `fortianalyzer`, `ftd`, `ilo`, `msa`, `routeros`, `isapi`, `dahua`, and `fake`.
-- `device_type` supports `switch`, `firewall`, `router`, `waf`, `management`, `server`, `storage`, and `camera`.
+- `platform` supports `ios`, `iosxe`, `nxos`, `asa`, `fortios`, `fortiweb`, `fortimanager`, `fortianalyzer`, `ftd`, `ilo`, `msa`, `routeros`, `isapi`, `dahua`, `nvr`, and `fake`.
+- `device_type` supports `switch`, `firewall`, `router`, `waf`, `management`, `server`, `storage`, `camera`, and `nvr`.
 
 Response:
 
@@ -451,7 +451,7 @@ POST /api/v1/devices/netbox-import/preview     → 202; queue a preview task
 POST /api/v1/devices/netbox-import/confirm     → 202; queue a confirm task
 ```
 
-Preview request body — optional `device_kind`, `switch` (default), `firewall`, `ftd`, `server`, `storage`, `router`, or `camera`; unknown fields are rejected. An empty body selects `switch`:
+Preview request body — optional `device_kind`, `switch` (default), `firewall`, `ftd`, `server`, `storage`, `router`, `camera`, or `nvr`; unknown fields are rejected. An empty body selects `switch`:
 
 ```json
 {"device_kind": "firewall"}
@@ -576,6 +576,52 @@ recent tasks
 ```
 
 It must not include secrets.
+
+---
+
+## 9.3a Device impact
+
+```http
+GET /api/v1/devices/{device_id}/impact
+```
+
+Requires `device.read`. Returns linked cameras for an NVR, or linked NVRs for a
+camera, from confirmed `camera_links` rows. The response includes `device_id`,
+`hostname`, `device_type`, `affected_cameras`, `affected_nvrs`, `cameras`,
+`nvrs`, `network_context` (latest topology upstream switch/port and stored
+interface state when available), and a plain message. It opens no device
+connection.
+
+---
+
+## 9.3b Camera and NVR fleet endpoints
+
+All require `device.read` unless noted. They return stored evidence only and
+open no device connection.
+
+```http
+GET    /api/v1/cameras/health?status=&site=&role=&unread_only=&search=&limit=&offset=
+GET    /api/v1/cameras/unread-report
+GET    /api/v1/cameras/links
+POST   /api/v1/cameras/links/{link_id}/confirm       (device.update)
+DELETE /api/v1/cameras/links/{link_id}               (device.update, proposed only)
+GET    /api/v1/cameras/thresholds?device_id=&site_id=
+PUT    /api/v1/cameras/thresholds                    (device.update)
+GET    /api/v1/cameras/cooldowns
+DELETE /api/v1/cameras/cooldowns/{host}              (device.update)
+GET    /api/v1/cameras/devices/{device_id}/history?limit=
+POST   /api/v1/cameras/sweep                         (device.test, 202)
+```
+
+`/cameras/health` returns camera/NVR fleet items with latest checks, unread
+fields, recording, retention forecast, change list, network context, summary
+counts, and proposed link count. `/unread-report` aggregates unread fields and
+unsupported expected capabilities per platform. `/links` returns confirmed
+links, proposed discovery links, orphan NVR channels, and confirmed-link channel drift. Thresholds resolve
+defaults -> global -> site -> device; PUT replaces the selected scope's override
+map. `/cooldowns` lists shared host lockouts; DELETE clears one with an audit
+event. `/cameras/sweep` accepts optional `role`, `site`, `device_types`, and
+`device_ids`. `POST /api/v1/collection/run` also accepts `device_ids`.
 
 ---
 
@@ -1435,9 +1481,13 @@ as a fallback and the chat UI falls back to them on stream failure.
 
 # 18a. Collection and internal MCP
 
-`POST /api/v1/collection/run` requires `device.test`, queues an inventory-wide
-sweep, and returns `202` with only `id` and `status: QUEUED`. The run finishes
-asynchronously. `GET /api/v1/collection/status` reports the active/last run,
+`POST /api/v1/collection/run` requires `device.test`, queues a sweep, and
+returns `202` with only `id` and `status: QUEUED`. The optional request body can
+narrow a camera/NVR sweep with `device_types` (`camera`, `nvr`), `role`, and
+`site`; unknown fields are rejected. An empty body queues an inventory-wide
+sweep. The run finishes asynchronously. The camera/NVR schedule uses the same
+filters from `NETCOMPLY_CAMERA_SWEEP_ROLE` and `NETCOMPLY_CAMERA_SWEEP_SITE`.
+`GET /api/v1/collection/status` reports the active/last run,
 including active and last-completed sweep coverage separately; scoped
 `observe_task` runs never replace the fleet summary. A valid active lease returns
 `COLLECTION_ALREADY_RUNNING`; an unavailable worker returns

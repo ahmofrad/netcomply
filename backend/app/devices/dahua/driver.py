@@ -23,9 +23,12 @@ from app.core.errors import (
     ParsingFailedError,
 )
 from app.core.security import redact_text
+from app.devices.base.camera_http import CameraRequestGuard, mark_auth_failure
 from app.devices.base.driver import ConnectionTarget
 from app.devices.base.models import (
+    CameraChannel,
     CameraHealth,
+    CameraRecording,
     CameraStorageDevice,
     CameraStream,
     DeviceFacts,
@@ -47,6 +50,9 @@ _MACHINE_NAME = "/cgi-bin/magicBox.cgi?action=getMachineName"
 _CURRENT_TIME = "/cgi-bin/global.cgi?action=getCurrentTime"
 _ENCODE_CONFIG = "/cgi-bin/configManager.cgi?action=getConfig&name=Encode"
 _STORAGE_INFO = "/cgi-bin/storageDevice.cgi?action=getDeviceAllInfo"
+_RECORD_STATE = "/cgi-bin/recordManager.cgi?action=getRecordState"
+_REMOTE_DEVICE = "/cgi-bin/configManager.cgi?action=getConfig&name=RemoteDevice"
+_REMOTE_DEVICE_RE = re.compile(r"^table\.RemoteDevice\[(\d+)\]\.(.+)$")
 
 _OK_STATES = {
     "ok",
@@ -141,18 +147,25 @@ def _is_problem(value: str | None) -> bool:
 
 class DahuaCgiDriver:
     platform = "dahua"
+    vendor_name = "dahua"
 
     SUPPORTED = {
         "device.get_facts",
         "camera.get_health",
         "camera.list_streams",
         "camera.list_storage",
+        "camera.get_recording",
     }
 
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self._client: httpx.AsyncClient | None = None
         self._transport = transport
         self._target: ConnectionTarget | None = None
+        self._guard = CameraRequestGuard()
+        self.last_unread: list[str] = []
+
+    def set_auth_failure_handler(self, handler) -> None:
+        self._guard.on_auth_failure = handler
 
     def supported_capabilities(self) -> set[str]:
         return set(self.SUPPORTED)
@@ -208,7 +221,8 @@ class DahuaCgiDriver:
     ) -> bytes | None:
         assert self._client is not None
         try:
-            response = await self._client.get(path)
+            host = self._target.host if self._target is not None else ""
+            response = await self._guard.get(self._client, path, host=host)
         except httpx.TimeoutException as exc:
             raise CommandTimeoutError(f"The Dahua camera request timed out (GET {path}).") from exc
         except httpx.HTTPError as exc:
@@ -223,6 +237,8 @@ class DahuaCgiDriver:
                 "The Dahua camera management interface could not be reached."
             ) from exc
         if response.status_code == 401:
+            if self._target is not None:
+                mark_auth_failure(self._target.host)
             raise AuthenticationFailedError(
                 "Authentication failed for the Dahua camera API. Check the credential profile "
                 "and camera account permissions."
@@ -306,10 +322,19 @@ class DahuaCgiDriver:
             (model, serial, firmware, hardware_version, device_name)
         ):
             raise ParsingFailedError("Dahua system info response has no identifying fields.")
+        values = {
+            "model": model,
+            "serial_number": serial,
+            "os_version": firmware,
+            "device_name": device_name,
+            "mac_address": mac,
+            "hardware_version": hardware_version,
+        }
+        self.last_unread = [name for name, value in values.items() if not value]
         return DeviceFacts(
             hostname=self._target.hostname,
-            vendor="dahua",
-            platform="dahua",
+            vendor=self.vendor_name,
+            platform=self.platform,
             model=model,
             serial_number=serial,
             os_version=firmware,
@@ -366,11 +391,20 @@ class DahuaCgiDriver:
             )
             if len(out) >= _MAX_STREAMS:
                 break
+        unread: list[str] = []
+        if not out:
+            unread.append("streams")
+        else:
+            for field in ("enabled", "resolution", "codec", "frame_rate", "bitrate_kbps"):
+                if all(getattr(row, field) is None for row in out):
+                    unread.append(f"stream.{field}")
+        self.last_unread = unread
         return out
 
     async def list_storage(self) -> list[CameraStorageDevice]:
         raw = await self._get_text(_STORAGE_INFO, allow_empty=True)
         if raw is None or not raw.strip():
+            self.last_unread = ["storage"]
             return []
         data = _parse_kv(raw)
         info: dict[int, dict[str, Any]] = {}
@@ -440,6 +474,90 @@ class DahuaCgiDriver:
                     free_bytes=free,
                 )
             )
+        unread: list[str] = []
+        if not out:
+            unread.append("storage")
+        else:
+            for field in ("status", "total_bytes", "free_bytes"):
+                if all(getattr(row, field) is None for row in out):
+                    unread.append(f"storage.{field}")
+        self.last_unread = unread
+        return out
+
+    async def get_recording(self) -> CameraRecording:
+        """Read recording state only. This never downloads video or tracks."""
+        raw = await self._get_text(_RECORD_STATE, optional=True)
+        if not raw:
+            self.last_unread = ["recording"]
+            return CameraRecording(
+                available=False,
+                supported=True,
+                message="The recording state endpoint was not available.",
+            )
+        try:
+            data = _parse_kv(raw)
+        except ParsingFailedError as exc:
+            self.last_unread = ["recording"]
+            return CameraRecording(available=False, supported=True, message=str(exc))
+        status = _kv_get(data, "recording", "record", "status", "recordState")
+        recording = _to_bool(status)
+        if recording is None and status:
+            lowered = status.strip().lower()
+            if lowered in {"recording", "active", "running"}:
+                recording = True
+            elif lowered in {"idle", "stopped", "inactive"}:
+                recording = False
+        last_recorded = _kv_get(
+            data, "lastRecordTime", "last_record_time", "lastRecordedTime", "endTime"
+        )
+        tracks_total = _to_int(_kv_get(data, "tracks", "trackCount", "total"))
+        tracks_recording = _to_int(
+            _kv_get(data, "recordingTracks", "activeTracks", "recordingCount")
+        )
+        available = bool(status or last_recorded or tracks_total)
+        if tracks_recording is not None and recording is None:
+            recording = tracks_recording > 0
+        self.last_unread = [] if available else ["recording"]
+        return CameraRecording(
+            available=available,
+            supported=True,
+            recording=recording,
+            tracks_total=tracks_total,
+            tracks_recording=tracks_recording,
+            last_recorded_at=last_recorded,
+            message=None if available else "Recording state was not reported.",
+        )
+
+    async def list_channels(self) -> list[CameraChannel]:
+        """Read NVR remote device channel metadata. No live video is requested."""
+        raw = await self._get_text(_REMOTE_DEVICE, optional=True)
+        if not raw:
+            self.last_unread = ["channels"]
+            return []
+        try:
+            data = _parse_kv(raw)
+        except ParsingFailedError:
+            self.last_unread = ["channels"]
+            return []
+        grouped: dict[int, dict[str, str]] = {}
+        for key, value in data.items():
+            match = _REMOTE_DEVICE_RE.match(key)
+            if match is None:
+                continue
+            grouped.setdefault(int(match.group(1)), {})[match.group(2).lower()] = value
+        out: list[CameraChannel] = []
+        for index in sorted(grouped)[:_MAX_STREAMS]:
+            fields = grouped[index]
+            out.append(
+                CameraChannel(
+                    channel_id=str(index + 1),
+                    name=fields.get("name"),
+                    source_ip=fields.get("address") or fields.get("ip"),
+                    source_mac=fields.get("mac") or fields.get("macaddress"),
+                    enabled=_to_bool(fields.get("enable")),
+                )
+            )
+        self.last_unread = [] if out else ["channels"]
         return out
 
     async def get_health(self) -> CameraHealth:
@@ -466,12 +584,22 @@ class DahuaCgiDriver:
             )
         )
         rows = await self.list_storage()
+        storage_unread = list(self.last_unread)
         problems = sum(
             1 for row in rows if _is_problem(row.status) or _is_problem(row.health)
         )
+        values = {
+            "uptime_seconds": uptime,
+            "current_time": current_time,
+            "cpu_usage_percent": cpu,
+            "memory_usage_percent": memory,
+        }
+        unread = [name for name, value in values.items() if value is None]
+        unread.extend(item for item in storage_unread if item not in unread)
+        self.last_unread = unread
         return CameraHealth(
-            vendor="dahua",
-            platform="dahua",
+            vendor=self.vendor_name,
+            platform=self.platform,
             uptime_seconds=uptime,
             current_time=current_time,
             cpu_usage_percent=cpu,
@@ -480,3 +608,11 @@ class DahuaCgiDriver:
             storage_problems=problems,
             health="warning" if problems else "ok",
         )
+
+
+class DahuaNvrDriver(DahuaCgiDriver):
+    """Read-only Dahua NVR monitoring over the same CGI resources."""
+
+    platform = "nvr"
+    vendor_name = "dahua"
+    SUPPORTED = set(DahuaCgiDriver.SUPPORTED) | {"camera.list_channels"}

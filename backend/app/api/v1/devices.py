@@ -103,7 +103,7 @@ async def create_device(
 class NetboxImportPreview(BaseModel):
     model_config = ConfigDict(extra="forbid")
     device_kind: Literal[
-        "switch", "firewall", "ftd", "server", "storage", "router", "camera"
+        "switch", "firewall", "ftd", "server", "storage", "router", "camera", "nvr"
     ] = "switch"
 
 
@@ -188,6 +188,19 @@ async def get_device(
 
 
 # ---------------------------------------------------------------- sites
+
+
+@router.get("/{device_id}/impact", response_model=dict)
+async def get_device_impact(
+    device_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require("device.read")),
+):
+    """Show linked cameras for an NVR, or linked NVRs for a camera."""
+    from app.inventory.camera_service import camera_impact
+
+    device = await InventoryService(session).get_device(device_id)
+    return await camera_impact(session, device)
 
 
 @sites_router.get("", response_model=list[SiteOut])

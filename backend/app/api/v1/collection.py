@@ -6,7 +6,11 @@ on NETCOMPLY_COLLECTION_INTERVAL_SECONDS regardless.
 
 from __future__ import annotations
 
+import uuid
+from typing import Literal
+
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import CurrentUser, require
@@ -17,14 +21,31 @@ from app.inventory.collection_service import CollectionService
 router = APIRouter(prefix="/collection", tags=["collection"])
 
 
+class CollectionRunIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    device_types: list[Literal["camera", "nvr"]] | None = None
+    role: str | None = None
+    site: str | None = None
+    device_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)
+
+
 @router.post("/run", status_code=202)
 async def trigger_collection(
+    payload: CollectionRunIn | None = None,
     session: AsyncSession = Depends(get_db),
     current: CurrentUser = Depends(require("device.test")),
 ):
-    """Queue one collection sweep without blocking the request on devices."""
+    """Queue one collection sweep without blocking the request on devices.
+
+    A camera/NVR sweep can be narrowed by role or site. With no body the
+    normal inventory sweep runs for every enabled device.
+    """
+    filters = (
+        payload.model_dump(mode="json", exclude_none=True) if payload is not None else None
+    )
     run = await CollectionService(session, get_runner()).request_run(
-        trigger="manual", actor=current
+        trigger="manual", actor=current, filters=filters or None
     )
     return {"id": str(run.id), "status": "QUEUED"}
 

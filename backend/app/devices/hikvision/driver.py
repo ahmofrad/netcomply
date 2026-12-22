@@ -24,9 +24,12 @@ from app.core.errors import (
     ParsingFailedError,
 )
 from app.core.security import redact_text
+from app.devices.base.camera_http import CameraRequestGuard, mark_auth_failure
 from app.devices.base.driver import ConnectionTarget
 from app.devices.base.models import (
+    CameraChannel,
     CameraHealth,
+    CameraRecording,
     CameraStorageDevice,
     CameraStream,
     DeviceFacts,
@@ -43,6 +46,8 @@ _SYSTEM_STATUS = "/ISAPI/System/status"
 _STREAM_CHANNELS = "/ISAPI/Streaming/channels"
 _STORAGE = "/ISAPI/ContentMgmt/Storage"
 _STORAGE_DETECTION = "/ISAPI/Smart/storageDetection"
+_RECORD_STATUS = "/ISAPI/ContentMgmt/record/status"
+_INPUT_CHANNELS = "/ISAPI/ContentMgmt/InputProxy/channels"
 
 _OK_STATES = {
     "ok",
@@ -257,18 +262,25 @@ def _storage_from_row(row: dict[str, Any]) -> CameraStorageDevice:
 
 class HikvisionIsapiDriver:
     platform = "isapi"
+    vendor_name = "hikvision"
 
     SUPPORTED = {
         "device.get_facts",
         "camera.get_health",
         "camera.list_streams",
         "camera.list_storage",
+        "camera.get_recording",
     }
 
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self._client: httpx.AsyncClient | None = None
         self._transport = transport
         self._target: ConnectionTarget | None = None
+        self._guard = CameraRequestGuard()
+        self.last_unread: list[str] = []
+
+    def set_auth_failure_handler(self, handler) -> None:
+        self._guard.on_auth_failure = handler
 
     def supported_capabilities(self) -> set[str]:
         return set(self.SUPPORTED)
@@ -324,7 +336,8 @@ class HikvisionIsapiDriver:
     ) -> bytes | None:
         assert self._client is not None
         try:
-            response = await self._client.get(path)
+            host = self._target.host if self._target is not None else ""
+            response = await self._guard.get(self._client, path, host=host)
         except httpx.TimeoutException as exc:
             raise CommandTimeoutError(
                 f"The Hikvision camera request timed out (GET {path})."
@@ -341,6 +354,8 @@ class HikvisionIsapiDriver:
                 "The Hikvision camera management interface could not be reached."
             ) from exc
         if response.status_code == 401:
+            if self._target is not None:
+                mark_auth_failure(self._target.host)
             raise AuthenticationFailedError(
                 "Authentication failed for the Hikvision camera API. Check the credential "
                 "profile and camera account permissions."
@@ -388,10 +403,18 @@ class HikvisionIsapiDriver:
             os_version = f"{firmware} ({released})"
         elif firmware:
             os_version = firmware
+        values = {
+            "model": model,
+            "serial_number": serial,
+            "os_version": os_version,
+            "device_name": device_name,
+            "mac_address": mac,
+        }
+        self.last_unread = [name for name, value in values.items() if not value]
         return DeviceFacts(
             hostname=self._target.hostname,
-            vendor="hikvision",
-            platform="isapi",
+            vendor=self.vendor_name,
+            platform=self.platform,
             model=model,
             serial_number=serial,
             os_version=os_version,
@@ -438,7 +461,16 @@ class HikvisionIsapiDriver:
         return out
 
     async def list_streams(self) -> list[CameraStream]:
-        return await self._stream_rows()
+        rows = await self._stream_rows()
+        unread: list[str] = []
+        if not rows:
+            unread.append("streams")
+        else:
+            for field in ("enabled", "resolution", "codec", "frame_rate", "bitrate_kbps"):
+                if all(getattr(row, field) is None for row in rows):
+                    unread.append(f"stream.{field}")
+        self.last_unread = unread
+        return rows
 
     async def _storage_rows(self) -> list[dict[str, Any]]:
         content = await self._get_bytes(_STORAGE, allow_empty=True)
@@ -449,7 +481,112 @@ class HikvisionIsapiDriver:
 
     async def list_storage(self) -> list[CameraStorageDevice]:
         rows = await self._storage_rows()
-        return [_storage_from_row(row) for row in rows[:_MAX_STORAGE]]
+        out = [_storage_from_row(row) for row in rows[:_MAX_STORAGE]]
+        unread: list[str] = []
+        if not out:
+            unread.append("storage")
+        else:
+            for field in ("status", "total_bytes", "free_bytes"):
+                if all(getattr(row, field) is None for row in out):
+                    unread.append(f"storage.{field}")
+        self.last_unread = unread
+        return out
+
+    async def get_recording(self) -> CameraRecording:
+        """Read recording state only. This never downloads video or tracks."""
+        content = await self._get_bytes(_RECORD_STATUS, optional=True)
+        if not content:
+            self.last_unread = ["recording"]
+            return CameraRecording(
+                available=False,
+                supported=True,
+                message="The recording status endpoint was not available.",
+            )
+        try:
+            parsed = _parse_xml(content)
+        except ParsingFailedError as exc:
+            self.last_unread = ["recording"]
+            return CameraRecording(available=False, supported=True, message=str(exc))
+        tracks = _find_entries(parsed, "track") or _find_entries(parsed, "record_track")
+        status_text = _find_value(
+            parsed,
+            "recording_status",
+            "record_status",
+            "status",
+            "recording",
+            "record_enable",
+        )
+        lowered = (status_text or "").strip().lower()
+        recording: bool | None = None
+        if lowered in _TRUE or lowered in {"recording", "active", "running"}:
+            recording = True
+        elif lowered in _FALSE or lowered in {"idle", "stopped", "inactive"}:
+            recording = False
+        elif status_text is None:
+            recording = None
+        tracks_total = len(tracks) if tracks else _to_int(
+            _find_value(parsed, "track_number", "track_count", "max_track")
+        )
+        tracks_recording: int | None = None
+        if tracks:
+            count = 0
+            for row in tracks:
+                state = str(
+                    _find_value(row, "status", "track_status", "recording_status", "enabled")
+                    or ""
+                ).lower()
+                if state in _TRUE or state in {"recording", "active", "running"}:
+                    count += 1
+            tracks_recording = count
+        last_recorded = _find_value(
+            parsed, "last_record_time", "last_recorded_time", "last_record"
+        )
+        available = bool(status_text or tracks or last_recorded)
+        if tracks_recording is not None and recording is None:
+            recording = tracks_recording > 0
+        self.last_unread = [] if available else ["recording"]
+        return CameraRecording(
+            available=available,
+            supported=True,
+            recording=recording,
+            tracks_total=tracks_total,
+            tracks_recording=tracks_recording,
+            last_recorded_at=last_recorded,
+            message=None if available else "Recording state was not reported.",
+        )
+
+    async def list_channels(self) -> list[CameraChannel]:
+        """Read NVR input channel metadata. No live video is requested."""
+        content = await self._get_bytes(_INPUT_CHANNELS, optional=True)
+        if not content:
+            self.last_unread = ["channels"]
+            return []
+        try:
+            parsed = _parse_xml(content)
+        except ParsingFailedError:
+            self.last_unread = ["channels"]
+            return []
+        entries = _find_entries(parsed, "input_proxy_channel") or _find_entries(
+            parsed, "ip_channel"
+        )
+        out: list[CameraChannel] = []
+        for index, row in enumerate(entries[:_MAX_STREAMS]):
+            channel_id = _find_value(row, "id", "channel_id") or str(index + 1)
+            out.append(
+                CameraChannel(
+                    channel_id=channel_id,
+                    name=_find_value(row, "name", "channel_name", "device_name"),
+                    source_ip=_find_value(
+                        row, "source_ip", "source_i_p", "ip_address", "i_p", "ip", "address"
+                    ),
+                    source_mac=_find_value(
+                        row, "source_mac", "source_m_a_c", "mac_address", "m_a_c", "mac"
+                    ),
+                    enabled=_to_bool(_find_value(row, "enabled", "enable")),
+                )
+            )
+        self.last_unread = [] if out else ["channels"]
+        return out
 
     async def _detection_problems(self) -> int | None:
         try:
@@ -516,7 +653,16 @@ class HikvisionIsapiDriver:
         if all(value is None for value in (uptime, current_time, cpu, memory)):
             raise ParsingFailedError("Hikvision status response has no health fields.")
 
+        values = {
+            "uptime_seconds": uptime,
+            "current_time": current_time,
+            "cpu_usage_percent": cpu,
+            "memory_usage_percent": memory,
+        }
+        unread = [name for name, value in values.items() if value is None]
         rows = await self._storage_rows()
+        if not rows:
+            unread.append("storage")
         problems = sum(
             1
             for row in rows
@@ -528,9 +674,10 @@ class HikvisionIsapiDriver:
         detection = await self._detection_problems()
         if detection is not None:
             problems = max(problems, detection)
+        self.last_unread = unread
         return CameraHealth(
-            vendor="hikvision",
-            platform="isapi",
+            vendor=self.vendor_name,
+            platform=self.platform,
             uptime_seconds=uptime,
             current_time=current_time,
             cpu_usage_percent=cpu,
@@ -539,3 +686,11 @@ class HikvisionIsapiDriver:
             storage_problems=problems,
             health="warning" if problems else "ok",
         )
+
+
+class HikvisionNvrDriver(HikvisionIsapiDriver):
+    """Read-only Hikvision NVR monitoring over the same ISAPI resources."""
+
+    platform = "nvr"
+    vendor_name = "hikvision"
+    SUPPORTED = set(HikvisionIsapiDriver.SUPPORTED) | {"camera.list_channels"}

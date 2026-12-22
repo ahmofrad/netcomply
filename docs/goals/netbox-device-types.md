@@ -205,7 +205,7 @@ Decisions:
       are added.
 - [ ] Live lab validation note in `DEVICE_DRIVERS.md` against a real CCR-1016.
 
-### 5. Hikvision and Dahua cameras — IMPLEMENTED (read-only; lab validation pending)
+### 5. Hikvision and Dahua cameras — IMPLEMENTED (read-only; follow-ups done; lab validation pending)
 
 Target: 100 devices returned, 95 with an IP.
 Decisions (researched 2026-12-21):
@@ -222,9 +222,10 @@ Decisions (researched 2026-12-21):
   (migration `0027_device_role_camera`). Keep vendor values `hikvision` and
   `dahua`.
 - NetBox import: add `device_kind=camera`; map role `camera` plus Hikvision
-  DS-2CD to `hikvision`/`isapi`/`camera`/`camera`/HTTPS 443 and Dahua to
-  `dahua`/`dahua`/`camera`/`camera`/HTTPS 443. Other vendors, non-DS-2CD
-  Hikvision models, and rows without a management IP stay unsupported.
+  DS-2CD/2DE/2DF/2DY/2XC (optional leading `i`) to
+  `hikvision`/`isapi`/`camera`/`camera`/HTTPS 443 and Dahua to
+  `dahua`/`dahua`/`camera`/`camera`/HTTPS 443. Other vendors, other Hikvision
+  models, and rows without a management IP stay unsupported.
 - Plan: item 5 scope plan below.
 
 - [x] Research: Hikvision ISAPI and Dahua CGI HTTP APIs, auth, TLS, health,
@@ -244,13 +245,51 @@ Decisions (researched 2026-12-21):
 - [x] Docs: `DEVICE_DRIVERS.md` §25l, `CAPABILITIES.md`, `SECURITY.md`,
       `TESTING.md`, `PRD.md`, `STATES.md`, `DATA_MODEL.md`, `API.md`,
       `.env.example`.
-- [ ] Live lab validation against real Hikvision and Dahua cameras.
+- [ ] Live lab validation against real Hikvision and Dahua cameras (blocked
+      2026-12-22: no lab devices or credentials). Checklist is in
+      `DEVICE_DRIVERS.md` §25l.
+- [x] Follow-ups implemented: shared lockout-safe HTTP guard (per-host
+      concurrency, transient-only retries, 401 cooldown); scheduled
+      camera/NVR sweeps by role and site plus API filters; deterministic
+      camera compliance checks; read-only Hikvision/Dahua NVR drivers;
+      expanded Hikvision camera family and NVR NetBox import; NVR-camera
+      links and `/devices/{id}/impact`; unread/unsupported data reporting in
+      observations, checks, and task results. Migration
+      `0028_camera_monitoring`.
 
-### 6. NVRs (Hikvision, Uniview, Dahua, Exsem)
+### 6. NVRs (Hikvision and Dahua) — IMPLEMENTED (read-only; lab validation pending)
 
-Target: 64 devices returned, 34 with an IP.
-Depends on the camera API decision; likely read-only health/recording status
-first.
+Target: 64 devices returned, 34 with an IP, including Hikvision, Uniview,
+Dahua, and Exsem. Hikvision and Dahua NVRs are implemented through read-only
+NVR subclasses; other vendors stay unsupported.
+
+Decisions:
+- Management path: same native HTTPS APIs as cameras. Hikvision NVRs use ISAPI
+  (`hikvision`/`nvr`), Dahua NVRs use CGI (`dahua`/`nvr`), HTTPS 443, HTTP
+  Digest, TLS TOFU/CA. One shared lockout-safe request guard applies.
+- Scope: **read-only facts, health, configured streams, and storage**. No NVR
+  channel, recording, or configuration writes and no video, audio, snapshots,
+  or recordings.
+- Identity: new predefined role `nvr` (migration `0028_camera_monitoring`),
+  `device_type=nvr`, `platform=nvr`. Frontend form and device validation accept
+  the role and platform.
+- NetBox import: add `device_kind=nvr`; map Hikvision models DS-7xxx/8xxx/96xx
+  to `hikvision`/`nvr`/`nvr`/`nvr`/HTTPS 443 and Dahua NVR/HCVR models to
+  `dahua`/`nvr`/`nvr`/`nvr`/HTTPS 443. Other NVR vendors and unsupported models
+  stay unsupported.
+- Links: camera records with explicit reviewed NVR fields or an NVR parent
+  create `camera_links` rows on confirmation. Links resolve after all imported
+  devices exist, independent of preview order.
+
+- [x] Add `nvr` role (migration 0028), platform, device type, schemas, frontend
+      role/type/platform/vendor options, and NetBox NVR selector option.
+- [x] Add read-only Hikvision/Dahua NVR subclasses registered on platform `nvr`.
+- [x] Add camera evidence/checks, unread reporting, role/site sweep filters,
+      NVR-camera links, `/devices/{id}/impact`, and camera.get_checks.
+- [x] Unit and integration tests; docs and `.env.example` updates.
+- [ ] Live lab validation against real Hikvision and Dahua NVRs (blocked
+      2026-12-22: no lab devices or credentials). Checklist is in
+      `DEVICE_DRIVERS.md` §25l.
 
 ### 7. Non-Cisco access switches
 
@@ -974,3 +1013,19 @@ against a real iLO.
   against test Postgres with migration 0027 applied, frontend typecheck and
   Vitest (68 passed). Remaining: live lab validation against real Hikvision
   and Dahua cameras.
+- 2026-12-22: Camera/NVR follow-ups implemented: shared `CameraRequestGuard`
+  (per-host concurrency, transient-only retry, 401 cooldown, no retry on
+  401/403); deterministic `evaluate_camera_checks` and stored
+  `camera_observations`; read-only Hikvision/Dahua NVR subclasses with `nvr`
+  role/platform/device type; expanded Hikvision camera family and NVR NetBox
+  import; `camera_links` and `/devices/{id}/impact` with order-independent
+  link resolution; scheduled camera/NVR sweeps filtered by role/site and
+  optional `/collection/run` filters; `camera.get_checks` plus unread/unsupported
+  reporting in observations, checks, task results, and frontend; migration
+  `0028_camera_monitoring`; docs, `.env.example`, and lab checklist. Checks
+  passed: backend unit suite (654 passed), focused camera/NetBox/scheduler
+  tests, integration camera/NetBox tests with migration 0028 (19 passed),
+  Ruff and mypy on changed files, frontend typecheck and Vitest (68 passed).
+  Live lab validation against real Hikvision/Dahua cameras and NVRs is
+  **blocked**: no lab devices or credentials are available. The checklist is
+  in `DEVICE_DRIVERS.md` §25l; do not claim live validation until it is done.

@@ -1192,19 +1192,27 @@ that before production use.
 
 ---
 
-## 25l. Hikvision and Dahua Camera Drivers (HTTPS, read-only)
+## 25l. Hikvision and Dahua Cameras and NVRs (HTTPS, read-only)
 
-Hikvision DS-2CD and Dahua cameras are monitored read-only over their native
-HTTPS APIs. Both use HTTP Digest authentication, deterministic parsers, TLS
-TOFU pinning, and GET-only metadata requests. No video, audio, snapshot, or
-recording is fetched, and no camera write capability exists.
+Hikvision and Dahua cameras and NVRs are monitored read-only over their native
+HTTPS APIs. An optional generic ONVIF driver covers other camera brands when
+NetBox mapping is explicitly enabled. All drivers use HTTP Digest
+authentication, deterministic parsers, and TLS TOFU pinning. Hikvision/Dahua
+send GET metadata requests; ONVIF sends only fixed read-only SOAP POST actions
+(GetDeviceInformation, GetSystemDateAndTime, GetProfiles). No video, audio,
+snapshot, or recording content is fetched, and no camera or NVR write
+capability exists.
 
 ```text
-Drivers:   HikvisionIsapiDriver (app/devices/hikvision/driver.py)
-           DahuaCgiDriver (app/devices/dahua/driver.py)
-Platform:  vendor hikvision / platform isapi
-           vendor dahua / platform dahua
-           device type camera, role camera, transport https (default port 443)
+Drivers:   HikvisionIsapiDriver (camera: app/devices/hikvision/driver.py)
+           HikvisionNvrDriver   (NVR subclass, same module)
+           DahuaCgiDriver       (camera: app/devices/dahua/driver.py)
+           DahuaNvrDriver       (NVR subclass, same module)
+Platform:  vendor hikvision / platform isapi, device_type camera, role camera
+           vendor dahua / platform dahua, device_type camera, role camera
+           vendor hikvision / platform nvr, device_type nvr, role nvr
+           vendor dahua / platform nvr, device_type nvr, role nvr
+           transport https (default port 443)
 
 Settings:
   NETCOMPLY_HIKVISION_VERIFY_TLS     false by default (TOFU pinning)
@@ -1213,6 +1221,20 @@ Settings:
   NETCOMPLY_DAHUA_VERIFY_TLS         false by default (TOFU pinning)
   NETCOMPLY_DAHUA_CA_BUNDLE          optional CA bundle path
   NETCOMPLY_DAHUA_TIMEOUT_SECONDS    30
+  NETCOMPLY_CAMERA_MAX_CONCURRENT_PER_HOST 1
+  NETCOMPLY_CAMERA_RETRY_ATTEMPTS    1
+  NETCOMPLY_CAMERA_RETRY_BACKOFF_SECONDS 1.0
+  NETCOMPLY_CAMERA_AUTH_FAILURE_COOLDOWN_SECONDS 300
+  NETCOMPLY_CAMERA_SWEEP_ENABLED     true
+  NETCOMPLY_CAMERA_SWEEP_INTERVAL_SECONDS 3600
+  NETCOMPLY_CAMERA_SWEEP_ROLE        empty = all camera and nvr devices
+  NETCOMPLY_CAMERA_SWEEP_SITE        empty = all sites
+  NETCOMPLY_CAMERA_SWEEP_SCHEDULES_JSON  optional JSON list of named schedules
+  NETCOMPLY_CAMERA_SWEEP_JITTER_SECONDS  0 by default; random delay per run
+  NETCOMPLY_ONVIF_VERIFY_TLS         false by default (TOFU pinning)
+  NETCOMPLY_ONVIF_CA_BUNDLE          optional CA bundle path
+  NETCOMPLY_ONVIF_TIMEOUT_SECONDS    30
+  NETCOMPLY_CAMERA_ONVIF_IMPORT_ENABLED false by default (opt-in NetBox map)
 
 Credentials (credential profile):
   username/password = dedicated camera read account, sent with HTTP Digest over
@@ -1232,6 +1254,8 @@ Hikvision ISAPI endpoints (GET, XML, bounded 2 MB / 64 streams / 32 storage):
                                     codec, frame rate, bitrate)
   /ISAPI/ContentMgmt/Storage        HDD/SD/NAS storage list
   /ISAPI/Smart/storageDetection     optional health state (ignored when absent)
+  /ISAPI/ContentMgmt/record/status  optional recording/track state metadata
+  /ISAPI/ContentMgmt/InputProxy/channels  NVR input channel IP/MAC metadata
 
 Dahua CGI endpoints (GET, key=value, bounded 2 MB / 64 streams / 32 storage):
   /cgi-bin/magicBox.cgi?action=getSystemInfoNew (fallback getSystemInfo),
@@ -1240,23 +1264,70 @@ Dahua CGI endpoints (GET, key=value, bounded 2 MB / 64 streams / 32 storage):
   /cgi-bin/global.cgi?action=getCurrentTime
   /cgi-bin/configManager.cgi?action=getConfig&name=Encode
   /cgi-bin/storageDevice.cgi?action=getDeviceAllInfo
+  /cgi-bin/recordManager.cgi?action=getRecordState  optional recording state
+  /cgi-bin/configManager.cgi?action=getConfig&name=RemoteDevice  NVR channels
 
-Reads (OBSERVE/read/LOW, no approval):
+Reads (OBSERVE/read/LOW, no approval; platforms isapi, dahua, nvr):
   device.get_facts        model, serial, firmware/hardware versions, device
                           name, MAC where reported
   camera.get_health       uptime, current time, CPU/memory where reported,
                           storage device count and problem count, health ok or
-                          warning
+                          warning; missing fields make health warning only
+                          when unread checks report them, not from optional fields
   camera.list_streams     configured channel streams (main/sub on Dahua);
                           configuration only, not proof of live video
   camera.list_storage     SD card/HDD/NAS name, type, status, health, capacity
                           in bytes where reported; empty list when no storage
+  camera.get_recording    optional recording state, active tracks, and last
+                          recorded time metadata; no recording content
+  camera.list_channels    NVR input channels with source IP/MAC metadata for
+                          link discovery proposals; no live video
+  camera.get_checks       database-only read of the latest stored observation:
+                          firmware, TLS certificate expiry, storage health,
+                          capacity, retention forecast, streams, recording
+                          status, clock drift, CPU/memory, unread data, changes,
+                          and NVR/camera impact with upstream context. Thresholds
+                          default to 30 days, 10% free, 5 min, 90%, 90%, and
+                          7 retention days; they can be overridden per site or
+                          device. Returns available=false before any sweep.
+
+NVR support: HikvisionNvrDriver and DahuaNvrDriver are read-only subclasses of
+the camera drivers with platform nvr. They use the same ISAPI/CGI endpoints,
+capabilities, parsers, and no-write rules. NVR facts record platform nvr; NVR
+streams and storage use the same normalized rows. No channel, recording, or
+NVR configuration write capability exists.
+
+Shared request guard (`app/devices/base/camera_http.py`): all camera/NVR
+drivers use CameraRequestGuard. It limits concurrent requests per host, retries
+only transient HTTP 429/502/503/504 and network failures with bounded backoff,
+and never retries HTTP 401/403. A failed 401 starts a process-local cooldown and
+an async callback stores a database-shared `camera_host_cooldowns` row with an
+audit event. Connections check the database cooldown before opening, so another
+worker also fails fast instead of retrying bad credentials and locking the
+account. Clearing a cooldown is an audited admin action.
+
+Collection evidence and checks: inventory sweeps for camera/NVR devices store
+append-only camera_observations rows with normalized health, streams, storage,
+recording metadata, channel discovery, deterministic checks_json, unread_json,
+retention_json, and changes_json. If health fails with authentication failure,
+the sweep stops remaining camera calls for that device. The collector compares
+the previous observation to detect changes, forecasts storage exhaustion from
+free-space change between the two latest observations, and turns NVR channel
+IPs/names into proposed camera links for review; unmatched channels stay orphan
+entries. New warning/critical checks create in-app and external alerts; policy
+camera findings also alert on open/reopen. GET /api/v1/devices/{id}/impact
+reports confirmed links plus latest-topology upstream switch port context. The
+camera/NVR schedule supports multiple named JSON schedules with per-schedule
+role/site/device type filters and optional jitter; manual sweeps accept
+optional device_types, role, site, and device_ids. Unread data is shown in task
+results, checks, and the fleet report; unknown data is never shown as healthy.
 
 Writes: none. Privacy masks, lens/PTZ, recording, stream disable, reboot,
-handling firmware, and user changes need a separate PRD decision and safety
-design. Cameras also do not support interface.list, config backup/diff/save,
-cli.show, or switch/firewall capabilities. Collection saves facts only and
-skips the interface stage for platforms without interface.list.
+firmware, user changes, and NVR channel/recording writes need a separate PRD
+decision and safety design. Cameras and NVRs also do not support
+interface.list, config backup/diff/save, cli.show, or switch/firewall
+capabilities. Collection saves facts and camera evidence and skips the
+interface stage for platforms without interface.list.
 
 Error mapping: timeout -> COMMAND_TIMEOUT; TLS/DNS/connection failure ->
 DEVICE_UNREACHABLE; 401 -> AUTHENTICATION_FAILED (no retry loop); 403 or
@@ -1265,10 +1336,43 @@ permission/support message; empty, malformed, oversized, or unrecognized
 body -> PARSING_FAILED. Error text is redacted with redact_text.
 
 Status: implemented with sanitized Hikvision XML and Dahua key=value fixtures
-(tests/unit/test_camera_drivers.py and tests/integration/test_camera_ops.py),
-including Digest auth, lockout-safe 401 handling, read-only enforcement,
-NetBox camera import, and permissions. NOT yet validated against real
-Hikvision or Dahua cameras; do that before production use.
+(tests/unit/test_camera_drivers.py, tests/unit/test_camera_monitoring.py, and
+tests/integration/test_camera_ops.py), including Digest auth, shared request
+guard, lockout-safe 401 cooldown, read-only enforcement, deterministic checks,
+unread reporting, NVR drivers, camera evidence persistence, NVR impact links,
+NetBox camera/NVR import and links, scheduled filters, and permissions.
+Integration tests run against test PostgreSQL through migration
+`0029_camera_followups`; NetBox NVR/camera link tests pass. Follow-up tests
+cover thresholds, retention forecast, change detection, recording/channel
+metadata, proposed links, shared cooldown callbacks, ONVIF fixed read actions,
+multiple schedules, fleet health, history, and reports. NOT yet validated
+against real Hikvision, Dahua, ONVIF cameras, or NVRs; live lab validation is
+blocked because no lab devices or credentials are available.
+
+### Lab validation checklist (pending, blocked 2026-12-22)
+
+- [ ] Use a dedicated read-only camera/NVR account for each vendor; confirm the
+      account gets no write permission and record model and firmware versions.
+- [ ] Verify TOFU certificate fingerprint pinning, then CA-bundle or verify=true
+      validation, and confirm certificate expiry is stored and reported.
+- [ ] Run facts, health, streams, storage, recording, and one checks sweep.
+      Confirm checks match device evidence and missing fields stay unknown/unread.
+- [ ] Confirm Hikvision/Dahua send only GET metadata requests, and ONVIF sends
+      only the fixed read SOAP actions; no video, audio, snapshot, recording
+      content, PUT/PATCH/DELETE, or camera/NVR writes.
+- [ ] Confirm one failed 401 starts a cooldown visible in /api/v1/cameras/cooldowns
+      and later calls do not retry or lock the account; confirm 403 and
+      unsupported endpoints report clearly.
+- [ ] Verify multiple scheduled sweeps with jitter, manual selected-device
+      sweeps, and fleet health/CSV export cover only the selected devices.
+- [ ] Verify NVR channel discovery creates proposed links, confirm/dismiss works,
+      orphan channels appear, and /devices/{id}/impact plus upstream port context
+      are correct. Check site/device threshold overrides and change history.
+- [ ] Optional ONVIF: enable NETCOMPLY_CAMERA_ONVIF_IMPORT_ENABLED, import one
+      non-Hikvision/Dahua camera, and confirm facts, clock, profiles, and unread
+      reporting. Record any service path differences from /onvif/media_service.
+- [ ] Record date, operator, device models/firmware, results, and any deviations
+      in this section and the goal progress log.
 
 ---
 

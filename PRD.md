@@ -799,12 +799,12 @@ Netcomply RBAC, approvals, or device control to a remote MCP server.
 ## NBI-001 — Deterministic NetBox inventory import (implemented)
 
 **NBI-001a — Explicit commands only.** Switches, firewalls, servers, storage
-arrays, routers, and cameras can be imported into local inventory from a
+arrays, routers, cameras, and NVRs can be imported into local inventory from a
 registered NetBox MCP server. The workflow is
 deterministic and is entered only by explicit operator commands: **Import
 devices from NetBox** (preview) and **Confirm NetBox import** (confirm), the
-switches/firewalls/servers/storage/routers/cameras selector on the Devices page (preview), or the two dedicated
-API endpoints (API.md §9.2c). Storage arrays are inventory and monitoring only:
+switches/firewalls/servers/storage/routers/cameras/NVRs selector on the Devices
+page (preview), or the two dedicated API endpoints (API.md §9.2c). Storage arrays are inventory and monitoring only:
 Netcomply reads their health, pools, volumes, and disks over the HPE MSA HTTPS
 XML API and sends no storage write commands in this release. Volume, pool, disk,
 and controller changes need a future PRD change and a reliable inverse.
@@ -825,14 +825,31 @@ keeps the shutdown block reason for later evidence. Routing, firewall,
 bridge/VLAN, address, user, reboot, firmware, and file writes stay out of
 scope.
 
-Hikvision DS-2CD and Dahua cameras are managed read-only over HTTPS with HTTP
-Digest authentication. Netcomply reads facts, health, configured stream
-metadata, and storage device status; it never fetches video, audio, snapshots,
-or recordings. No camera write capability exists in this release. Privacy
-masks, lens/PTZ control, recording, stream disable, reboot, firmware, and user
-changes need a future PRD decision and safety design. The AI cannot import
-inventory on the user's behalf, cannot select the source server or tools, and
-cannot supply or alter device rows. These two commands are recognised by the backend before AI interpretation.
+Hikvision and Dahua cameras and NVRs are managed read-only over HTTPS with
+HTTP Digest authentication. An optional generic ONVIF camera driver is behind
+explicit opt-in NetBox import and sends only fixed read-only SOAP actions.
+Netcomply reads facts, health, configured stream metadata, storage status,
+optional recording state metadata, and NVR channel source metadata; it never
+fetches video, audio, snapshots, or recording content. A shared per-host guard
+limits concurrency, retries only transient failures, and stops after a 401 with
+a cooldown stored in the database to avoid account lockout across workers.
+Multiple scheduled camera/NVR sweeps can be filtered by role, site, and device
+type with optional jitter. Collection stores append-only observations and
+deterministic checks for firmware, TLS certificate expiry, storage
+health/capacity/retention forecast, streams, recording status, clock drift,
+resources, and unread data, plus change detection and upstream network
+context. NVR channel discovery proposes links for review and reports orphan
+channels. Thresholds are configurable per site or device. The fleet health
+view, unread/unsupported report, history, and CSV export read stored evidence.
+`camera.get_checks` returns the latest checks plus impact links; missing data
+stays unknown/unread and is never shown as healthy. New camera alerts and policy
+findings create in-app and external notifications. No camera or NVR write
+capability exists in this release. Privacy masks, lens/PTZ control, recording
+configuration, stream disable, reboot, firmware, user changes, and NVR
+channel/recording changes need a future PRD decision and safety design. The AI cannot import inventory on the user's
+behalf, cannot select the source server or tools, and cannot supply or alter
+device rows. These two commands are recognised by the backend before AI
+interpretation.
 
 **NBI-001b — Preview before create.** A preview reads NetBox and classifies every
 device candidate as `new`, `existing`, `conflict`, or `unsupported` without
@@ -841,19 +858,24 @@ minutes, and can be confirmed once. Confirmation applies to the requester's most
 recent unexpired preview (chat) or an exact `preview_id` (API).
 
 **NBI-001c — Evidence over guessing.** A record is a candidate only on
-affirmative switch, firewall, server, storage, router, or camera role evidence — a hostname is never used to infer
-a type. Only supported Cisco IOS/IOS-XE switches, Cisco Secure Firewall Threat
-Defense (FTD) firewalls, Fortinet FortiOS firewalls, HPE ProLiant servers
-with iLO, HPE MSA 2040/2050/2060 storage arrays, MikroTik RouterOS/CCR
-routers, Hikvision DS-2CD cameras, and Dahua cameras are imported; other
-vendors, platforms, other router vendors, MikroTik models that are not
+affirmative switch, firewall, server, storage, router, camera, or NVR role
+evidence — a hostname is never used to infer a type. Only supported Cisco
+IOS/IOS-XE switches, Cisco Secure Firewall Threat Defense (FTD) firewalls,
+Fortinet FortiOS firewalls, HPE ProLiant servers with iLO, HPE MSA
+2040/2050/2060 storage arrays, MikroTik RouterOS/CCR routers, Hikvision IP
+camera families DS-2CD/2DE/2DF/2DY/2XC (optional leading `i`), Dahua cameras,
+Hikvision NVR models DS-7xxx/8xxx/96xx, and Dahua NVR/HCVR models are imported;
+other vendors, platforms, other router vendors, MikroTik models that are not
 RouterOS/CCR, other MSA generations, D2700/D3610 expansion enclosures, other
-camera vendors, and non-DS-2CD Hikvision models are listed as `unsupported`,
-never guessed. NetBox role `router` maps to the existing `edge` role for
-MikroTik routers; role `camera` maps directly to `camera`. A Cisco FTD
-model is never mapped to IOS-XE. A primary management IP is required and its
-CIDR prefix is removed. More than 100 candidates produces an actionable error
-rather than a partial import.
+camera/NVR vendors, and unsupported Hikvision or Dahua models are listed as
+`unsupported`, never guessed. NetBox role `router` maps to the existing `edge`
+role for MikroTik routers; role `camera` maps directly to `camera` and role
+`nvr` maps directly to `nvr`. A camera with explicit reviewed NVR evidence
+(`nvr`, `nvr_hostname`, `custom_fields`, or an NVR parent) creates a
+`camera_links` row when both devices exist; confirmation resolves links after
+all imported devices exist. A Cisco FTD model is never mapped to IOS-XE. A
+primary management IP is required and its CIDR prefix is removed. More than
+100 candidates produces an actionable error rather than a partial import.
 
 **NBI-001d — Never overwrite.** Only `new` candidates are created. Existing
 devices are never updated, overwritten, or disabled by an import; a hostname or

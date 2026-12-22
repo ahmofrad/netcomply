@@ -18,11 +18,17 @@ from app.core.errors import (
     NetcomplyError,
     ParsingFailedError,
 )
+from app.devices.base.camera_http import reset_camera_request_guards
 from app.devices.base.driver import ConnectionTarget
 from app.devices.dahua.driver import DahuaCgiDriver
 from app.devices.hikvision.driver import HikvisionIsapiDriver
 
 _WWW_AUTH = 'Digest realm="camera", nonce="nonce123", qop="auth", algorithm=MD5'
+
+
+@pytest.fixture(autouse=True)
+def _reset_camera_guard():
+    reset_camera_request_guards()
 
 
 def _secret(username: str = "viewer", password: str = "secret") -> SimpleNamespace:  # noqa: S107
@@ -502,4 +508,5 @@ async def test_camera_requires_username_and_fingerprint_helper(driver_cls, fake,
         "camera.get_health",
         "camera.list_streams",
         "camera.list_storage",
+        "camera.get_recording",
     }

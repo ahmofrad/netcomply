@@ -21,13 +21,14 @@ from app.inventory.netbox_import import (
     public_preview,
 )
 from app.inventory.service import InventoryService
+from app.models.cameras import CameraLink
 from app.models.chat import TaskResult
 from app.models.inventory import Device
 from app.models.netbox_import import NetboxImportPreview
 from app.models.rbac import User
 from app.models.tasks import Task, TaskAction, TaskTarget
 
-DeviceKind = Literal["switch", "firewall", "ftd", "server", "storage", "router", "camera"]
+DeviceKind = Literal["switch", "firewall", "ftd", "server", "storage", "router", "camera", "nvr"]
 
 
 def netbox_import_request(message: str) -> str | None | bool:
@@ -58,6 +59,8 @@ def netbox_import_request(message: str) -> str | None | bool:
             return "storage"
         if re.search(r"\b(router|routers|mikrotik|routeros|ccr)\b", normalized):
             return "router"
+        if re.search(r"\b(nvr|nvrs|recorder|recorders)\b", normalized):
+            return "nvr"
         if re.search(r"\b(camera|cameras|cctv|hikvision|dahua)\b", normalized):
             return "camera"
         if re.search(r"\b(switch|switches|device|devices)\b", normalized):
@@ -104,7 +107,7 @@ async def create_netbox_import_task(
     actor.require("device.create")
     actor.require("mcp.invoke")
     if device_kind not in (
-        "switch", "firewall", "ftd", "server", "storage", "router", "camera"
+        "switch", "firewall", "ftd", "server", "storage", "router", "camera", "nvr"
     ):
         raise ValidationFailedError("Unsupported NetBox device kind.")
     confirmed_preview_id = preview_id if isinstance(preview_id, uuid.UUID) else None
@@ -220,7 +223,7 @@ async def execute_netbox_import_task(session: AsyncSession, task: Task, runner) 
         if capability == NETBOX_IMPORT_CAPABILITY:
             device_kind = actions[0].get("parameters", {}).get("device_kind", "switch")
             if device_kind not in (
-                "switch", "firewall", "ftd", "server", "storage", "router", "camera"
+                "switch", "firewall", "ftd", "server", "storage", "router", "camera", "nvr"
             ):
                 raise ValidationFailedError("Unsupported NetBox device kind.")
             preview = await preview_inventory(session, actor, device_kind=device_kind)
@@ -388,7 +391,13 @@ async def _confirm_preview(
     created: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
+    created_camera_links: list[dict[str, str]] = []
+    existing_links = {
+        (link.camera_id, link.nvr_id)
+        for link in (await session.execute(select(CameraLink))).scalars().all()
+    }
     inventory = InventoryService(session)
+    pending_links: list[tuple[Device, str]] = []
     for item in candidates:
         if item["status"] != "new":
             continue
@@ -421,11 +430,31 @@ async def _confirm_preview(
         )
         by_name[device.hostname.casefold()] = device
         by_ip[str(device.management_ip)] = device
+        nvr_name = item.get("nvr_hostname")
+        if isinstance(nvr_name, str) and nvr_name.strip():
+            pending_links.append((device, nvr_name.strip()))
+    # Resolve links after every candidate exists, so preview order does not matter.
+    for device, nvr_name in pending_links:
+        nvr = by_name.get(nvr_name.casefold())
+        if (
+            nvr is not None
+            and nvr.device_type == "nvr"
+            and nvr.id != device.id
+            and (device.id, nvr.id) not in existing_links
+        ):
+            session.add(
+                CameraLink(camera_id=device.id, nvr_id=nvr.id, source="netbox")
+            )
+            existing_links.add((device.id, nvr.id))
+            created_camera_links.append(
+                {"camera": device.hostname, "nvr": nvr.hostname}
+            )
     result = {
         "preview_id": str(preview_id),
         "status": "partial" if failed else "completed",
         "created_count": len(created),
         "created": created,
+        "created_camera_links": created_camera_links,
         "skipped": skipped,
         "skipped_count": len(skipped),
         "failed": failed,

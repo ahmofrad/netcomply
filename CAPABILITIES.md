@@ -765,32 +765,28 @@ No `storage.*` write capability is registered.
 | `interface.shutdown`, `interface.no_shutdown` | write | MEDIUM | `routeros` (also other platforms) |
 | `interface.set_description` | write | LOW | `routeros` (also other platforms) |
 
-**Hikvision and Dahua camera expansion (item 5, read-only):**
+**Hikvision, Dahua, and optional ONVIF cameras and NVRs (read-only):**
 
-- Hikvision (`vendor=hikvision`, `platform=isapi`, `device_type=camera`,
-  `role=camera`, `transport=https` 443) and Dahua (`vendor=dahua`,
-  `platform=dahua`, `device_type=camera`, `role=camera`, `transport=https` 443):
-  read `device.get_facts`, `camera.get_health`, `camera.list_streams`, and
-  `camera.list_storage`. All are OBSERVE/read/LOW with no approval. The
-  drivers use HTTP Digest over HTTPS, TLS certificate TOFU pinning, bounded
-  XML or key=value parsers, and GET-only metadata calls. They never fetch
-  video, audio, snapshots, or recordings and never retry a failed 401.
-- No camera write capability is registered. Privacy masks, lens/PTZ,
-  recording, stream disable, reboot, firmware, and user changes need a
-  separate PRD decision and safety design. Cameras do not support
-  `interface.list`, config backup/diff/save, or `cli.show`.
-- Permissions `camera.get_health`, `camera.list_streams`, and
-  `camera.list_storage` are added to `ALL_PERMISSIONS` and the
-  viewer/operator/engineer/approver read roles with no write permission.
+- Cameras use Hikvision (`vendor=hikvision`, `platform=isapi`), Dahua (`vendor=dahua`, `platform=dahua`), or optional generic ONVIF (`vendor=generic`, `platform=onvif`) with `device_type=camera`, `role=camera` over HTTPS port 443. NVRs use Hikvision/Dahua read-only subclasses with `platform=nvr`, `device_type=nvr`, and `role=nvr`. ONVIF NetBox mapping is opt-in with `NETCOMPLY_CAMERA_ONVIF_IMPORT_ENABLED=true`.
+- All camera and NVR platforms read `device.get_facts`, `camera.get_health`, `camera.list_streams`, and `camera.list_storage`. Hikvision/Dahua send GET metadata; ONVIF sends only fixed read-only SOAP POST actions (GetDeviceInformation, GetSystemDateAndTime, GetProfiles). All are OBSERVE/read/LOW with no approval, use HTTP Digest over HTTPS, TLS certificate TOFU pinning, and bounded parsers. They never fetch video, audio, snapshots, or recording content.
+- Hikvision/Dahua also support `camera.get_recording` metadata and NVR `camera.list_channels` metadata; ONVIF does not declare recording support and reports it as unsupported. Optional endpoints that are absent become unread/unknown, not healthy.
+- A shared per-host request guard runs one request at a time by default, retries only transient failures (429, 502, 503, 504, and network errors), never retries HTTP 401 or 403, and puts a host in cooldown after a 401. Cooldowns are stored in `camera_host_cooldowns` with an audit event and are checked before opening any camera/NVR driver.
+- `camera.get_checks` (read, LOW, permission `camera.get_checks`, platforms `isapi`, `dahua`, `nvr`, `onvif`) reads the latest stored observation. It returns checks for firmware, TLS certificate expiry, storage health/capacity/retention forecast, streams, recording status, clock drift, resources, and unread data, plus changes, NVR/camera impact, and upstream network context. Thresholds are configurable per site or device. When no observation exists, it returns `available: false` and tells the operator to run a sweep.
+- Deterministic checks never guess missing data: absent fields stay `unknown` or `warning` and appear in `unread`. Collection stores append-only per-sweep evidence (including recording, channels, retention forecast, changes, unread, and unsupported names), proposes NVR links for review, and alerts on new/worsening checks. Multiple schedules support role/site/device-type filters and jitter.
+- No camera or NVR write capability is registered. Privacy masks, lens/PTZ, recording configuration, stream disable, reboot, firmware, user changes, and NVR channel/recording writes need a separate PRD decision and safety design. Cameras and NVRs do not support `interface.list`, config backup/diff/save, or `cli.show`.
+- Permissions `camera.get_health`, `camera.list_streams`, `camera.list_storage`, `camera.get_checks`, `camera.get_recording`, and `camera.list_channels` are in `ALL_PERMISSIONS` and the viewer/operator/engineer/approver read roles with no write permission.
 
-**Camera capabilities support matrix (platforms `isapi`, `dahua`):**
+**Camera and NVR capabilities support matrix:**
 
 | Capability | Access | Risk | Platforms |
 |---|---|---|---|
-| `device.get_facts` | read | LOW | `isapi`, `dahua` (also other platforms) |
-| `camera.get_health` | read | LOW | `isapi`, `dahua` |
-| `camera.list_streams` | read | LOW | `isapi`, `dahua` |
-| `camera.list_storage` | read | LOW | `isapi`, `dahua` |
+| `device.get_facts` | read | LOW | `isapi`, `dahua`, `nvr`, `onvif` (also other platforms) |
+| `camera.get_health` | read | LOW | `isapi`, `dahua`, `nvr`, `onvif` |
+| `camera.list_streams` | read | LOW | `isapi`, `dahua`, `nvr`, `onvif` |
+| `camera.list_storage` | read | LOW | `isapi`, `dahua`, `nvr`, `onvif` (ONVIF reports unread capacity) |
+| `camera.get_recording` | read | LOW | `isapi`, `dahua`, `nvr` |
+| `camera.list_channels` | read | LOW | `nvr` |
+| `camera.get_checks` | read | LOW | `isapi`, `dahua`, `nvr`, `onvif` (database evidence only) |
 
 ## 7a. External MCP invocation (implemented)
 
@@ -844,8 +840,8 @@ AI cannot select them as actions, supply rows, choose a server, or pick tools.
 The backend enters this workflow only from the explicit chat commands
 **Import devices from NetBox** (switches by default), **Import switches from
 NetBox**, **Import firewalls from NetBox**, **Import routers from NetBox**,
-**Import cameras from NetBox**, and **Confirm NetBox import**, or
-from the switches/firewalls/servers/storage/routers/cameras selector on the
+**Import cameras from NetBox**, **Import NVRs from NetBox**, and **Confirm NetBox import**, or
+from the switches/firewalls/servers/storage/routers/cameras/NVRs selector on the
 Devices page, or from the two dedicated API endpoints (API.md §9.2c). Both are OBSERVE/read, LOW risk, no
 approval, no device driver, and an empty supported-platform set.
 
@@ -853,7 +849,7 @@ approval, no device driver, and an empty supported-platform set.
 |---|---|---|
 | Version | `1.0` | `1.0` |
 | Permission | `device.create` (plus `mcp.invoke` to queue; execution also requires `mcp.use`) | Same |
-| Input | `device_kind` — `switch` (default), `firewall`, `ftd`, `server`, `storage`, `router`, or `camera`; unknown fields are rejected | `preview_id` (UUID) only; unknown fields rejected |
+| Input | `device_kind` — `switch` (default), `firewall`, `ftd`, `server`, `storage`, `router`, `camera`, or `nvr`; unknown fields are rejected | `preview_id` (UUID) only; unknown fields rejected |
 | Effect | Reads NetBox and creates an owner-bound preview; changes no inventory | Creates only the preview's `new` rows; never updates existing rows |
 | Target | One non-device target, `target_type: "netbox_inventory_import"` | Same, carrying `preview_id` |
 
@@ -867,19 +863,24 @@ tool's own schema. A missing required tool, unsupported argument schema, failed
 call, or unrecognized result shape fails the preview without adding devices.
 
 **Candidate rules.** A record is a candidate only on affirmative role evidence
-for the chosen device kind (switch, firewall, server, storage, router, or
-camera: the role slug/name contains the kind, or is `access`, `distribution`,
+for the chosen device kind (switch, firewall, server, storage, router, camera,
+or nvr: the role slug/name contains the kind, or is `access`, `distribution`,
 or `core` for switches); a hostname is never used to infer a device type.
 The primary management IP is required and any CIDR prefix is stripped.
 Vendor/platform mapping is an allow-list: Cisco IOS/IOS-XE, Cisco Secure
 Firewall Threat Defense (Cisco FTD via FMC REST), Fortinet FortiOS, HPE
 ProLiant iLO servers, HPE MSA 2040/2050/2060 storage arrays, MikroTik
-RouterOS/CCR routers, Hikvision DS-2CD cameras, and Dahua cameras only;
-anything else (including other router vendors, MikroTik models that are not
-RouterOS/CCR, other MSA generations, D2700/D3610 expansion enclosures, other
-camera vendors, and non-DS-2CD Hikvision models) is `unsupported`, never
-guessed. NetBox role `router` maps to the existing `edge` role for MikroTik
-routers; role `camera` maps directly to `camera`. Within one NetBox result
+RouterOS/CCR routers, Hikvision IP camera families DS-2CD/2DE/2DF/2DY/2XC
+(with optional leading `i`), Dahua cameras, Hikvision NVR models DS-7xxx/8xxx/96xx,
+and Dahua NVR/HCVR models only; anything else (including other router vendors,
+MikroTik models that are not RouterOS/CCR, other MSA generations, D2700/D3610
+expansion enclosures, other camera/NVR vendors, and unsupported Hikvision or
+Dahua models) is `unsupported`, never guessed. NetBox role `router` maps to
+the existing `edge` role for MikroTik routers; role `camera` maps directly to
+`camera` and role `nvr` maps directly to `nvr`. Camera records can carry an
+explicit NVR link through reviewed fields (`nvr`, `nvr_hostname`,
+`custom_fields`, or an NVR `parent_device`); confirmation creates
+`camera_links` after all imported devices exist. Within one NetBox result
 only the first record for a hostname or management IP can be `new`; a later
 record repeating either is classified `conflict`, so a duplicated NetBox entry
 never yields two devices. Each candidate is classified as exactly one of:

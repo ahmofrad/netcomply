@@ -14,6 +14,13 @@ import pytest
 
 pytestmark = pytest.mark.integration
 
+
+@pytest.fixture(autouse=True)
+def _reset_camera_guard():
+    from app.devices.base.camera_http import reset_camera_request_guards
+
+    reset_camera_request_guards()
+
 _WWW_AUTH = 'Digest realm="camera", nonce="nonce123", qop="auth", algorithm=MD5'
 
 _HIK_INFO = """<DeviceInfo>
@@ -335,3 +342,87 @@ async def test_camera_permissions_allow_operator_reads_and_deny_viewer_tasks(
     assert operator_task.status_code == 201, operator_task.text
     final = await _wait(client, operator_task.json()["id"], {"SUCCESS", "FAILED"})
     assert final["status"] == "SUCCESS", final.get("error_message")
+
+
+async def test_camera_checks_reads_latest_observation_and_nvr_impact(client):
+    from datetime import UTC, datetime
+
+    from app.database.session import get_sessionmaker
+    from app.models.cameras import CameraLink, CameraObservation
+
+    camera_id = await _create_camera_device(client, "isapi")
+    nvr_response = await client.post(
+        "/api/v1/devices",
+        json={
+            "hostname": f"NVR-{uuid.uuid4().hex[:6]}",
+            "management_ip": f"10.92.{uuid.uuid4().int % 250}.{uuid.uuid4().int % 250}",
+            "vendor": "hikvision",
+            "platform": "nvr",
+            "device_type": "nvr",
+            "role": "nvr",
+            "transport": {"type": "https", "port": 443},
+        },
+    )
+    assert nvr_response.status_code == 201, nvr_response.text
+    nvr = nvr_response.json()
+    assert nvr["device_type"] == "nvr"
+    assert nvr["role"] == "nvr"
+
+    async def checks_task() -> dict:
+        task = (
+            await client.post(
+                "/api/v1/tasks",
+                json={
+                    "type": "OBSERVE",
+                    "targets": {"device_ids": [camera_id]},
+                    "actions": [{"capability": "camera.get_checks", "parameters": {}}],
+                },
+            )
+        ).json()
+        final = await _wait(client, task["id"], {"SUCCESS", "FAILED"})
+        assert final["status"] == "SUCCESS", final.get("error_message")
+        return (await client.get(f"/api/v1/tasks/{task['id']}/results")).json()[
+            "items"
+        ][0]["data"]
+
+    before = await checks_task()
+    assert before["available"] is False
+    assert before["checks"] == []
+
+    observed = datetime.now(UTC)
+    async with get_sessionmaker()() as session:
+        session.add(
+            CameraObservation(
+                device_id=uuid.UUID(camera_id),
+                observed_at=observed,
+                health="ok",
+                current_time=observed.isoformat(),
+                storage_total=1,
+                storage_problems=0,
+                stream_count=1,
+                enabled_stream_count=1,
+                health_json={"health": "ok"},
+                streams_json=[{"channel_id": "101", "enabled": True}],
+                storage_json=[{"name": "hdd 1", "status": "OK"}],
+                checks_json=[
+                    {"id": "storage_health", "label": "Storage health", "status": "ok"}
+                ],
+                unread_json=["model"],
+            )
+        )
+        session.add(
+            CameraLink(
+                camera_id=uuid.UUID(camera_id),
+                nvr_id=uuid.UUID(nvr["id"]),
+                source="test",
+            )
+        )
+        await session.commit()
+
+    after = await checks_task()
+    assert after["available"] is True
+    assert after["observed_at"] == observed.isoformat()
+    assert after["checks"][0]["status"] == "ok"
+    assert after["unread"] == ["model"]
+    assert after["impact"]["affected_nvrs"] == 1
+    assert after["impact"]["nvrs"][0]["id"] == nvr["id"]

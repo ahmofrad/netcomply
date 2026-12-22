@@ -151,6 +151,7 @@ class TargetResolver:
                 "hostname": d.hostname,
                 "site": d.site.name if d.site else None,
                 "role": d.role,
+                "device_type": d.device_type,
                 "platform": d.platform,
                 "enabled": d.enabled,
                 "tags": [t.name for t in d.tags],

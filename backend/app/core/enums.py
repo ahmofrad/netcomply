@@ -44,6 +44,7 @@ class DeviceRole(StrEnum):
     STORAGE = "storage"
     SERVER = "server"
     CAMERA = "camera"
+    NVR = "nvr"
     OUT_OF_BAND = "out_of_band"
 
 
@@ -256,6 +257,7 @@ class AuditEventType(StrEnum):
     ROLLBACK_STARTED = "rollback.started"
     ROLLBACK_COMPLETED = "rollback.completed"
     ROLLBACK_FAILED = "rollback.failed"
+    CAMERA_AUTH_COOLDOWN = "camera.auth_cooldown"
     COLLECTION_STARTED = "collection.started"
     COLLECTION_COMPLETED = "collection.completed"
     KNOWLEDGE_CREATED = "knowledge.created"

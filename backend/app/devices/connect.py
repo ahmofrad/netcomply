@@ -6,9 +6,11 @@ Single place that: loads credential profile → resolves secret → builds drive
 
 from __future__ import annotations
 
+from functools import partial
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import ValidationFailedError
+from app.core.errors import AuthenticationFailedError, ValidationFailedError
 from app.credentials.provider import get_secret_provider
 from app.devices import registry
 from app.devices.base.driver import ConnectionTarget, DeviceDriver
@@ -28,8 +30,26 @@ async def open_device_driver(
 
     secret = await get_secret_provider(profile.provider_type).get_device_secret(profile)
     driver = registry.create(device)
+    host = str(device.management_ip)
+    from app.inventory.camera_config import (
+        active_camera_cooldown,
+        camera_platform,
+        persist_camera_auth_failure,
+    )
+
+    if camera_platform(device):
+        cooldown = await active_camera_cooldown(session, host)
+        if cooldown is not None:
+            raise AuthenticationFailedError(
+                "Camera authentication is cooling down after a failed login. "
+                f"Try again in {cooldown['remaining_seconds']} seconds."
+            )
+        handler = partial(persist_camera_auth_failure, device_id=device.id)
+        set_handler = getattr(driver, "set_auth_failure_handler", None)
+        if set_handler is not None:
+            set_handler(handler)
     target = ConnectionTarget(
-        host=str(device.management_ip),
+        host=host,
         port=device.transport_port,
         platform=device.platform,
         device_id=str(device.id),

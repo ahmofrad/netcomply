@@ -55,13 +55,13 @@ class DeviceCreate(BaseModel):
     hostname: str = Field(min_length=1, max_length=253)
     management_ip: str
     vendor: Literal[
-        "cisco", "fortinet", "hpe", "mikrotik", "hikvision", "dahua", "fake"
+        "cisco", "fortinet", "hpe", "mikrotik", "hikvision", "dahua", "generic", "fake"
     ]
     platform: str = Field(
-        pattern="^(ios|iosxe|nxos|asa|fortios|fortiweb|fortimanager|fortianalyzer|ftd|fmc|ilo|msa|routeros|isapi|dahua|fake)$"
+        pattern="^(ios|iosxe|nxos|asa|fortios|fortiweb|fortimanager|fortianalyzer|ftd|fmc|ilo|msa|routeros|isapi|dahua|nvr|onvif|fake)$"
     )
     device_type: Literal[
-        "switch", "firewall", "router", "waf", "management", "server", "storage", "camera"
+        "switch", "firewall", "router", "waf", "management", "server", "storage", "camera", "nvr"
     ] = "switch"
     role: str | None = None
     site: SiteRef | None = None
@@ -98,15 +98,23 @@ class DeviceUpdate(BaseModel):
     hostname: str | None = None
     management_ip: str | None = None
     vendor: Literal[
-        "cisco", "fortinet", "hpe", "mikrotik", "hikvision", "dahua", "fake"
+        "cisco", "fortinet", "hpe", "mikrotik", "hikvision", "dahua", "generic", "fake"
     ] | None = None
     platform: str | None = Field(
         default=None,
-        pattern="^(ios|iosxe|nxos|asa|fortios|fortiweb|fortimanager|fortianalyzer|ftd|fmc|ilo|msa|routeros|isapi|dahua|fake)$",
+        pattern="^(ios|iosxe|nxos|asa|fortios|fortiweb|fortimanager|fortianalyzer|ftd|fmc|ilo|msa|routeros|isapi|dahua|nvr|onvif|fake)$",
     )
     device_type: (
         Literal[
-            "switch", "firewall", "router", "waf", "management", "server", "storage", "camera"
+            "switch",
+            "firewall",
+            "router",
+            "waf",
+            "management",
+            "server",
+            "storage",
+            "camera",
+            "nvr",
         ]
         | None
     ) = None
